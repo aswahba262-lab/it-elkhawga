@@ -1111,13 +1111,18 @@ pub fn read_client() -> ClientLink {
         c.rustdesk_password = DEFAULT_RUSTDESK_PASSWORD.to_string();
     }
     if c.transport.trim().is_empty() {
-        c.transport = if !c.server_url.trim().is_empty() {
-            "lan".to_string()
-        } else if !c.device_token.is_empty() || !c.pairing_token.is_empty() {
+        c.transport = if !c.device_token.trim().is_empty() || !c.pairing_token.trim().is_empty() {
             "relay".to_string()
-        } else {
+        } else if !c.server_url.trim().is_empty() {
             "lan".to_string()
+        } else {
+            "relay".to_string()
         };
+    } else if c.transport == "lan"
+        && (c.server_url.trim().is_empty() || c.token.trim().is_empty())
+        && (!c.device_token.trim().is_empty() || !c.pairing_token.trim().is_empty())
+    {
+        c.transport = "relay".to_string();
     }
     c
 }
@@ -3612,8 +3617,14 @@ pub fn apply_ephemeral_browser_policy(enable: bool) {
     if !enable {
         let has_existing_policy = MACHINE_ROOTS.iter().any(|r| {
             reg_value_exists(r, "SavingBrowserHistoryDisabled")
+                || reg_value_exists(r, "DefaultCookiesSetting")
+                || reg_value_exists(r, "ClearBrowsingDataOnExit")
+                || reg_value_exists(r, "ForceEphemeralProfiles")
+                || reg_value_exists(r, "RestoreOnStartup")
                 || reg_value_exists(&format!(r"{}\ClearBrowsingDataOnExitList", r), "1")
                 || reg_value_exists(&format!(r"{}\CookiesSessionOnlyForUrls", r), "1")
+                || reg_value_exists(&format!(r"{}\CookiesAllowedForUrls", r), "1")
+                || reg_value_exists(&format!(r"{}\SaveCookiesOnExit", r), "1")
         });
         if !has_existing_policy {
             return;

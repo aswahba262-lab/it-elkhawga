@@ -16,11 +16,19 @@ impl Transport {
     pub fn from_link(link: &ClientLink) -> Self {
         match link.transport.as_str() {
             "relay" => Transport::Relay,
-            "lan" => Transport::Lan,
+            "lan" => {
+                if (link.server_url.trim().is_empty() || link.token.trim().is_empty())
+                    && (!link.device_token.trim().is_empty() || !link.pairing_token.trim().is_empty())
+                {
+                    Transport::Relay
+                } else {
+                    Transport::Lan
+                }
+            }
             _ => {
-                // Prefer the local admin server whenever it is explicitly configured.
-                // Relay is only used when the device is intentionally linked to one.
-                if !link.server_url.trim().is_empty() {
+                if !link.device_token.trim().is_empty() || !link.pairing_token.trim().is_empty() {
+                    Transport::Relay
+                } else if !link.server_url.trim().is_empty() {
                     Transport::Lan
                 } else if !link.relay_url.trim().is_empty() {
                     Transport::Relay

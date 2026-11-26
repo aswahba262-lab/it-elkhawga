@@ -18,6 +18,7 @@ static CAPTURE_STREAM_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static EVIDENCE_WANTED: AtomicBool = AtomicBool::new(false);
 static LAST_CAPTURE_POLL_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_SUCCESSFUL_POLL_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_TAMPER_CHECK_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_TAMPER_ALERT_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ALERT_QUEUE: std::sync::Mutex<std::collections::VecDeque<Value>> =
@@ -2037,13 +2038,23 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
                 }
                 RelayPollOutcome::NetworkError => {
                     // Transient network timeout/offline: keep device_token intact.
-                    linked.store(false, Ordering::Relaxed);
+                    // Only mark disconnected if no poll has succeeded within the last 75 seconds,
+                    // so brief Tailscale Funnel idle drops between 20s long-polls never flicker the UI to "يحاول الاتصال...".
+                    let last_ok = LAST_SUCCESSFUL_POLL_SECS.load(Ordering::Relaxed);
+                    if last_ok == 0 || epoch_secs().saturating_sub(last_ok) > 75 {
+                        linked.store(false, Ordering::Relaxed);
+                    }
                     return;
                 }
             }
         }
         Transport::Lan => {
             if link.server_url.is_empty() || link.token.is_empty() {
+                if !link.device_token.is_empty() || !link.pairing_token.is_empty() {
+                    let mut fixed = link.clone();
+                    fixed.transport = "relay".to_string();
+                    let _ = write_client(&fixed);
+                }
                 linked.store(false, Ordering::Relaxed);
                 return;
             }
@@ -2061,12 +2072,26 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
             match lan_poll(http, &link, ack.as_deref()) {
                 Some(v) => v,
                 None => {
-                    linked.store(false, Ordering::Relaxed);
+                    // If this PC is in a remote branch (LAN server unreachable) but has a Relay token,
+                    // automatically switch transport back to Relay so it never stays stuck offline!
+                    if !link.relay_url.trim().is_empty()
+                        && (!link.device_token.trim().is_empty() || !link.pairing_token.trim().is_empty())
+                    {
+                        let mut fixed = read_client();
+                        fixed.transport = "relay".to_string();
+                        let _ = write_client(&fixed);
+                        log_action("LAN server unreachable; auto-switching transport back to Cloud Relay");
+                    }
+                    let last_ok = LAST_SUCCESSFUL_POLL_SECS.load(Ordering::Relaxed);
+                    if last_ok == 0 || epoch_secs().saturating_sub(last_ok) > 75 {
+                        linked.store(false, Ordering::Relaxed);
+                    }
                     return;
                 }
             }
         }
     };
+    LAST_SUCCESSFUL_POLL_SECS.store(epoch_secs(), Ordering::Relaxed);
     linked.store(true, Ordering::Relaxed);
 
     // The relay accepted our state (which carried the event), so clear it.
