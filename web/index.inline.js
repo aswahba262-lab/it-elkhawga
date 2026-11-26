@@ -4484,6 +4484,7 @@
   const cctvActiveRecorders = new Map(); // tileKey -> { canvas, ctx, recorder, chunks, timer, startedAt, fileName }
   const cctvFrameVault = new Map(); // tileKey -> { src, at, transport, hd, fps } for 0ms instant first-frame paint
   const cctvActiveTilePlayers = new Map(); // tileKey -> { stop: () => void, kind: string, hd: boolean, videoEl: HTMLVideoElement }
+  let cctvActiveWallMuxSession = null; // { stop: () => void } single-socket multiplexed stream for 2–36 multi-cam wall
   let cctvHdActivePlayer = null; // { stop: () => void, kind: string, hd: boolean }
   let cctvCustomLayoutOrder = []; // Array of tileKey ('dvrId:channel') saved by Drag & Drop / Save Layout
   try {
@@ -4514,6 +4515,10 @@
   }
 
   function destroyAllActiveTilePlayers() {
+    if (cctvActiveWallMuxSession) {
+      try { if (typeof cctvActiveWallMuxSession.stop === 'function') cctvActiveWallMuxSession.stop(); } catch (_) {}
+      cctvActiveWallMuxSession = null;
+    }
     for (const p of cctvActiveTilePlayers.values()) {
       try { if (p && typeof p.stop === 'function') p.stop(); } catch (_) {}
     }
@@ -5464,23 +5469,10 @@
         if (timeBadgeEl) {
           timeBadgeEl.textContent = 'LIVE ' + new Date().toLocaleTimeString('en-GB', { hour12: false });
         }
-
-        // Keep frame vault populated so switching or enlarging a camera paints at 0ms!
-        if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
-          const tileKey = dvrId + ':' + channel;
-          const snapUrl = captureVideoElementDataUrl(videoEl, null);
-          if (snapUrl) {
-            cctvFrameVault.set(tileKey, {
-              src: snapUrl,
-              at: nowMs,
-              transport: streamProtocolLabel,
-              hd: Boolean(hd),
-              fps: 25,
-              kbps,
-            });
-          }
-        }
-      }, 950);
+        // NOTE: Do NOT call captureVideoElementDataUrl(videoEl) every second in multi-camera grids!
+        // Synchronous canvas drawImage + JPEG toDataURL on 4–9 concurrent videos freezes the main UI thread.
+        // Instead, snapshots are captured on-demand right when enlarging a camera in openCctvHdModal!
+      }, 1150);
     };
 
     const markVideoPlaying = (protoLabel, codecLbl) => {
@@ -5647,7 +5639,21 @@
         if (cancelled || !sourceBuffer || !mediaSource || mediaSource.readyState !== 'open') return;
         if (appending || sourceBuffer.updating || !pendingChunks.length) return;
         appending = true;
-        const nextChunk = pendingChunks.shift();
+        // Coalesce all queued chunks into a single Uint8Array so SourceBuffer updates 5x-10x fewer times per second!
+        let nextChunk;
+        if (pendingChunks.length === 1) {
+          nextChunk = pendingChunks.shift();
+        } else {
+          let totalBytes = 0;
+          for (let i = 0; i < pendingChunks.length; i++) totalBytes += pendingChunks[i].byteLength;
+          nextChunk = new Uint8Array(totalBytes);
+          let offset = 0;
+          while (pendingChunks.length > 0) {
+            const part = pendingChunks.shift();
+            nextChunk.set(part, offset);
+            offset += part.byteLength;
+          }
+        }
         try {
           sourceBuffer.appendBuffer(nextChunk);
         } catch (err) {
@@ -5671,7 +5677,7 @@
             detectedCodec
           );
         }
-        // Trim buffered history older than 8 seconds so RAM stays 100% flat 24/7
+        // Trim buffered history older than 18 seconds once every ~14s so RAM stays 100% flat without thrashing SourceBuffer
         try {
           if (
             sourceBuffer &&
@@ -5681,7 +5687,7 @@
             videoEl.buffered.length > 0
           ) {
             const startB = videoEl.buffered.start(0);
-            if (videoEl.currentTime - startB > 10) {
+            if (videoEl.currentTime - startB > 18) {
               sourceBuffer.remove(startB, videoEl.currentTime - 4);
               return;
             }
@@ -5814,6 +5820,365 @@
     };
   }
 
+  // ==========================================================================
+  // Single-Socket Multiplexed Multi-Camera fMP4/MSE Engine (/api/cctv/mse-mux)
+  // Streams 4, 6, 9, 16, or 36 cameras over ONE single HTTP connection so the browser
+  // NEVER hits the 6-connection-per-origin HTTP/1.1 limit!
+  // ==========================================================================
+  function startMultiplexedWallMseSession(pageTiles, shouldUseHdFn, boundEpoch) {
+    let cancelled = false;
+    let abortCtrl = null;
+    let telemetryTimer = null;
+    const slotStates = [];
+
+    pageTiles.forEach((tileInfo, idx) => {
+      const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
+      const wantHd = Boolean(shouldUseHdFn(tileKey));
+      const vidEl = $('cctvTile_' + idx + '_vid');
+      const imgEl = $('cctvTile_' + idx + '_img');
+      const msgEl = $('cctvTile_' + idx + '_msg');
+      const dotEl = $('cctvTile_' + idx + '_dot');
+      const fpsEl = $('cctvTile_' + idx + '_fps');
+      const timeEl = $('cctvTile_' + idx + '_time');
+
+      const cached = cctvFrameVault.get(tileKey);
+      if (cached && cached.src && imgEl) {
+        imgEl.src = cached.src;
+        imgEl.dataset.lastSrc = cached.src;
+        imgEl.style.display = 'block';
+        if (msgEl) msgEl.style.display = 'none';
+      }
+
+      const st = {
+        idx,
+        tileInfo,
+        tileKey,
+        dvrId: tileInfo.dvrId,
+        channel: tileInfo.channel,
+        hd: wantHd,
+        videoEl: vidEl,
+        imgFallbackEl: imgEl,
+        statusOverlayEl: msgEl,
+        statusDotEl: dotEl,
+        fpsBadgeEl: fpsEl,
+        timeBadgeEl: timeEl,
+        mediaSource: null,
+        sourceBuffer: null,
+        msUrl: '',
+        pendingChunks: [],
+        appending: false,
+        startedPlayback: false,
+        codec: 'H.264',
+        mime: 'video/mp4; codecs="avc1.640020"',
+        ttffMs: 0,
+        bytesCounter: 0,
+        fallbackPlayer: null,
+        failed: false,
+      };
+      slotStates.push(st);
+
+      cctvActiveTilePlayers.set(tileKey, {
+        stop: () => {
+          if (st.fallbackPlayer && typeof st.fallbackPlayer.stop === 'function') {
+            try { st.fallbackPlayer.stop(); } catch (_) {}
+            st.fallbackPlayer = null;
+          }
+          if (st.videoEl) {
+            try { st.videoEl.pause(); } catch (_) {}
+            try { st.videoEl.srcObject = null; } catch (_) {}
+            try { st.videoEl.removeAttribute('src'); } catch (_) {}
+          }
+          if (st.msUrl) {
+            try { URL.revokeObjectURL(st.msUrl); } catch (_) {}
+            st.msUrl = '';
+          }
+          st.mediaSource = null;
+          st.sourceBuffer = null;
+          st.pendingChunks.length = 0;
+        },
+        kind: 'mse-mux',
+        hd: wantHd,
+        videoEl: vidEl,
+      });
+    });
+
+    const pumpSlot = (st) => {
+      if (cancelled || st.failed || !st.sourceBuffer || !st.mediaSource || st.mediaSource.readyState !== 'open') return;
+      if (st.appending || st.sourceBuffer.updating || !st.pendingChunks.length) return;
+      st.appending = true;
+      let nextChunk;
+      if (st.pendingChunks.length === 1) {
+        nextChunk = st.pendingChunks.shift();
+      } else {
+        let totalBytes = 0;
+        for (let i = 0; i < st.pendingChunks.length; i++) totalBytes += st.pendingChunks[i].byteLength;
+        nextChunk = new Uint8Array(totalBytes);
+        let off = 0;
+        while (st.pendingChunks.length > 0) {
+          const part = st.pendingChunks.shift();
+          nextChunk.set(part, off);
+          off += part.byteLength;
+        }
+      }
+      try {
+        st.sourceBuffer.appendBuffer(nextChunk);
+      } catch (_) {
+        st.appending = false;
+        try {
+          if (st.videoEl && st.videoEl.currentTime > 4 && !st.sourceBuffer.updating) {
+            st.sourceBuffer.remove(0, st.videoEl.currentTime - 2);
+          }
+        } catch (__) {}
+      }
+    };
+
+    const initSlotMediaSource = (st, meta) => {
+      if (cancelled || st.failed || !st.videoEl || typeof MediaSource === 'undefined') return;
+      st.codec = (meta && meta.codec) || 'H.264';
+      st.mime = (meta && meta.mime) || 'video/mp4; codecs="avc1.640020"';
+      st.ttffMs = Number((meta && meta.ttffMs) || 160);
+
+      // If browser lacks native hardware decoder for this codec (e.g. HEVC without GPU extension),
+      // spin up dedicated H.264 compatibility stream for this single slot
+      if (!MediaSource.isTypeSupported(st.mime)) {
+        st.failed = true;
+        st.pendingChunks.length = 0;
+        st.fallbackPlayer = startNextGenVideoStreamSession({
+          dvrId: st.dvrId,
+          channel: st.channel,
+          hd: st.hd,
+          staggerMs: 0,
+          videoEl: st.videoEl,
+          imgFallbackEl: st.imgFallbackEl,
+          statusOverlayEl: st.statusOverlayEl,
+          statusDotEl: st.statusDotEl,
+          fpsBadgeEl: st.fpsBadgeEl,
+          timeBadgeEl: st.timeBadgeEl,
+          codecBadgeEl: null,
+        });
+        return;
+      }
+
+      const ms = new MediaSource();
+      st.mediaSource = ms;
+      st.msUrl = URL.createObjectURL(ms);
+      st.videoEl.src = st.msUrl;
+
+      ms.addEventListener('sourceopen', () => {
+        if (cancelled || st.failed || ms.readyState !== 'open') return;
+        try {
+          const sb = ms.addSourceBuffer(st.mime);
+          sb.mode = 'segments';
+          st.sourceBuffer = sb;
+
+          const markSlotPlaying = () => {
+            if (st.startedPlayback || cancelled) return;
+            st.startedPlayback = true;
+            st.videoEl.style.display = 'block';
+            st.videoEl.style.objectFit = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
+            if (st.imgFallbackEl) st.imgFallbackEl.style.display = 'none';
+            if (st.statusOverlayEl) st.statusOverlayEl.style.display = 'none';
+            if (st.statusDotEl) {
+              st.statusDotEl.style.background = '#10b981';
+              st.statusDotEl.style.boxShadow = '0 0 8px #10b981';
+            }
+            st.videoEl.play().catch(() => {});
+          };
+
+          sb.addEventListener('updateend', () => {
+            st.appending = false;
+            if (!st.startedPlayback && st.videoEl && st.videoEl.readyState >= 1) {
+              markSlotPlaying();
+            }
+            try {
+              if (!sb.updating && st.videoEl && st.videoEl.buffered && st.videoEl.buffered.length > 0) {
+                const startB = st.videoEl.buffered.start(0);
+                if (st.videoEl.currentTime - startB > 18) {
+                  sb.remove(startB, st.videoEl.currentTime - 4);
+                  return;
+                }
+              }
+            } catch (_) {}
+            pumpSlot(st);
+          });
+
+          st.videoEl.addEventListener('loadeddata', markSlotPlaying, { once: true });
+          pumpSlot(st);
+        } catch (_) {
+          st.failed = true;
+        }
+      }, { once: true });
+    };
+
+    // Single lightweight telemetry timer for all visible tiles combined (zero canvas readbacks!)
+    let lastMeasureAt = Date.now();
+    telemetryTimer = setInterval(() => {
+      if (cancelled || boundEpoch !== cctvStreamEpoch) return;
+      const nowMs = Date.now();
+      const dtSec = Math.max(0.25, (nowMs - lastMeasureAt) / 1000);
+      lastMeasureAt = nowMs;
+      const timeTxt = 'LIVE ' + new Date().toLocaleTimeString('en-GB', { hour12: false });
+
+      for (let i = 0; i < slotStates.length; i++) {
+        const st = slotStates[i];
+        if (!st.startedPlayback || !st.videoEl) continue;
+        const kbps = st.bytesCounter > 0 ? Math.max(40, Math.round((st.bytesCounter * 8) / (dtSec * 1000))) : (st.hd ? 420 : 135);
+        st.bytesCounter = 0;
+
+        if (st.videoEl.buffered && st.videoEl.buffered.length > 0) {
+          const bufEnd = st.videoEl.buffered.end(st.videoEl.buffered.length - 1);
+          const lagSec = Math.max(0, bufEnd - st.videoEl.currentTime);
+          const gentleCatchup = cctvBufferMode === 'smooth3s' ? 3.8 : 2.3;
+          const steadyTarget = cctvBufferMode === 'smooth3s' ? 2.5 : 1.1;
+          if (lagSec > 10.0) {
+            try { st.videoEl.currentTime = Math.max(0, bufEnd - steadyTarget); } catch (_) {}
+            try { if (st.videoEl.playbackRate !== 1.0) st.videoEl.playbackRate = 1.0; } catch (_) {}
+          } else if (lagSec > gentleCatchup) {
+            try { if (st.videoEl.playbackRate !== 1.04) st.videoEl.playbackRate = 1.04; } catch (_) {}
+          } else if (lagSec <= steadyTarget && st.videoEl.playbackRate !== 1.0) {
+            try { st.videoEl.playbackRate = 1.0; } catch (_) {}
+          }
+          const latencyMs = Math.round(Math.max(0.08, lagSec) * 1000);
+          if (st.fpsBadgeEl) {
+            st.fpsBadgeEl.textContent = 'MSE 1-Socket · ' + st.codec + ' · ' + latencyMs + 'ms · ' + kbps + ' kbps';
+          }
+        }
+        if (st.timeBadgeEl) {
+          st.timeBadgeEl.textContent = timeTxt;
+        }
+      }
+    }, 1250);
+
+    (async () => {
+      abortCtrl = new AbortController();
+      const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
+      const baseOrigin = resolveCctvRelayOrigin();
+      const reqItems = slotStates.map((st) => ({
+        dvr_id: st.dvrId,
+        channel: st.channel,
+        hd: st.hd,
+        mode: 'copy',
+      }));
+      const muxUrl = `${baseOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+
+      try {
+        const resp = await fetch(muxUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(tok ? { Authorization: 'Bearer ' + tok } : {}),
+          },
+          body: JSON.stringify({ items: reqItems }),
+          signal: abortCtrl.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          throw new Error('MSE-MUX HTTP ' + resp.status);
+        }
+
+        const reader = resp.body.getReader();
+        const textDec = new TextDecoder('utf-8');
+        let acc = new Uint8Array(0);
+
+        while (!cancelled && boundEpoch === cctvStreamEpoch) {
+          const { done, value } = await reader.read();
+          if (done || cancelled) break;
+          if (!value || !value.byteLength) continue;
+
+          if (acc.byteLength === 0) {
+            acc = value;
+          } else {
+            const merged = new Uint8Array(acc.byteLength + value.byteLength);
+            merged.set(acc, 0);
+            merged.set(value, acc.byteLength);
+            acc = merged;
+          }
+
+          let off = 0;
+          while (off + 6 <= acc.byteLength) {
+            const slotIdx = acc[off];
+            const pktType = acc[off + 1];
+            const len =
+              ((acc[off + 2] << 24) >>> 0) +
+              ((acc[off + 3] << 16) >>> 0) +
+              ((acc[off + 4] << 8) >>> 0) +
+              (acc[off + 5] >>> 0);
+            if (off + 6 + len > acc.byteLength) break;
+
+            const payload = acc.slice(off + 6, off + 6 + len);
+            off += 6 + len;
+
+            const st = slotStates[slotIdx];
+            if (!st || st.failed) continue;
+
+            if (pktType === 1) {
+              // META JSON
+              let meta = {};
+              try { meta = JSON.parse(textDec.decode(payload)); } catch (_) {}
+              initSlotMediaSource(st, meta);
+            } else if (pktType === 2) {
+              // fMP4 INIT or CHUNK
+              st.bytesCounter += payload.byteLength;
+              st.pendingChunks.push(payload);
+              if (st.pendingChunks.length > 36) {
+                st.pendingChunks.splice(0, st.pendingChunks.length - 18);
+              }
+              pumpSlot(st);
+            } else if (pktType === 3) {
+              // ERROR JSON -> fallback this slot to individual session/WebRTC/retry
+              let errObj = {};
+              try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) {}
+              st.failed = true;
+              if (st.statusDotEl) st.statusDotEl.style.background = '#ef4444';
+              if (st.statusOverlayEl && !st.startedPlayback) {
+                st.statusOverlayEl.style.display = 'flex';
+                st.statusOverlayEl.innerHTML =
+                  '<div style="font-size:20px;">📵</div>' +
+                  '<div style="font-weight:800;font-size:12px;color:#fca5a5;">' + esc(errObj.error || 'تعذر الاتصال بالكاميرا') + '</div>';
+              }
+            }
+          }
+
+          if (off > 0) {
+            acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);
+          }
+        }
+      } catch (e) {
+        if (cancelled || boundEpoch !== cctvStreamEpoch) return;
+        // Fallback to individual staggered sessions if mux endpoint isn't reachable
+        slotStates.forEach((st, idx) => {
+          if (st.startedPlayback || st.fallbackPlayer) return;
+          st.fallbackPlayer = startNextGenVideoStreamSession({
+            dvrId: st.dvrId,
+            channel: st.channel,
+            hd: st.hd,
+            staggerMs: idx * 140,
+            videoEl: st.videoEl,
+            imgFallbackEl: st.imgFallbackEl,
+            statusOverlayEl: st.statusOverlayEl,
+            statusDotEl: st.statusDotEl,
+            fpsBadgeEl: st.fpsBadgeEl,
+            timeBadgeEl: st.timeBadgeEl,
+            codecBadgeEl: null,
+          });
+        });
+      }
+    })();
+
+    return {
+      stop: () => {
+        cancelled = true;
+        if (telemetryTimer) {
+          clearInterval(telemetryTimer);
+          telemetryTimer = null;
+        }
+        if (abortCtrl) {
+          try { abortCtrl.abort(); } catch (_) {}
+          abortCtrl = null;
+        }
+      },
+    };
+  }
+
   function renderCctvWall() {
     cctvStreamEpoch += 1;
     const myEpoch = cctvStreamEpoch;
@@ -5898,13 +6263,15 @@
       const ov = cctvTileStreamOverride.get(tileKey);
       if (ov === 'hd') return true;
       if (ov === 'sd') return false;
-      if (cctvStreamQualityMode === 'main') return true;
+      // In multi-camera grids (4, 6, 9, 16, 25, 36 cameras), ALWAYS use Sub Stream SD on grid tiles
+      // unless explicitly overridden on a specific tile or 1x1 single-camera view!
+      // Running 4–6 Main Stream HD (1080p) streams simultaneously saturates the branch router's ADSL upload and causes severe lag.
+      if (pageTiles.length >= 2) {
+        if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
+        return false;
+      }
       if (cctvStreamQualityMode === 'sub') return false;
-      // Smart Auto Quality:
-      // 1 Camera (1x1) uses Main Stream HD; multi-camera grids (4/9/16/25/36) use Sub Stream SD and upgrade to Main Stream HD when enlarged or focused!
-      if (cctvGridCols === 1 || pageTiles.length === 1) return true;
-      if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
-      return false;
+      return true;
     };
 
     const engineBadgeTxt = cctvEngineMode === 'legacy'
@@ -5955,8 +6322,8 @@
       const streamTagTxt = isTileHd ? 'MAIN HD ⚡' : 'SUB SD';
       const minH = cctvGridCols >= 5 ? '95px' : (cctvGridCols === 4 ? '125px' : '170px');
       return (
-        '<div class="cctv-tile" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);user-select:none;" title="اسحب وأفلت لتبديل مكان الكاميرا · عجلة الماوس: Zoom · ضغطة أو Double Click: تكبير Main Stream HD">' +
-          '<video id="' + tileId + '_vid" muted playsinline autoplay style="width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;"></video>' +
+        '<div class="cctv-tile" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);user-select:none;contain:layout paint style;" title="اسحب وأفلت لتبديل مكان الكاميرا · عجلة الماوس: Zoom · ضغطة أو Double Click: تكبير Main Stream HD">' +
+          '<video id="' + tileId + '_vid" muted playsinline autoplay style="width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
           '<img id="' + tileId + '_img" alt="cam" draggable="false" src="' + (hasCached ? cachedFrame.src : '') + '" data-last-src="' + (hasCached ? cachedFrame.src : '') + '" style="width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
           '<div id="' + tileId + '_msg" style="position:absolute;inset:0;background:rgba(2,6,23,0.72);color:#94a3b8;font-size:12.5px;padding:16px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;">⚡ جاري فتح البث الحي المباشر...</div>' +
           '<div class="cctv-tile-hud" style="position:absolute;top:0;right:0;left:0;padding:6px 10px;background:linear-gradient(180deg,rgba(2,6,23,0.9),rgba(2,6,23,0));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;transition:opacity 0.32s ease;">' +
@@ -6091,6 +6458,13 @@
 
     if (cctvEngineMode === 'legacy') {
       startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
+      return;
+    }
+
+    // When 2+ cameras are visible in Next-Gen / MSE mode, use the Single-Socket Multiplexed fMP4 Engine (/api/cctv/mse-mux)
+    // so 4, 6, 9, or 16 cameras share ONE single HTTP connection and NEVER hit the browser 6-connection limit!
+    if (pageTiles.length >= 2 && (cctvEngineMode === 'nextgen' || cctvEngineMode === 'mse')) {
+      cctvActiveWallMuxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
       return;
     }
 
@@ -6354,6 +6728,21 @@
     const item = tilesList[safeIdx];
     const wasAudioActive = Boolean(cctvAudioTarget);
     const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : true;
+    // Capture a fresh 0ms thumbnail on-demand from the clicked tile right before stopping background players!
+    const clickedKey = item.dvrId + ':' + item.channel;
+    const activeTilePlayer = cctvActiveTilePlayers.get(clickedKey);
+    if (activeTilePlayer && activeTilePlayer.videoEl && activeTilePlayer.videoEl.readyState >= 2) {
+      const snap = captureVideoElementDataUrl(activeTilePlayer.videoEl, null);
+      if (snap) {
+        cctvFrameVault.set(clickedKey, {
+          src: snap,
+          at: Date.now(),
+          transport: 'MSE 0-Copy',
+          hd: Boolean(activeTilePlayer.hd),
+          fps: 25,
+        });
+      }
+    }
     destroyHdActivePlayer();
     // Pause background wall streams while modal is open so 100% of bandwidth & GPU focus on the enlarged camera!
     destroyAllActiveTilePlayers();

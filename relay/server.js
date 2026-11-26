@@ -1342,6 +1342,37 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 1b. Single-Socket Multiplexed fMP4 over MSE for 4–36 Multi-Camera Wall (/api/cctv/mse-mux)
+    if ((req.method === 'GET' || req.method === 'POST') && (url.pathname === '/api/cctv/mse-mux' || url.pathname === '/api/v1/cctv/mse-mux')) {
+      const hdrTok = bearer(req);
+      const qTok = String(url.searchParams.get('token') || '').trim();
+      const candTok = hdrTok || qTok;
+      const isAdminKeyOk = Boolean(ADMIN_KEY && hdrTok === ADMIN_KEY);
+      const jwtVerified = isAdminKeyOk ? null : verifyAdminJwtToken(candTok);
+      if (!isAdminKeyOk && !jwtVerified) {
+        return json(res, 401, { ok: false, error: 'unauthorized' });
+      }
+      const cctvCfg = cctv.getSettings();
+      const actor = jwtVerified && jwtVerified.claims ? String(jwtVerified.claims.sub || '') : 'admin';
+      const role = jwtVerified && jwtVerified.claims ? String(jwtVerified.claims.role || 'super').toLowerCase() : 'super';
+      if (cctvCfg.super_only && role !== 'super') {
+        return json(res, 403, { ok: false, error: 'تم حصر مشاهدة الكاميرات بحساب السوبر أدمن فقط' });
+      }
+      let items = [];
+      if (req.method === 'POST') {
+        const body = await readBody(req).catch(() => ({}));
+        if (Array.isArray(body.items)) items = body.items;
+      } else {
+        try {
+          const rawItems = url.searchParams.get('items') || '[]';
+          const parsed = JSON.parse(rawItems);
+          if (Array.isArray(parsed)) items = parsed;
+        } catch (_) {}
+      }
+      cctv.subscribeClientToMultiplexedFmp4Stream({ items, actor, role, req, res });
+      return;
+    }
+
     // 2. WebRTC WHEP Signaling Gateway (/api/cctv/webrtc/whep)
     if (req.method === 'POST' && (url.pathname === '/api/cctv/webrtc/whep' || url.pathname === '/api/v1/cctv/webrtc/whep')) {
       const hdrTok = bearer(req);

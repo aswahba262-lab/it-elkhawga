@@ -3433,6 +3433,9 @@ export function createDahuaCctvManager({ db }) {
     return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
   }
 
+  // Per-DVR RTSP handshake pacing queue so opening 4–9 cameras on the same branch DVR never floods its RTSP server
+  const dvrHandshakeLastAt = new Map(); // dvrId -> timestamp ms
+
   function getOrCreateFmp4Hub(dvr, channel, hd = false, mode = 'copy') {
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
     const safeMode = mode === 'h264' ? 'h264' : 'copy';
@@ -3452,8 +3455,8 @@ export function createDahuaCctvManager({ db }) {
       '-loglevel', 'error',
       '-fflags', '+genpts+discardcorrupt',
       '-flags', 'low_delay',
-      '-probesize', hd ? '1000000' : '350000',
-      '-analyzeduration', hd ? '2500000' : '1200000',
+      '-probesize', hd ? '650000' : '120000',
+      '-analyzeduration', hd ? '1600000' : '500000',
       '-rtsp_transport', 'tcp',
       '-timeout', '6000000',
       '-i', rtspUrl,
@@ -3465,7 +3468,7 @@ export function createDahuaCctvManager({ db }) {
       args.push('-c:v', 'copy');
     } else {
       // On-demand ultrafast H.264 fallback ONLY if a client browser lacks hardware HEVC support
-      const scaleFilter = hd ? 'fps=15,scale=1280:720:flags=fast_bilinear' : 'fps=15,scale=854:480:flags=fast_bilinear';
+      const scaleFilter = hd ? 'fps=15,scale=1280:720:flags=fast_bilinear' : 'fps=12,scale=640:360:flags=fast_bilinear';
       args.push(
         '-vf', scaleFilter,
         '-c:v', 'libx264',
@@ -3481,19 +3484,14 @@ export function createDahuaCctvManager({ db }) {
       '-flush_packets', '1',
       '-f', 'mp4',
       '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
-      '-frag_duration', '200000',
+      '-frag_duration', '250000',
       'pipe:1'
     );
 
     const startedAt = Date.now();
-    const proc = spawn(resolveFfmpegBin(), args, {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
     const hub = {
       hubKey,
-      proc,
+      proc: null,
       dvrId: dvr.id,
       dvrName: dvr.name || dvr.id,
       ch,
@@ -3504,6 +3502,7 @@ export function createDahuaCctvManager({ db }) {
       videoCodec: '',
       latestMoofMdat: null,
       clients: new Set(),
+      muxClients: new Set(), // fn({ type: 'init' | 'chunk' | 'close', hub, data })
       startedAt,
       lastDataAt: startedAt,
       bytesTotal: 0,
@@ -3512,91 +3511,130 @@ export function createDahuaCctvManager({ db }) {
     };
     activeFmp4Hubs.set(hubKey, hub);
 
-    writeCctvLog(
-      'INFO',
-      'MSE_HUB_START',
-      `بدء جلسة بث مباشر fMP4 (${safeMode === 'copy' ? 'Zero-Transcode Remux -c:v copy' : 'H.264 Ultrafast'}): فرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main HD' : 'Sub SD'})`,
-      `mse_start_${hubKey}`,
-      5000
-    );
+    // Pace concurrent RTSP handshakes to the same branch DVR by 180ms so 4–8 simultaneous cameras never choke the branch router/DVR
+    const nowTs = Date.now();
+    const prevSpawnAt = dvrHandshakeLastAt.get(dvr.id) || 0;
+    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 180);
+    dvrHandshakeLastAt.set(dvr.id, nextAllowedAt);
+    const spawnDelayMs = Math.max(0, nextAllowedAt - nowTs);
 
-    let carry = Buffer.alloc(0);
+    const launchProc = () => {
+      if (activeFmp4Hubs.get(hubKey) !== hub) return;
+      const proc = spawn(resolveFfmpegBin(), args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      hub.proc = proc;
 
-    proc.stdout.on('data', (chunk) => {
-      hub.lastDataAt = Date.now();
-      hub.bytesTotal += chunk.length;
+      writeCctvLog(
+        'INFO',
+        'MSE_HUB_START',
+        `بدء جلسة بث مباشر fMP4 (${safeMode === 'copy' ? 'Zero-Transcode Remux -c:v copy' : 'H.264 Ultrafast'}): فرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main HD' : 'Sub SD'})`,
+        `mse_start_${hubKey}`,
+        5000
+      );
 
-      if (!hub.initBuf) {
-        carry = carry.length ? Buffer.concat([carry, chunk]) : chunk;
-        const boxes = parseIsoBoxes(carry);
-        const ftyp = boxes.find((b) => b.type === 'ftyp');
-        const moov = boxes.find((b) => b.type === 'moov');
-        if (ftyp && moov) {
-          const initEnd = moov.end;
-          hub.initBuf = Buffer.from(carry.subarray(0, initEnd));
-          const det = detectFmp4CodecMime(hub.initBuf);
-          hub.codecMime = det.codecMime;
-          hub.videoCodec = det.videoCodec;
-          hub.firstFrameMs = Date.now() - hub.startedAt;
-          const rest = carry.subarray(initEnd);
-          carry = Buffer.alloc(0);
+      let carry = Buffer.alloc(0);
 
-          writeCctvLog(
-            'INFO',
-            'MSE_INIT_READY',
-            `جاهزية البث fMP4 لفرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main' : 'Sub'}) خلال ${hub.firstFrameMs}ms | الترميز=${hub.videoCodec} (${hub.codecMime})`,
-            `mse_init_${hubKey}`,
-            8000
-          );
+      proc.stdout.on('data', (chunk) => {
+        hub.lastDataAt = Date.now();
+        hub.bytesTotal += chunk.length;
 
-          for (const clientRes of hub.clients) {
-            try {
-              if (!clientRes.headersSent) {
-                clientRes.writeHead(200, {
-                  'Content-Type': 'video/mp4',
-                  'Cache-Control': 'no-store, no-cache, must-revalidate',
-                  'Connection': 'keep-alive',
-                  'Access-Control-Allow-Origin': '*',
-                  'Access-Control-Expose-Headers': 'X-Video-Codec, X-Codec-Mime, X-Stream-Mode, X-First-Frame-Ms',
-                  'X-Video-Codec': hub.videoCodec,
-                  'X-Codec-Mime': hub.codecMime,
-                  'X-Stream-Mode': safeMode === 'copy' ? 'Zero-Transcode Remux' : 'H264 Compatibility',
-                  'X-First-Frame-Ms': String(hub.firstFrameMs),
-                });
-              }
-              clientRes.write(hub.initBuf);
-              if (rest.length > 0) clientRes.write(rest);
-            } catch (_) {}
+        if (!hub.initBuf) {
+          carry = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+          const boxes = parseIsoBoxes(carry);
+          const ftyp = boxes.find((b) => b.type === 'ftyp');
+          const moov = boxes.find((b) => b.type === 'moov');
+          if (ftyp && moov) {
+            const initEnd = moov.end;
+            hub.initBuf = Buffer.from(carry.subarray(0, initEnd));
+            const det = detectFmp4CodecMime(hub.initBuf);
+            hub.codecMime = det.codecMime;
+            hub.videoCodec = det.videoCodec;
+            hub.firstFrameMs = Date.now() - hub.startedAt;
+            const rest = carry.subarray(initEnd);
+            carry = Buffer.alloc(0);
+
+            writeCctvLog(
+              'INFO',
+              'MSE_INIT_READY',
+              `جاهزية البث fMP4 لفرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main' : 'Sub'}) خلال ${hub.firstFrameMs}ms | الترميز=${hub.videoCodec} (${hub.codecMime})`,
+              `mse_init_${hubKey}`,
+              8000
+            );
+
+            for (const clientRes of hub.clients) {
+              try {
+                if (!clientRes.headersSent) {
+                  clientRes.writeHead(200, {
+                    'Content-Type': 'video/mp4',
+                    'Cache-Control': 'no-store, no-cache, must-revalidate',
+                    'Connection': 'keep-alive',
+                    'Access-Control-Allow-Origin': '*',
+                    'Access-Control-Expose-Headers': 'X-Video-Codec, X-Codec-Mime, X-Stream-Mode, X-First-Frame-Ms',
+                    'X-Video-Codec': hub.videoCodec,
+                    'X-Codec-Mime': hub.codecMime,
+                    'X-Stream-Mode': safeMode === 'copy' ? 'Zero-Transcode Remux' : 'H264 Compatibility',
+                    'X-First-Frame-Ms': String(hub.firstFrameMs),
+                  });
+                }
+                clientRes.write(hub.initBuf);
+                if (rest.length > 0) clientRes.write(rest);
+              } catch (_) {}
+            }
+
+            for (const muxCb of hub.muxClients) {
+              try {
+                muxCb({ type: 'init', hub, data: hub.initBuf });
+                if (rest.length > 0) muxCb({ type: 'chunk', hub, data: rest });
+              } catch (_) {}
+            }
+          } else if (carry.length > 4 * 1024 * 1024) {
+            carry = Buffer.alloc(0);
           }
-        } else if (carry.length > 4 * 1024 * 1024) {
-          carry = Buffer.alloc(0);
+          return;
         }
-        return;
-      }
 
-      for (const clientRes of hub.clients) {
-        try {
-          if (clientRes.headersSent && !clientRes.writableEnded) {
-            clientRes.write(chunk);
-          }
-        } catch (_) {}
-      }
-    });
+        for (const clientRes of hub.clients) {
+          try {
+            if (clientRes.headersSent && !clientRes.writableEnded) {
+              clientRes.write(chunk);
+            }
+          } catch (_) {}
+        }
 
-    proc.on('close', () => {
-      activeFmp4Hubs.delete(hubKey);
-      for (const clientRes of hub.clients) {
-        try {
-          if (!clientRes.headersSent) {
-            clientRes.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
-            clientRes.end(JSON.stringify({ ok: false, error: 'انقطع اتصال RTSP بكاميرا الفرع' }));
-          } else if (!clientRes.writableEnded) {
-            clientRes.end();
-          }
-        } catch (_) {}
-      }
-      hub.clients.clear();
-    });
+        for (const muxCb of hub.muxClients) {
+          try {
+            muxCb({ type: 'chunk', hub, data: chunk });
+          } catch (_) {}
+        }
+      });
+
+      proc.on('close', () => {
+        activeFmp4Hubs.delete(hubKey);
+        for (const clientRes of hub.clients) {
+          try {
+            if (!clientRes.headersSent) {
+              clientRes.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+              clientRes.end(JSON.stringify({ ok: false, error: 'انقطع اتصال RTSP بكاميرا الفرع' }));
+            } else if (!clientRes.writableEnded) {
+              clientRes.end();
+            }
+          } catch (_) {}
+        }
+        hub.clients.clear();
+        for (const muxCb of hub.muxClients) {
+          try { muxCb({ type: 'close', hub }); } catch (_) {}
+        }
+        hub.muxClients.clear();
+      });
+    };
+
+    if (spawnDelayMs > 0) {
+      setTimeout(launchProc, spawnDelayMs);
+    } else {
+      launchProc();
+    }
 
     return hub;
   }
@@ -3685,11 +3723,11 @@ export function createDahuaCctvManager({ db }) {
 
     const cleanup = () => {
       hub.clients.delete(res);
-      if (hub.clients.size === 0 && !hub.idleTimer) {
+      if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
         // Keep hub warm for 6 seconds in case user switches Fit/Fill or fullscreen, then close RTSP to save 100% bandwidth
         hub.idleTimer = setTimeout(() => {
-          if (hub.clients.size === 0) {
-            try { hub.proc.kill(); } catch (_) {}
+          if (hub.clients.size === 0 && hub.muxClients.size === 0) {
+            try { if (hub.proc) hub.proc.kill(); } catch (_) {}
             activeFmp4Hubs.delete(hub.hubKey);
             writeCctvLog('INFO', 'MSE_HUB_STOP', `إيقاف جلسة البث fMP4 تلقائياً لعدم وجود مشاهدين: فرع=${hub.dvrName} كاميرا=${hub.ch}`);
           }
@@ -3700,6 +3738,156 @@ export function createDahuaCctvManager({ db }) {
     req.on('close', cleanup);
     res.on('close', cleanup);
     res.on('error', cleanup);
+  }
+
+  // Single-Socket Multiplexed fMP4/MSE Stream for 4–36 Multi-Camera Grids (/api/cctv/mse-mux):
+  // Combines all visible cameras onto 1 HTTP connection so the browser NEVER hits the 6-connection-per-origin limit!
+  async function subscribeClientToMultiplexedFmp4Stream({ items = [], actor = '', role = 'super', req, res }) {
+    const validItems = Array.isArray(items) ? items.slice(0, 36) : [];
+    if (!validItems.length) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+      res.end(JSON.stringify({ ok: false, error: 'قائمة الكاميرات فارغة' }));
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': '*',
+    });
+
+    if (res.socket && typeof res.socket.setNoDelay === 'function') {
+      try { res.socket.setNoDelay(true); } catch (_) {}
+    }
+
+    let closed = false;
+    const writeMuxPacket = (slotIdx, pktType, payloadBuf) => {
+      if (closed || res.writableEnded) return;
+      const body = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
+      const hdr = Buffer.allocUnsafe(6);
+      hdr[0] = slotIdx & 0xff;
+      hdr[1] = pktType & 0xff; // 1 = META JSON, 2 = fMP4 INIT/CHUNK, 3 = ERROR JSON
+      hdr.writeUInt32BE(body.length, 2);
+      try {
+        res.write(hdr);
+        if (body.length > 0) res.write(body);
+      } catch (_) {}
+    };
+
+    const subscriptions = []; // Array<{ hub, cb }>
+
+    const detachAll = () => {
+      if (closed) return;
+      closed = true;
+      for (const sub of subscriptions) {
+        const { hub, cb } = sub;
+        hub.muxClients.delete(cb);
+        if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
+          hub.idleTimer = setTimeout(() => {
+            if (hub.clients.size === 0 && hub.muxClients.size === 0) {
+              try { if (hub.proc) hub.proc.kill(); } catch (_) {}
+              activeFmp4Hubs.delete(hub.hubKey);
+              writeCctvLog('INFO', 'MSE_HUB_STOP', `إيقاف جلسة البث fMP4 تلقائياً لعدم وجود مشاهدين: فرع=${hub.dvrName} كاميرا=${hub.ch}`);
+            }
+          }, 6000);
+        }
+      }
+      subscriptions.length = 0;
+    };
+
+    req.on('close', detachAll);
+    res.on('close', detachAll);
+    res.on('error', detachAll);
+
+    // Attach each requested camera slot asynchronously in parallel
+    await Promise.all(
+      validItems.map(async (it, slotIdx) => {
+        if (closed) return;
+        const dvrId = String((it && it.dvr_id) || '').trim();
+        const channel = Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1));
+        const hd = Boolean(it && it.hd);
+        const mode = (it && it.mode) === 'h264' ? 'h264' : 'copy';
+
+        const dvr = getRawDvr(dvrId);
+        if (!dvr) {
+          writeMuxPacket(slotIdx, 3, JSON.stringify({ error: 'جهاز الـ DVR غير موجود' }));
+          return;
+        }
+        resolveActiveBridgeDevice(dvr);
+        if (!canAdminAccessDvr(dvr, actor, role)) {
+          writeMuxPacket(slotIdx, 3, JSON.stringify({ error: 'لا تملك صلاحية الوصول لهذا الفرع' }));
+          return;
+        }
+
+        const isRouterMode = dvr.connection_mode === 'router' && dvr.router_host;
+        const rtspHost = isRouterMode ? String(dvr.router_host).trim() : String(dvr.host || '').trim();
+        const rtspPort = isRouterMode ? (Number(dvr.router_rtsp_port || 554) || 554) : (Number(dvr.rtsp_port || 554) || 554);
+        const rtspOpen = await checkRtspTcpPortFast(rtspHost, rtspPort, 1100);
+        if (closed) return;
+        if (!rtspOpen) {
+          writeMuxPacket(
+            slotIdx,
+            3,
+            JSON.stringify({
+              error: `منفذ RTSP (${rtspHost}:${rtspPort}) غير مفتوح في راوتر الفرع`,
+            })
+          );
+          return;
+        }
+
+        let hub;
+        try {
+          hub = getOrCreateFmp4Hub(dvr, channel, hd, mode);
+        } catch (e) {
+          writeMuxPacket(slotIdx, 3, JSON.stringify({ error: (e && e.message) || 'تعذر فتح بث الكاميرا' }));
+          return;
+        }
+
+        if (hub.idleTimer) {
+          clearTimeout(hub.idleTimer);
+          hub.idleTimer = null;
+        }
+
+        let sentMeta = false;
+        const sendMetaOnce = () => {
+          if (sentMeta || closed) return;
+          sentMeta = true;
+          writeMuxPacket(
+            slotIdx,
+            1,
+            JSON.stringify({
+              codec: hub.videoCodec || 'H.264',
+              mime: hub.codecMime || 'video/mp4; codecs="avc1.640020"',
+              mode: hub.mode,
+              ttffMs: hub.firstFrameMs || 160,
+            })
+          );
+        };
+
+        const muxCb = (evt) => {
+          if (closed) return;
+          if (evt.type === 'init') {
+            sendMetaOnce();
+            writeMuxPacket(slotIdx, 2, evt.data);
+          } else if (evt.type === 'chunk') {
+            if (!sentMeta) sendMetaOnce();
+            writeMuxPacket(slotIdx, 2, evt.data);
+          } else if (evt.type === 'close') {
+            writeMuxPacket(slotIdx, 3, JSON.stringify({ error: 'انقطع اتصال RTSP بكاميرا الفرع' }));
+          }
+        };
+
+        hub.muxClients.add(muxCb);
+        subscriptions.push({ hub, cb: muxCb });
+
+        if (hub.initBuf) {
+          sendMetaOnce();
+          writeMuxPacket(slotIdx, 2, hub.initBuf);
+        }
+      })
+    );
   }
 
   async function negotiateWebRtcWhep({ dvrId, channel = 1, hd = false, offerSdp = '', actor = '', role = 'super' }) {
@@ -3982,6 +4170,7 @@ export function createDahuaCctvManager({ db }) {
     downloadRecordingClip,
     handleAction,
     subscribeClientToFmp4Stream,
+    subscribeClientToMultiplexedFmp4Stream,
     negotiateWebRtcWhep,
     proxyMediaMtxHls,
     syncAndEnsureMediaMtxGateway,
