@@ -617,6 +617,7 @@ pub fn run_capture_agent() {
     let mut last_link_read = Instant::now();
     let _ = (&mut last_pw, &mut last_rd_srv, &mut last_rd_key, &mut last_try, &mut last_ok);
     loop {
+        crate::common::check_and_display_user_session_broadcast();
         if last_link_read.elapsed() >= Duration::from_secs(5) {
             cached_link = read_client();
             last_link_read = Instant::now();
@@ -1962,6 +1963,7 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
     // Only include `alert` inside poll `state` for LAN polling (`server.rs` reads `poll.alert`);
     // Relay devices report alerts via dedicated `/api/v1/device/alert` BEFORE long-polling so
     // base64 screenshots/camera photos never stall or time out the 20s `/api/v1/device/poll` request.
+    let hw = crate::common::get_cached_hardware_health(false);
     let state = json!({
         "device_id": link.device_id,
         "hostname": hostname(),
@@ -1974,6 +1976,11 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
         "sites": crate::proxy::recent_sites(),
         "rustdesk_id": link.rustdesk_id.clone(),
         "denied": crate::proxy::recent_denied(),
+        "disk_free_gb": hw.disk_free_gb,
+        "disk_total_gb": hw.disk_total_gb,
+        "ram_total_gb": hw.ram_total_gb,
+        "ram_used_pct": hw.ram_used_pct,
+        "uptime_hours": hw.uptime_hours,
         "alert": if matches!(transport, Transport::Lan) {
             parse_pending_alert(&link.pending_alert)
         } else {
@@ -2223,6 +2230,62 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
                 let c = read_config();
                 crate::common::apply_usb_storage_policy(c.usb_block);
                 log_action("USB mass storage reset to group/global policy");
+                Ok(())
+            } else if cmd == "optimize_pc" {
+                std::thread::spawn(|| {
+                    let report = crate::common::run_on_demand_optimize_pc();
+                    log_action(&report);
+                    let mut l = read_client();
+                    l.pending_event = format!("svc:{}", report);
+                    let _ = write_client(&l);
+                });
+                Ok(())
+            } else if cmd == "fix_printers" {
+                std::thread::spawn(|| {
+                    let report = crate::common::run_on_demand_fix_printers();
+                    log_action(&report);
+                    let mut l = read_client();
+                    l.pending_event = format!("svc:{}", report);
+                    let _ = write_client(&l);
+                });
+                Ok(())
+            } else if cmd == "scan_startup" {
+                std::thread::spawn(|| {
+                    let report = crate::common::run_on_demand_startup_audit(None);
+                    log_action(&report);
+                    let mut l = read_client();
+                    l.pending_event = format!("svc:{}", report);
+                    let _ = write_client(&l);
+                });
+                Ok(())
+            } else if let Some(target_app) = cmd.strip_prefix("remove_startup:") {
+                let target_owned = target_app.trim().to_string();
+                std::thread::spawn(move || {
+                    let report = crate::common::run_on_demand_startup_audit(Some(&target_owned));
+                    log_action(&report);
+                    let mut l = read_client();
+                    l.pending_event = format!("svc:{}", report);
+                    let _ = write_client(&l);
+                });
+                Ok(())
+            } else if let Some(msg_txt) = cmd.strip_prefix("msg:") {
+                let msg_owned = msg_txt.trim().to_string();
+                std::thread::spawn(move || {
+                    let report = crate::common::show_admin_broadcast_message(&msg_owned);
+                    log_action(&report);
+                    let mut l = read_client();
+                    l.pending_event = format!("svc:{}", report);
+                    let _ = write_client(&l);
+                });
+                Ok(())
+            } else if cmd == "refresh_health" {
+                let hw = crate::common::get_cached_hardware_health(true);
+                let mut l = read_client();
+                l.pending_event = format!(
+                    "svc:💻 الحالة الصحية للجهاز: القرص C متاح {:.1} GB من {:.1} GB | الرام {}% من {:.1} GB | يعمل منذ {:.1} ساعة",
+                    hw.disk_free_gb, hw.disk_total_gb, hw.ram_used_pct, hw.ram_total_gb, hw.uptime_hours
+                );
+                let _ = write_client(&l);
                 Ok(())
             } else {
                 Ok(())

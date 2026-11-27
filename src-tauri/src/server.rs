@@ -36,6 +36,16 @@ pub struct Device {
     pub stream_until: u64,
     /// Last command id applied by the device (so a restart never re-applies it).
     pub last_command_id: String,
+    #[serde(default)]
+    pub disk_free_gb: f64,
+    #[serde(default)]
+    pub disk_total_gb: f64,
+    #[serde(default)]
+    pub ram_total_gb: f64,
+    #[serde(default)]
+    pub ram_used_pct: u32,
+    #[serde(default)]
+    pub uptime_hours: f64,
 }
 
 #[derive(Serialize)]
@@ -149,6 +159,16 @@ struct PollIn {
     denied: Vec<String>,
     #[serde(default)]
     event: String,
+    #[serde(default)]
+    disk_free_gb: f64,
+    #[serde(default)]
+    disk_total_gb: f64,
+    #[serde(default)]
+    ram_total_gb: f64,
+    #[serde(default)]
+    ram_used_pct: u32,
+    #[serde(default)]
+    uptime_hours: f64,
     #[serde(default)]
     alert: serde_json::Value,
 }
@@ -3623,6 +3643,11 @@ fn handle_poll(mut req: Request, registry: &Arc<Mutex<Registry>>) {
                 stream_mode: stream_mode.clone(),
                 stream_until,
                 last_command_id: old.as_ref().map(|d| d.last_command_id.clone()).unwrap_or_default(),
+                disk_free_gb: if poll.disk_total_gb > 0.0 { poll.disk_free_gb } else { old.as_ref().map(|d| d.disk_free_gb).unwrap_or(0.0) },
+                disk_total_gb: if poll.disk_total_gb > 0.0 { poll.disk_total_gb } else { old.as_ref().map(|d| d.disk_total_gb).unwrap_or(0.0) },
+                ram_total_gb: if poll.ram_total_gb > 0.0 { poll.ram_total_gb } else { old.as_ref().map(|d| d.ram_total_gb).unwrap_or(0.0) },
+                ram_used_pct: if poll.ram_total_gb > 0.0 { poll.ram_used_pct } else { old.as_ref().map(|d| d.ram_used_pct).unwrap_or(0) },
+                uptime_hours: if poll.uptime_hours > 0.0 { poll.uptime_hours } else { old.as_ref().map(|d| d.uptime_hours).unwrap_or(0.0) },
             },
         );
         let should_persist = match (old.as_ref(), reg.devices.get(&poll.device_id)) {
@@ -4118,6 +4143,11 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
                 "rustdesk_id": d.rustdesk_id,
                 "rustdesk_password": d.rustdesk_password,
                 "screen_requested": d.screen_requested,
+                "disk_free_gb": d.disk_free_gb,
+                "disk_total_gb": d.disk_total_gb,
+                "ram_total_gb": d.ram_total_gb,
+                "ram_used_pct": d.ram_used_pct,
+                "uptime_hours": d.uptime_hours,
                 "pending_command": reg.pending.get(&d.device_id).cloned().unwrap_or_default(),
                 "latest_client_version": APP_VERSION,
                 "online": now_ms().saturating_sub(d.last_seen) < ONLINE_WINDOW_MS,
@@ -4136,11 +4166,16 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
             "unblock" => "unblock",
             "usb_block" => "usb_block",
             "usb_unblock" => "usb_unblock",
+            "usb_inherit" => "usb_inherit",
             "restart" => "restart",
             "shutdown" => "shutdown",
             "cancel_power" => "cancel_power",
             "update_client" => "update_client",
-            s if s.starts_with("throttle:") => s,
+            "optimize_pc" => "optimize_pc",
+            "fix_printers" => "fix_printers",
+            "scan_startup" => "scan_startup",
+            "refresh_health" => "refresh_health",
+            s if s.starts_with("throttle:") || s.starts_with("remove_startup:") || s.starts_with("msg:") => s,
             _ => {
                 let _ = req.respond(json_response(json!({"ok": false, "error": "invalid command"}), 400));
                 return;
@@ -4431,6 +4466,11 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
             "usb_block" => "usb_block",
             "usb_unblock" => "usb_unblock",
             "update_client" => "update_client",
+            "optimize_pc" => "optimize_pc",
+            "fix_printers" => "fix_printers",
+            "scan_startup" => "scan_startup",
+            "refresh_health" => "refresh_health",
+            s if s.starts_with("msg:") => s,
             _ => { let _ = req.respond(json_response(json!({"ok": false, "error": "invalid command"}), 400)); return; }
         };
         let targets: Vec<_> = reg.devices.values().filter(|d| d.group_id == gid).map(|d| d.device_id.clone()).collect();
@@ -4473,10 +4513,14 @@ impl ServerHandle {
     /// Supports: "block", "unblock", "throttle:<kbps>"
     pub fn send_command(&self, device_id: &str, command: &str, actor: &str, actor_role: &str) -> Result<(), String> {
         let valid = command == "block" || command == "unblock"
-            || command == "usb_block" || command == "usb_unblock"
+            || command == "usb_block" || command == "usb_unblock" || command == "usb_inherit"
             || command.starts_with("throttle:")
             || command == "restart" || command == "shutdown" || command == "cancel_power"
-            || command == "update_client";
+            || command == "update_client"
+            || command == "optimize_pc" || command == "fix_printers"
+            || command == "scan_startup" || command == "refresh_health"
+            || command.starts_with("remove_startup:")
+            || command.starts_with("msg:");
         if !valid {
             return Err("أمر غير معروف".into());
         }
@@ -4853,6 +4897,11 @@ impl ServerHandle {
             "usb_block" => "usb_block",
             "usb_unblock" => "usb_unblock",
             "update_client" => "update_client",
+            "optimize_pc" => "optimize_pc",
+            "fix_printers" => "fix_printers",
+            "scan_startup" => "scan_startup",
+            "refresh_health" => "refresh_health",
+            s if s.starts_with("msg:") => s,
             _ => return Err("invalid command".into()),
         };
         let audit_act = match cmd_type {
@@ -4892,6 +4941,12 @@ fn command_audit_action(command: &str) -> &'static str {
         "shutdown" => "device_shutdown",
         "cancel_power" => "device_cancel_power",
         "update_client" => "device_update_client",
+        "optimize_pc" => "device_optimize_pc",
+        "fix_printers" => "device_fix_printers",
+        "scan_startup" => "device_scan_startup",
+        "refresh_health" => "device_refresh_health",
+        s if s.starts_with("remove_startup:") => "device_remove_startup",
+        s if s.starts_with("msg:") => "device_broadcast_msg",
         _ => "device_throttle",
     }
 }

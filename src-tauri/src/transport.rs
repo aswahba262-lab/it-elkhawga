@@ -239,6 +239,7 @@ impl RelayClient {
 pub fn lan_poll(http: &ureq::Agent, link: &ClientLink, ack_command_id: Option<&str>) -> Option<Value> {
     let cfg = read_config();
     let alert = serde_json::from_str::<Value>(&link.pending_alert).unwrap_or(Value::Null);
+    let hw = crate::common::get_cached_hardware_health(false);
     let body = json!({
         "device_id": link.device_id,
         "hostname": hostname(),
@@ -252,6 +253,11 @@ pub fn lan_poll(http: &ureq::Agent, link: &ClientLink, ack_command_id: Option<&s
         "sites": crate::proxy::recent_sites(),
         "denied": crate::proxy::recent_denied(),
         "event": link.pending_event.clone(),
+        "disk_free_gb": hw.disk_free_gb,
+        "disk_total_gb": hw.disk_total_gb,
+        "ram_total_gb": hw.ram_total_gb,
+        "ram_used_pct": hw.ram_used_pct,
+        "uptime_hours": hw.uptime_hours,
         "alert": alert,
     });
     let resp = http

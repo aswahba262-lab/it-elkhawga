@@ -1400,10 +1400,48 @@
       ? '<span class="badge amber" title="منافذ تخزين USB والفلاشات مقفولة على هذا الجهاز">🔌 USB مقفول</span>'
       : '';
     let evBadge = '';
+    let svcResultBanner = '';
     if (d.last_event === 'unblock_password' && d.last_event_at) {
       evBadge = '<span class="badge gold">فتح بكلمة سر · ' + ago(d.last_event_at) + '</span>';
     } else if (d.last_event === 'block_password' && d.last_event_at) {
       evBadge = '<span class="badge violet">قفل يدوي · ' + ago(d.last_event_at) + '</span>';
+    } else if (typeof d.last_event === 'string' && d.last_event.startsWith('svc:')) {
+      const svcMsg = d.last_event.slice(4);
+      evBadge = '<span class="badge green" title="' + esc(svcMsg) + '">⚡ تم تنفيذ خدمة · ' + (d.last_event_at ? ago(d.last_event_at) : 'الآن') + '</span>';
+      svcResultBanner =
+        '<div style="width:100%;margin-top:8px;padding:7px 11px;border-radius:8px;background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.28);font-size:12px;font-weight:700;color:#059669;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+        '<span>' + esc(svcMsg) + '</span>' +
+        '<span class="mono" style="font-size:11px;color:#64748b;">' + (d.last_event_at ? ago(d.last_event_at) : '') + '</span>' +
+        '</div>';
+    }
+
+    // Hardware Health & Disk Space Alert Badge (Zero-CPU telemetry sampled every 5 mins)
+    const diskFreeGb = Number(d.disk_free_gb || 0);
+    const diskTotalGb = Number(d.disk_total_gb || 0);
+    const ramTotalGb = Number(d.ram_total_gb || 0);
+    const ramUsedPct = Number(d.ram_used_pct || 0);
+    const uptimeHours = Number(d.uptime_hours || 0);
+    const isLowDisk = diskTotalGb > 0 && diskFreeGb < 12;
+    const isWarnDisk = diskTotalGb > 0 && !isLowDisk && diskFreeGb < 25;
+    let hwHealthBadges = '';
+    if (diskTotalGb > 0) {
+      const dClr = isLowDisk
+        ? 'background:rgba(239,68,68,0.16);color:#dc2626;border:1px solid rgba(239,68,68,0.4);'
+        : (isWarnDisk
+          ? 'background:rgba(245,158,11,0.15);color:#d97706;'
+          : 'background:rgba(16,185,129,0.12);color:#059669;');
+      const dIcon = isLowDisk ? '🚨 C: ممتلئ ' : (isWarnDisk ? '⚠️ C: حر ' : '💾 C: حر ');
+      hwHealthBadges +=
+        '<span class="device-meta-pill mono" dir="ltr" style="' + dClr + 'font-weight:800;" title="المساحة الفارغة على القرص C: ' + diskFreeGb + ' GB من إجمالي ' + diskTotalGb + ' GB">' +
+        dIcon + diskFreeGb + '/' + diskTotalGb + ' GB</span>';
+    }
+    if (ramTotalGb > 0) {
+      const rClr = ramUsedPct >= 88
+        ? 'background:rgba(239,68,68,0.14);color:#dc2626;'
+        : 'background:rgba(14,165,233,0.11);color:#0284c7;';
+      hwHealthBadges +=
+        '<span class="device-meta-pill mono" dir="ltr" style="' + rClr + 'font-weight:700;" title="استهلاك الذاكرة العشوائية RAM: ' + ramUsedPct + '% من إجمالي ' + ramTotalGb + ' GB' + (uptimeHours > 0 ? (' · مدة تشغيل الويندوز: ' + uptimeHours + ' ساعة') : '') + '">' +
+        '🧠 RAM ' + ramUsedPct + '% (' + ramTotalGb + 'G)' + (uptimeHours >= 1 ? (' · ⏱ ' + Math.round(uptimeHours) + 'h') : '') + '</span>';
     }
     const shown = d.label || d.hostname || d.device_id;
     const sub = d.label && d.hostname ? esc(d.hostname) : '';
@@ -1421,6 +1459,14 @@
       (online ? '<button class="btn btn-danger btn-sm" data-dev-cmd="block" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '">قفل</button> ' +
         '<button class="btn btn-success btn-sm" data-dev-cmd="unblock" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '">فتح</button> ' +
         usbBtn +
+        '<details class="power-menu"><summary class="btn btn-ghost btn-sm" style="border-color:rgba(14,165,233,0.4);color:#0284c7;font-weight:700;">⚡ خدمات فورية</summary><div class="power-list" style="min-width:235px;">' +
+        '<button type="button" data-dev-cmd="optimize_pc" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🧹 تنظيف وتسريع الجهاز (Temp + DNS)</button>' +
+        '<button type="button" data-dev-cmd="fix_printers" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🖨️ إصلاح الطابعات وطابور الطباعة</button>' +
+        '<button type="button" data-dev-cmd="scan_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🚀 كشف برامج بدء التشغيل الثقيلة</button>' +
+        '<button type="button" data-dev-prompt-cmd="remove_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✂️ تعطيل برنامج من بدء التشغيل...</button>' +
+        '<button type="button" data-dev-prompt-cmd="msg" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📢 رسالة تنبيه فورية على الشاشة...</button>' +
+        '<button type="button" data-dev-cmd="refresh_health" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">💻 فحص حالة الهارد C: والـ RAM الآن</button>' +
+        '</div></details> ' +
         '<details class="power-menu"><summary class="btn btn-ghost btn-sm">⏻ الطاقة</summary><div class="power-list">' +
         '<button type="button" data-dev-cmd="restart" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⟳ إعادة تشغيل</button>' +
         '<button type="button" class="danger" data-dev-cmd="shutdown" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⏻ إيقاف التشغيل</button>' +
@@ -1445,6 +1491,7 @@
     return '<div class="device-card' + (online ? (d.blocked ? ' is-blocked' : ' is-open') : ' is-offline') + '" data-device-id="' + esc(d.device_id) + '"' +
       ' data-online="' + (online ? '1' : '0') + '" data-blocked="' + (d.blocked ? '1' : '0') + '"' +
       ' data-usb-blocked="' + (usbBlocked ? '1' : '0') + '"' +
+      ' data-low-disk="' + (isLowDisk ? '1' : '0') + '"' +
       ' data-outdated="' + (isLatestVer ? '0' : '1') + '"' +
       ' data-group="' + esc(d.group_id || '') + '" data-q="' + esc(searchText) + '">' +
       '<div class="device-card-header">' +
@@ -1465,6 +1512,7 @@
       (sub ? '<span class="device-hostname-text">' + sub + '</span>' : '') +
       '<span class="device-meta-pill ip">' + esc(d.ip || '—') + '</span>' +
       '<span class="device-meta-pill time">' + (d.last_seen ? ago(d.last_seen) : '-') + '</span>' +
+      hwHealthBadges +
       (rd ? '<span class="device-meta-pill rd">RustDesk: ' + rd + '</span>' : '') +
       '</div>' +
       '</div>' +
@@ -1493,6 +1541,7 @@
       sitesCell(d.sites, d.denied) +
       '</div>' +
       '</div>' +
+      svcResultBanner +
       '</div>' +
       '</div>';
   }
@@ -1522,6 +1571,8 @@
       d.rustdesk_password || '',
       d.last_event || '',
       d.last_event_at || 0,
+      d.disk_free_gb || 0,
+      d.ram_used_pct || 0,
       (d.sites || []).join(','),
       (d.denied || []).join(','),
     ].join('\x1f')).join('\n');
@@ -1577,7 +1628,7 @@
   /* ---------- بحث وفلترة الأجهزة (LAN و Relay) ---------- */
   const deviceFilters = {};
   const FILTER_PILLS = [
-    ['all', 'الكل'], ['online', 'متصل'], ['offline', 'غير متصل'], ['blocked', 'مقفول'], ['open', 'مفتوح'], ['usb_locked', 'USB مقفول'], ['outdated', 'يحتاج تحديث'],
+    ['all', 'الكل'], ['online', 'متصل'], ['offline', 'غير متصل'], ['blocked', 'مقفول'], ['open', 'مفتوح'], ['usb_locked', 'USB مقفول'], ['low_disk', 'قرص C ممتلئ'], ['outdated', 'يحتاج تحديث'],
   ];
 
   function mountDeviceToolbar(containerId) {
@@ -1626,12 +1677,13 @@
     const f = deviceFilters[containerId];
     if (!box || !f) return;
     const cards = Array.from(box.querySelectorAll('.device-card'));
-    const counts = { all: 0, online: 0, offline: 0, blocked: 0, open: 0, usb_locked: 0, outdated: 0 };
+    const counts = { all: 0, online: 0, offline: 0, blocked: 0, open: 0, usb_locked: 0, low_disk: 0, outdated: 0 };
     let visible = 0;
     cards.forEach((c) => {
       const on = c.dataset.online === '1';
       const bl = c.dataset.blocked === '1';
       const ubl = c.dataset.usbBlocked === '1';
+      const lowD = c.dataset.lowDisk === '1';
       const out = c.dataset.outdated === '1';
       const inGroup = !f.group || c.dataset.group === f.group;
       const inSearch = !f.q || (c.dataset.q || '').includes(f.q);
@@ -1640,10 +1692,11 @@
         counts[on ? 'online' : 'offline']++;
         if (on) counts[bl ? 'blocked' : 'open']++;
         if (ubl) counts.usb_locked++;
+        if (lowD) counts.low_disk++;
         if (out) counts.outdated++;
       }
       const statusOk = f.status === 'all' || (f.status === 'online' && on) || (f.status === 'offline' && !on) ||
-        (f.status === 'blocked' && on && bl) || (f.status === 'open' && on && !bl) || (f.status === 'usb_locked' && ubl) || (f.status === 'outdated' && out);
+        (f.status === 'blocked' && on && bl) || (f.status === 'open' && on && !bl) || (f.status === 'usb_locked' && ubl) || (f.status === 'low_disk' && lowD) || (f.status === 'outdated' && out);
       const show = inGroup && inSearch && statusOk;
       c.style.display = show ? '' : 'none';
       if (show) visible++;
@@ -1688,6 +1741,10 @@
       const DONE = {
         usb_block: '🔌 تم إرسال أمر قفل منافذ تخزين USB للجهاز',
         usb_unblock: '🔓 تم إرسال أمر فتح منافذ تخزين USB للجهاز',
+        optimize_pc: '🧹 تم إرسال أمر تنظيف وتسريع الجهاز — ستظهر النتيجة على بطاقة الجهاز خلال ثوانٍ',
+        fix_printers: '🖨️ تم إرسال أمر إصلاح الطابعات وطابور الطباعة — ستظهر قائمة الطابعات على بطاقة الجهاز خلال ثوانٍ',
+        scan_startup: '🚀 تم إرسال أمر فحص برامج بدء التشغيل — ستظهر القائمة على بطاقة الجهاز خلال ثوانٍ',
+        refresh_health: '💻 تم إرسال طلب فحص الهارد C: والـ RAM',
         restart: 'تم إرسال أمر إعادة التشغيل — يُنفَّذ بعد 60 ثانية',
         shutdown: 'تم إرسال أمر إيقاف التشغيل — يُنفَّذ بعد 60 ثانية',
         cancel_power: 'تم إرسال أمر الإلغاء',
@@ -1700,6 +1757,83 @@
       }
     } catch (err) { toast(err.message || 'فشل إرسال الأمر', 'error'); }
   });
+
+  // معالج الأوامر التفاعلية (إرسال رسالة منبثقة للموظف / تعطيل برنامج بدء تشغيل محدد)
+  document.addEventListener('click', async (e) => {
+    const pb = e.target.closest('[data-dev-prompt-cmd]');
+    if (!pb) return;
+    const kind = pb.dataset.devPromptCmd;
+    const devId = pb.dataset.id;
+    const name = pb.dataset.deviceName || 'الجهاز';
+    const isRelay = pb.dataset.transport === 'relay';
+    const menu = pb.closest('details.power-menu');
+    if (menu) menu.open = false;
+
+    let fullCmd = '';
+    let doneMsg = '';
+    if (kind === 'msg') {
+      const txt = prompt('📢 اكتب رسالة التنبيه الفورية التي ستظهر أمام الموظف على شاشة "' + name + '":', 'تنبيه من قسم IT: يرجى حفظ العمل المفتوح.');
+      if (!txt || !txt.trim()) return;
+      fullCmd = 'msg:' + txt.trim();
+      doneMsg = '📢 تم إرسال الرسالة المنبثقة إلى شاشة "' + name + '"';
+    } else if (kind === 'remove_startup') {
+      const appName = prompt('✂️ اكتب اسم برنامج بدء التشغيل المراد تعطيله وحذفه من "' + name + '"\n(اضغط أولاً على «🚀 كشف برامج بدء التشغيل» لمعرفة الأسماء المكتشفة على الجهاز):');
+      if (!appName || !appName.trim()) return;
+      fullCmd = 'remove_startup:' + appName.trim();
+      doneMsg = '✂️ تم إرسال أمر تعطيل برنامج بدء التشغيل «' + appName.trim() + '»';
+    } else {
+      return;
+    }
+
+    try {
+      const r = isRelay
+        ? await api.sendRelayCommand(devId, fullCmd, currentAdminUser, currentAdminRole)
+        : await api.sendDeviceCommand(devId, fullCmd, currentAdminUser, currentAdminRole);
+      if (r && r.success === false) {
+        toast(r.error || 'فشل إرسال الأمر', 'error');
+        return;
+      }
+      toast(doneMsg);
+      setTimeout(isRelay ? loadRelayDevices : loadDevices, 1200);
+    } catch (err) {
+      toast(err.message || 'فشل إرسال الأمر', 'error');
+    }
+  });
+
+  if ($('optimizeAllLanBtn')) {
+    $('optimizeAllLanBtn').addEventListener('click', async () => {
+      if (!confirm('تنظيف وتسريع جميع الأجهزة المتصلة على الشبكة المحلية (مسح Temp وPrefetch وكاش DNS)؟')) return;
+      const r = await api.sendDeviceCommand('*', 'optimize_pc', currentAdminUser, currentAdminRole);
+      if (r && r.success === false) toast(r.error || 'فشل إرسال الأمر', 'error');
+      else toast('🧹 تم إرسال أمر التنظيف والتسريع لكل الأجهزة المتصلة');
+    });
+  }
+  if ($('broadcastAllLanBtn')) {
+    $('broadcastAllLanBtn').addEventListener('click', async () => {
+      const txt = prompt('📢 اكتب رسالة التنبيه الإدارية الجماعية التي ستظهر على شاشات جميع الأجهزة المتصلة:', 'تنبيه من إدارة تكنولوجيا المعلومات (IT): يرجى حفظ الفواتير والعمل المفتوح.');
+      if (!txt || !txt.trim()) return;
+      const r = await api.sendDeviceCommand('*', 'msg:' + txt.trim(), currentAdminUser, currentAdminRole);
+      if (r && r.success === false) toast(r.error || 'فشل إرسال الرسالة', 'error');
+      else toast('📢 تم إرسال الرسالة الإدارية الجماعية لجميع الأجهزة');
+    });
+  }
+  if ($('relayOptimizeAllBtn')) {
+    $('relayOptimizeAllBtn').addEventListener('click', async () => {
+      if (!confirm('تنظيف وتسريع جميع أجهزة الفروع المربوطة بالـ Relay (مسح Temp وPrefetch وكاش DNS)؟')) return;
+      const r = await api.sendRelayCommand('*', 'optimize_pc', currentAdminUser, currentAdminRole);
+      if (r && r.success === false) toast(r.error || 'فشل إرسال الأمر', 'error');
+      else { toast('🧹 تم إرسال أمر التنظيف والتسريع لكل أجهزة الفروع'); setTimeout(loadRelayDevices, 1200); }
+    });
+  }
+  if ($('relayBroadcastAllBtn')) {
+    $('relayBroadcastAllBtn').addEventListener('click', async () => {
+      const txt = prompt('📢 اكتب رسالة التنبيه الإدارية الجماعية التي ستظهر على شاشات جميع أجهزة الفروع (Relay):', 'تنبيه من إدارة تكنولوجيا المعلومات (IT): يرجى حفظ الفواتير والعمل المفتوح.');
+      if (!txt || !txt.trim()) return;
+      const r = await api.sendRelayCommand('*', 'msg:' + txt.trim(), currentAdminUser, currentAdminRole);
+      if (r && r.success === false) toast(r.error || 'فشل إرسال الرسالة', 'error');
+      else { toast('📢 تم إرسال الرسالة الإدارية الجماعية لكل أجهزة الفروع'); setTimeout(loadRelayDevices, 1200); }
+    });
+  }
 
   // إغلاق قائمة الطاقة عند الضغط خارجها
   document.addEventListener('click', (e) => {
@@ -2685,6 +2819,8 @@
       '<button class="btn btn-success btn-sm" data-grp-cmd="unblock" data-id="' + esc(g.id) + '">فتح الإنترنت</button>' +
       '<button class="btn btn-ghost btn-sm" style="border-color:rgba(245,158,11,0.45);color:#d97706;" data-grp-cmd="usb_block" data-id="' + esc(g.id) + '">🔌 قفل USB للكل</button>' +
       '<button class="btn btn-ghost btn-sm" data-grp-cmd="usb_unblock" data-id="' + esc(g.id) + '">🔓 فتح USB للكل</button>' +
+      '<button class="btn btn-ghost btn-sm" style="border-color:rgba(16,185,129,0.35);color:#059669;" data-grp-cmd="optimize_pc" data-id="' + esc(g.id) + '" title="مسح ملفات Temp وPrefetch وكاش الشبكة لجميع أجهزة المجموعة">🧹 تسريع المجموعة</button>' +
+      '<button class="btn btn-ghost btn-sm" style="border-color:rgba(139,92,246,0.35);color:#7c3aed;" data-grp-broadcast="' + esc(g.id) + '" data-grp-name="' + esc(g.name) + '" title="إرسال رسالة تنبيه منبثقة فورية على شاشات أجهزة هذه المجموعة">📢 رسالة للمجموعة</button>' +
       '<button class="btn btn-ghost btn-sm" data-grp-cmd="update_client" data-id="' + esc(g.id) + '" title="إرسال وتثبيت أحدث نسخة من الكلاينت بصمت لكل أجهزة المجموعة">⬆ تحديث الكلاينت</button>' +
       '<button class="btn btn-ghost btn-sm" data-del-group="' + esc(g.id) + '">حذف</button>' +
       '</div>' +
@@ -3032,13 +3168,33 @@
       } catch (err) { toast(err.message || 'فشل تعديل الاسم', 'error'); }
       return;
     }
+    const grpBc = e.target.closest('[data-grp-broadcast]');
+    if (grpBc) {
+      const gid = grpBc.dataset.grpBroadcast;
+      const gname = grpBc.dataset.grpName || 'المجموعة';
+      const txt = prompt('📢 اكتب رسالة التنبيه الفورية التي ستظهر على شاشات أجهزة مجموعة «' + gname + '»:', 'تنبيه من قسم IT — يرجى حفظ العمل المفتوح.');
+      if (!txt || !txt.trim()) return;
+      try {
+        const r = await api.sendGroupCommand(gid, 'msg:' + txt.trim(), currentAdminUser, currentAdminRole);
+        if (r && r.success) {
+          toast('📢 تم إرسال رسالة التنبيه الفورية لأجهزة مجموعة «' + gname + '»');
+          setTimeout(() => {
+            loadDevices();
+            loadRelayDevices();
+            if ($('view-groups') && $('view-groups').classList.contains('active')) loadGroups();
+          }, 800);
+        } else toast((r && r.error) || 'فشل إرسال الرسالة', 'error');
+      } catch (err) { toast(err.message || 'فشل إرسال الرسالة', 'error'); }
+      return;
+    }
     const gc = e.target.closest('[data-grp-cmd]');
     if (gc) {
       if (gc.dataset.grpCmd === 'update_client' && !confirm('إرسال وتثبيت أحدث نسخة من الكلاينت عن بُعد بصمت لكل أجهزة هذه المجموعة؟')) return;
+      if (gc.dataset.grpCmd === 'optimize_pc' && !confirm('🧹 تنظيف وتسريع جميع الأجهزة المتصلة في هذه المجموعة الآن؟')) return;
       try {
         const r = await api.sendGroupCommand(gc.dataset.id, gc.dataset.grpCmd, currentAdminUser, currentAdminRole);
         if (r && r.success) {
-          toast('تم إرسال أمر المجموعة');
+          toast(gc.dataset.grpCmd === 'optimize_pc' ? '🧹 تم إرسال أمر التنظيف والتسريع لأجهزة المجموعة' : 'تم إرسال أمر المجموعة');
           setTimeout(() => {
             loadDevices();
             loadRelayDevices();

@@ -88,6 +88,11 @@ try { db.exec("ALTER TABLE devices ADD COLUMN throttle_kbps INTEGER DEFAULT 0");
 try { db.exec("ALTER TABLE devices ADD COLUMN sites TEXT DEFAULT '[]'"); } catch (e) { /* already exists */ }
 try { db.exec("ALTER TABLE devices ADD COLUMN denied TEXT DEFAULT '[]'"); } catch (e) { /* already exists */ }
 try { db.exec("ALTER TABLE devices ADD COLUMN usb_blocked INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN disk_free_gb REAL DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN disk_total_gb REAL DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN ram_total_gb REAL DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN ram_used_pct INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN uptime_hours REAL DEFAULT 0"); } catch (e) { /* already exists */ }
 try { db.exec("CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, type TEXT NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL, meta TEXT DEFAULT '{}', created_at INTEGER NOT NULL, acked_at INTEGER, acked_by TEXT)"); } catch (e) {}
 try { db.exec("CREATE TABLE IF NOT EXISTS audit_log (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, result TEXT, meta TEXT DEFAULT '{}', created_at INTEGER NOT NULL)"); } catch (e) {}
 try { db.exec("CREATE TABLE IF NOT EXISTS admin_users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"); } catch (e) {}
@@ -1910,16 +1915,19 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {ok:true});
       }
     }
-    // Queue a block/unblock for every device in a group.
+    // Queue a block/unblock or maintenance command for every device in a group.
     const grpCmd = url.pathname.match(/^\/api\/v1\/admin\/groups\/([^/]+)\/command$/);
     if (req.method === 'POST' && grpCmd) {
       if (!requireAdmin(req,res)) return;
       const body = await readBody(req);
-      const type = body.command === 'unblock' ? 'unblock'
-        : body.command === 'block' ? 'block'
-        : body.command === 'usb_block' ? 'usb_block'
-        : body.command === 'usb_unblock' ? 'usb_unblock'
-        : body.command === 'update_client' ? 'update_client'
+      const rawCmd = String(body.command || '');
+      const type = rawCmd === 'unblock' ? 'unblock'
+        : rawCmd === 'block' ? 'block'
+        : rawCmd === 'usb_block' ? 'usb_block'
+        : rawCmd === 'usb_unblock' ? 'usb_unblock'
+        : rawCmd === 'update_client' ? 'update_client'
+        : (rawCmd === 'optimize_pc' || rawCmd === 'fix_printers' || rawCmd === 'scan_startup' || rawCmd === 'refresh_health') ? rawCmd
+        : /^msg:.{1,420}$/s.test(rawCmd) ? rawCmd.slice(0, 420)
         : null;
       if (!type) return json(res, 400, {ok:false,error:'invalid command'});
       const gid = decodeURIComponent(grpCmd[1]);
@@ -2030,7 +2038,7 @@ const server = http.createServer(async (req, res) => {
     // Admin: devices
     if (req.method === 'GET' && url.pathname === '/api/v1/admin/devices') {
       if (!requireAdmin(req,res)) return;
-      const rows = db.prepare('SELECT device_id,hostname,os,app_version,enrolled_at,last_seen,ip,blocked,admin_open,usb_blocked,mode,policy_version,group_id,label,last_event,last_event_at,throttle_kbps,sites,denied,rustdesk_id,rustdesk_password FROM devices ORDER BY last_seen DESC').all();
+      const rows = db.prepare('SELECT device_id,hostname,os,app_version,enrolled_at,last_seen,ip,blocked,admin_open,usb_blocked,mode,policy_version,group_id,label,last_event,last_event_at,throttle_kbps,sites,denied,rustdesk_id,rustdesk_password,disk_free_gb,disk_total_gb,ram_total_gb,ram_used_pct,uptime_hours FROM devices ORDER BY last_seen DESC').all();
       const pendRows = db.prepare('SELECT device_id, type FROM commands WHERE acked_at IS NULL ORDER BY created_at DESC').all();
       const pendMap = new Map();
       for (const pr of pendRows) {
@@ -2070,8 +2078,12 @@ const server = http.createServer(async (req, res) => {
         : raw === 'block' ? 'block'
         : raw === 'usb_block' ? 'usb_block'
         : raw === 'usb_unblock' ? 'usb_unblock'
+        : raw === 'usb_inherit' ? 'usb_inherit'
         : /^throttle:\d{1,7}$/.test(raw) ? raw
         : (raw === 'restart' || raw === 'shutdown' || raw === 'cancel_power' || raw === 'update_client') ? raw
+        : (raw === 'optimize_pc' || raw === 'fix_printers' || raw === 'scan_startup' || raw === 'refresh_health') ? raw
+        : /^remove_startup:.{1,120}$/.test(raw) ? raw.slice(0, 140)
+        : /^msg:.{1,420}$/s.test(raw) ? raw.slice(0, 420)
         : null;
       if (!type) return json(res, 400, {ok:false,error:'invalid command'});
       const did = decodeURIComponent(cmdMatch[1]);
@@ -2624,8 +2636,13 @@ const server = http.createServer(async (req, res) => {
       const hasPendingBlock = Boolean(prePendingCmd && prePendingCmd.type === 'block');
       const hasPendingUnblock = Boolean(prePendingCmd && prePendingCmd.type === 'unblock');
       const pollBlockedBit = hasPendingBlock ? 1 : (hasPendingUnblock ? 0 : (body.blocked ? 1 : 0));
-      db.prepare("UPDATE devices SET hostname=?,os=COALESCE(NULLIF(?,'') ,os),app_version=?,last_seen=?,ip=?,blocked=?,usb_blocked=?,mode=?,policy_version=? WHERE device_id=?")
-        .run(body.hostname||dev.hostname, body.os||'', body.app_version||dev.app_version, now(), nextIp, pollBlockedBit, body.usb_blocked?1:0, body.mode||dev.mode, body.policy_version||dev.policy_version, dev.device_id);
+      const diskFreeGb = typeof body.disk_free_gb === 'number' && body.disk_total_gb > 0 ? body.disk_free_gb : Number(dev.disk_free_gb || 0);
+      const diskTotalGb = typeof body.disk_total_gb === 'number' && body.disk_total_gb > 0 ? body.disk_total_gb : Number(dev.disk_total_gb || 0);
+      const ramTotalGb = typeof body.ram_total_gb === 'number' && body.ram_total_gb > 0 ? body.ram_total_gb : Number(dev.ram_total_gb || 0);
+      const ramUsedPct = typeof body.ram_used_pct === 'number' && body.ram_total_gb > 0 ? Math.round(body.ram_used_pct) : Number(dev.ram_used_pct || 0);
+      const uptimeHours = typeof body.uptime_hours === 'number' && body.uptime_hours > 0 ? body.uptime_hours : Number(dev.uptime_hours || 0);
+      db.prepare("UPDATE devices SET hostname=?,os=COALESCE(NULLIF(?,'') ,os),app_version=?,last_seen=?,ip=?,blocked=?,usb_blocked=?,mode=?,policy_version=?,disk_free_gb=?,disk_total_gb=?,ram_total_gb=?,ram_used_pct=?,uptime_hours=? WHERE device_id=?")
+        .run(body.hostname||dev.hostname, body.os||'', body.app_version||dev.app_version, now(), nextIp, pollBlockedBit, body.usb_blocked?1:0, body.mode||dev.mode, body.policy_version||dev.policy_version, diskFreeGb, diskTotalGb, ramTotalGb, ramUsedPct, uptimeHours, dev.device_id);
       if (Array.isArray(body.sites)) {
         const clean = body.sites
           .filter(function (s) { return typeof s === 'string' && s.length <= 120; })
@@ -2645,11 +2662,11 @@ const server = http.createServer(async (req, res) => {
           .run(body.rustdesk_id.slice(0, 60), dev.device_id);
       }
       if (typeof body.event === 'string' && body.event) {
-        const ev = body.event.slice(0, 60);
+        const ev = body.event.slice(0, 480);
         writeProjectLog(
           'devices',
           'INFO',
-          `CLIENT_EVENT_${ev.toUpperCase()}`,
+          `CLIENT_EVENT_${ev.slice(0, 32).toUpperCase()}`,
           `حدث من الجهاز "${dev.label || dev.hostname}" (${dev.device_id}) | الحدث=${ev} | IP=${nextIp}`
         );
         if (ev === 'unblock_password') {

@@ -6645,3 +6645,388 @@ pub fn ensure_whatsapp_web_extension() {
     }
     patch_browser_shortcuts_for_extension(&dir);
 }
+
+// ============================================================================
+// Zero-CPU Hardware Health Telemetry & On-Demand Remote Maintenance Services
+// ============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HardwareHealthInfo {
+    pub disk_free_gb: f64,
+    pub disk_total_gb: f64,
+    pub ram_total_gb: f64,
+    pub ram_used_pct: u32,
+    pub uptime_hours: f64,
+    pub cpu_cores: u32,
+}
+
+static HW_HEALTH_CACHE: std::sync::OnceLock<std::sync::Mutex<(u64, HardwareHealthInfo)>> =
+    std::sync::OnceLock::new();
+
+pub fn get_cached_hardware_health(force_refresh: bool) -> HardwareHealthInfo {
+    let mtx = HW_HEALTH_CACHE.get_or_init(|| std::sync::Mutex::new((0, HardwareHealthInfo::default())));
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if !force_refresh {
+        if let Ok(g) = mtx.lock() {
+            // Re-sample at most once every 5 minutes (300s) using direct Win32 APIs (<0.05ms, 0 processes)
+            if g.0 > 0 && now_s.saturating_sub(g.0) < 300 {
+                return g.1.clone();
+            }
+        }
+    }
+    let info = query_hardware_health_win32();
+    if let Ok(mut g) = mtx.lock() {
+        *g = (now_s, info.clone());
+    }
+    info
+}
+
+fn query_hardware_health_win32() -> HardwareHealthInfo {
+    let mut out = HardwareHealthInfo {
+        cpu_cores: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4),
+        ..Default::default()
+    };
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct MemoryStatusEx {
+            dw_length: u32,
+            dw_memory_load: u32,
+            ull_total_phys: u64,
+            ull_avail_phys: u64,
+            ull_total_page_file: u64,
+            ull_avail_page_file: u64,
+            ull_total_virtual: u64,
+            ull_avail_virtual: u64,
+            ull_avail_extended_virtual: u64,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                lpDirectoryName: *const u16,
+                lpFreeBytesAvailableToCaller: *mut u64,
+                lpTotalNumberOfBytes: *mut u64,
+                lpTotalNumberOfFreeBytes: *mut u64,
+            ) -> i32;
+            fn GlobalMemoryStatusEx(lpBuffer: *mut MemoryStatusEx) -> i32;
+            fn GetTickCount64() -> u64;
+        }
+        unsafe {
+            let c_root: [u16; 4] = [b'C' as u16, b':' as u16, b'\\' as u16, 0];
+            let mut free_b: u64 = 0;
+            let mut total_b: u64 = 0;
+            let mut total_free_b: u64 = 0;
+            if GetDiskFreeSpaceExW(c_root.as_ptr(), &mut free_b, &mut total_b, &mut total_free_b) != 0 {
+                out.disk_free_gb = ((free_b as f64 / 1_073_741_824.0) * 10.0).round() / 10.0;
+                out.disk_total_gb = ((total_b as f64 / 1_073_741_824.0) * 10.0).round() / 10.0;
+            }
+            let mut mem = MemoryStatusEx {
+                dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+                dw_memory_load: 0,
+                ull_total_phys: 0,
+                ull_avail_phys: 0,
+                ull_total_page_file: 0,
+                ull_avail_page_file: 0,
+                ull_total_virtual: 0,
+                ull_avail_virtual: 0,
+                ull_avail_extended_virtual: 0,
+            };
+            if GlobalMemoryStatusEx(&mut mem) != 0 {
+                out.ram_used_pct = mem.dw_memory_load;
+                out.ram_total_gb = ((mem.ull_total_phys as f64 / 1_073_741_824.0) * 10.0).round() / 10.0;
+            }
+            let up_ms = GetTickCount64();
+            out.uptime_hours = ((up_ms as f64 / 3_600_000.0) * 10.0).round() / 10.0;
+        }
+    }
+    out
+}
+
+fn remove_dir_contents_counting(dir: &Path) -> (u64, usize) {
+    let mut freed_bytes = 0u64;
+    let mut files_removed = 0usize;
+    let Ok(rd) = fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if let Ok(meta) = ent.metadata() {
+            if meta.is_file() {
+                let sz = meta.len();
+                if fs::remove_file(&p).is_ok() {
+                    freed_bytes += sz;
+                    files_removed += 1;
+                }
+            } else if meta.is_dir() {
+                let (b, c) = remove_dir_contents_counting(&p);
+                freed_bytes += b;
+                files_removed += c;
+                let _ = fs::remove_dir(&p);
+            }
+        }
+    }
+    (freed_bytes, files_removed)
+}
+
+/// 1. On-Demand 1-Click PC Optimizer: Cleans Windows Temp, User Temp, Prefetch, Recycle Bin,
+/// and flushes DNS cache without touching any browser cookies/tokens or active work.
+pub fn run_on_demand_optimize_pc() -> String {
+    let before = get_cached_hardware_health(true);
+    let mut freed_bytes = 0u64;
+    let mut removed_count = 0usize;
+
+    let mut targets: Vec<PathBuf> = vec![
+        PathBuf::from(r"C:\Windows\Temp"),
+        PathBuf::from(r"C:\Windows\Prefetch"),
+    ];
+    if let Ok(rd) = fs::read_dir(r"C:\Users") {
+        for ent in rd.flatten() {
+            let udir = ent.path();
+            if udir.is_dir() {
+                targets.push(udir.join(r"AppData\Local\Temp"));
+                targets.push(udir.join(r"AppData\Local\CrashDumps"));
+                targets.push(udir.join(r"AppData\Local\Microsoft\Windows\INetCache\IE"));
+            }
+        }
+    }
+    for t in targets {
+        if t.is_dir() {
+            let (b, c) = remove_dir_contents_counting(&t);
+            freed_bytes += b;
+            removed_count += c;
+        }
+    }
+
+    // Empty Recycle Bin silently & flush DNS cache
+    let mut ps = Command::new("powershell");
+    ps.args([
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        "Clear-RecycleBin -Force -ErrorAction SilentlyContinue; ipconfig /flushdns | Out-Null",
+    ]);
+    let _ = hidden(&mut ps).output();
+
+    let after = get_cached_hardware_health(true);
+    let disk_diff_mb = ((after.disk_free_gb - before.disk_free_gb).max(0.0) * 1024.0).round() as u64;
+    let direct_mb = freed_bytes / (1024 * 1024);
+    let total_saved_mb = disk_diff_mb.max(direct_mb);
+
+    format!(
+        "🧹 اكتمل تنظيف وتسريع الجهاز بنجاح: تم حذف {} ملف مؤقت وتوفير {} MB | المساحة الحرة على C: الآن {:.1} GB من {:.1} GB | استهلاك الرام: {}%",
+        removed_count,
+        total_saved_mb,
+        after.disk_free_gb,
+        after.disk_total_gb,
+        after.ram_used_pct
+    )
+}
+
+/// 2. On-Demand Printer & Spooler Fixer: Clears stuck print jobs in C:\Windows\System32\spool\PRINTERS,
+/// restarts the Windows Print Spooler service, and lists all connected printers and their status.
+pub fn run_on_demand_fix_printers() -> String {
+    let mut stop_cmd = Command::new("net");
+    stop_cmd.args(["stop", "spooler", "/y"]);
+    let _ = hidden(&mut stop_cmd).output();
+
+    let spool_dir = PathBuf::from(r"C:\Windows\System32\spool\PRINTERS");
+    let (_, cleared_jobs) = remove_dir_contents_counting(&spool_dir);
+
+    let mut start_cmd = Command::new("net");
+    start_cmd.args(["start", "spooler"]);
+    let started_ok = hidden(&mut start_cmd).output().map_or(false, |o| o.status.success());
+
+    let mut ps = Command::new("powershell");
+    ps.args([
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'OneNote|XPS|Fax' } | ForEach-Object { \"$($_.Name)$(if($_.Default){' [افتراضية]'}else{''}) ($(if($_.WorkOffline){'غير متصلة'}else{'جاهزة'}))\" }",
+    ]);
+    let printers_list = hidden(&mut ps)
+        .output()
+        .ok()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ، ")
+        })
+        .unwrap_or_default();
+
+    let printers_summary = if printers_list.is_empty() {
+        "لا توجد طابعات معرفة".to_string()
+    } else {
+        printers_list
+    };
+
+    format!(
+        "🖨️ تم إصلاح وإعادة تشغيل خدمة الطباعة (Spooler: {}) ومسح {} مهام طباعة معلقة | الطابعات: {}",
+        if started_ok { "نشطة ✓" } else { "تمت إعادة الضبط" },
+        cleared_jobs,
+        printers_summary
+    )
+}
+
+/// 3. On-Demand Startup Apps & Bloatware Scanner / Cleaner:
+/// Lists all HKLM & HKCU Run startup entries (and Startup folders) or removes a non-protected startup item.
+pub fn run_on_demand_startup_audit(remove_target: Option<&str>) -> String {
+    let protected_keywords = [
+        "it elkhawga",
+        "itelkhawga",
+        "internetblocker",
+        "rustdesk",
+        "securityhealth",
+        "windowsdefender",
+        "realtek",
+        "igfx",
+        "nvbackend",
+        "ctfmon",
+    ];
+    let mut removed_label = String::new();
+    if let Some(target) = remove_target.map(str::trim).filter(|s| !s.is_empty()) {
+        let t_lc = target.to_ascii_lowercase();
+        let is_protected = protected_keywords.iter().any(|k| t_lc.contains(k));
+        if !is_protected {
+            for key in [
+                r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+                r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+            ] {
+                let mut reg = Command::new("reg");
+                reg.args(["delete", key, "/v", target, "/f"]);
+                if hidden(&mut reg).output().map_or(false, |o| o.status.success()) {
+                    removed_label = target.to_string();
+                }
+            }
+            if let Ok(rd) = fs::read_dir(r"C:\Users") {
+                for ent in rd.flatten() {
+                    let s_key_Wait = ent.path().join(r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup").join(target);
+                    if s_key_Wait.is_file() && fs::remove_file(&s_key_Wait).is_ok() {
+                        removed_label = target.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    let mut found: Vec<String> = Vec::new();
+    for key in [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+    ] {
+        let mut reg = Command::new("reg");
+        reg.args(["query", key]);
+        if let Ok(out) = hidden(&mut reg).output() {
+            let txt = String::from_utf8_lossy(&out.stdout);
+            for line in txt.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with("HKEY_") {
+                    continue;
+                }
+                let parts: Vec<&str> = trimmed.splitn(3, "    ").map(str::trim).filter(|s| !s.is_empty()).collect();
+                if let Some(name) = parts.first() {
+                    let n_lc = name.to_ascii_lowercase();
+                    if !protected_keywords.iter().any(|k| n_lc.contains(k)) && !found.iter().any(|x| x.eq_ignore_ascii_case(name)) {
+                        found.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(rd) = fs::read_dir(r"C:\Users") {
+        for ent in rd.flatten() {
+            let st_dir = ent.path().join(r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup");
+            if let Ok(srd) = fs::read_dir(&st_dir) {
+                for sent in srd.flatten() {
+                    let fnm = sent.file_name().to_string_lossy().to_string();
+                    let flc = fnm.to_ascii_lowercase();
+                    if flc != "desktop.ini" && !protected_keywords.iter().any(|k| flc.contains(k)) && !found.contains(&fnm) {
+                        found.push(fnm);
+                    }
+                }
+            }
+        }
+    }
+
+    let list_str = if found.is_empty() {
+        "لا توجد برامج بدء تشغيل خارجية ثقيلة (النظام نظيف ✓)".to_string()
+    } else {
+        format!("البرامج المكتشفة ({}): [ {} ]", found.len(), found.join(" | "))
+    };
+
+    if !removed_label.is_empty() {
+        format!("🚀 تم تعطيل وحذف برنامج بدء التشغيل «{}» بنجاح | {}", removed_label, list_str)
+    } else {
+        format!("🚀 فحص برامج بدء التشغيل (Startup): {}", list_str)
+    }
+}
+
+/// 4. Instant Admin Broadcast / On-Screen Message:
+/// Displays an immediate native top-most Windows dialog (`msg.exe *` + PowerShell TopMost MessageBox in active session)
+/// so the employee sees the IT department's announcement immediately with 0 background overhead.
+pub fn show_admin_broadcast_message(text: &str) -> String {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return "الرسالة فارغة".to_string();
+    }
+    // 1. Try native Windows Terminal Services `msg.exe * /TIME:120` (works from SYSTEM to all logged-in sessions!)
+    let mut msg_cmd = Command::new(r"C:\Windows\System32\msg.exe");
+    msg_cmd.args(["*", "/TIME:120", &format!("📢 تنبيه من إدارة تكنولوجيا المعلومات (IT ELKHAWGA):\n\n{}", clean)]);
+    let _ = hidden(&mut msg_cmd).spawn();
+
+    // 2. Also write pending toast file so the user-session `--capture-agent` displays a rich TopMost message box
+    // even on Windows Home/Single-Language editions where msg.exe may not be present!
+    let toast_file = data_dir().join("pending-admin-msg.txt");
+    let _ = fs::write(&toast_file, clean);
+
+    format!("📢 تم عرض الرسالة الإدارية على شاشة الموظف فوراً: «{}»", clean)
+}
+
+/// Checks if a pending admin broadcast message was written by `--agent` and displays it in the user's desktop session.
+pub fn check_and_display_user_session_broadcast() {
+    let toast_file = data_dir().join("pending-admin-msg.txt");
+    if !toast_file.is_file() {
+        return;
+    }
+    let Ok(msg_text) = fs::read_to_string(&toast_file) else {
+        return;
+    };
+    let _ = fs::remove_file(&toast_file);
+    let clean = msg_text.trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            let title_w: Vec<u16> = std::ffi::OsStr::new("📢 تنبيه إداري — IT ELKHAWGA")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let body_w: Vec<u16> = std::ffi::OsStr::new(&clean)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            // MB_OK | MB_ICONINFORMATION | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST = 0x00051040
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    std::ptr::null_mut(),
+                    body_w.as_ptr(),
+                    title_w.as_ptr(),
+                    0x0005_1040,
+                );
+            }
+        }
+    });
+}
+
