@@ -1051,9 +1051,11 @@ pub fn apply_usb_storage_policy(block: bool) {
 
     let base_pol = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices";
     if block {
-        let mut r_all = Command::new("reg");
-        r_all.args(["add", base_pol, "/v", "Deny_All", "/t", "REG_DWORD", "/d", "1", "/f"]);
-        let _ = hidden(&mut r_all).output();
+        // Always delete global Deny_All so USB printers with Smart-Install / virtual CD-ROM
+        // composite endpoints (such as Pantum P2500W / HP Smart Install) are never blocked.
+        let mut r_del_all = Command::new("reg");
+        r_del_all.args(["delete", base_pol, "/v", "Deny_All", "/f"]);
+        let _ = hidden(&mut r_del_all).output();
 
         for guid in [
             "{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}", // Removable Disks / Flash Drives
@@ -6846,7 +6848,31 @@ pub fn run_on_demand_fix_printers() -> String {
         "-WindowStyle",
         "Hidden",
         "-Command",
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'OneNote|XPS|Fax' } | ForEach-Object { \"$($_.Name)$(if($_.Default){' [افتراضية]'}else{''}) ($(if($_.WorkOffline){'غير متصلة'}else{'جاهزة'}))\" }",
+        r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Get-PnpDevice -Class 'Printer','USB' -Status Error,Degraded,Unknown -ErrorAction SilentlyContinue | ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+$all = Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue
+$real = $all | Where-Object { $_.Name -notmatch 'OneNote|XPS|Fax|PDF|RustDesk|AnyDesk' }
+foreach ($p in $real) {
+  if ($p.WorkOffline) {
+    Set-Printer -Name $p.Name -WorkOffline $false -ErrorAction SilentlyContinue
+  }
+}
+$readyReal = ($real | Where-Object { -not $_.WorkOffline } | Select-Object -First 1)
+if (-not $readyReal) { $readyReal = ($real | Select-Object -First 1) }
+if ($readyReal) {
+  $pName = $readyReal.Name
+  try { (New-Object -ComObject WScript.Network).SetDefaultPrinter($pName) } catch {}
+  try { rundll32.exe printui.dll,PrintUIEntry /y /n "$pName" } catch {}
+  Get-ChildItem "Registry::HKEY_USERS" -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-\d+' -and $_.PSChildName -notmatch '_Classes$' } | ForEach-Object {
+    $sid = $_.PSChildName
+    $devVal = (Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows NT\CurrentVersion\Devices" -Name $pName -ErrorAction SilentlyContinue).$pName
+    if ($devVal) {
+      Set-ItemProperty -Path "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows NT\CurrentVersion\Windows" -Name "Device" -Value "$pName,$devVal" -ErrorAction SilentlyContinue
+      Set-ItemProperty -Path "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows NT\CurrentVersion\Windows" -Name "LegacyDefaultPrinterMode" -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    }
+  }
+}
+Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'OneNote|XPS|Fax' } | ForEach-Object { "$($_.Name)$(if($_.Default){' [افتراضية]'}else{''}) ($(if($_.WorkOffline){'غير متصلة'}else{'جاهزة'}))" }"#,
     ]);
     let printers_list = hidden(&mut ps)
         .output()
