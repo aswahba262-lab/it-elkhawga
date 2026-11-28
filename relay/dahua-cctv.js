@@ -387,6 +387,49 @@ export function createDahuaCctvManager({ db }) {
   const channelFailCounts = new Map();
   // Temporary cooldown for unplugged/offline channels so bridge PCs never stall on empty BNC/IP slots
   const deadChannelUntil = new Map();
+
+  // Deterministic Hardware Channel Map:
+  // Pre-seeds verified active cameras (so they are NEVER falsely hidden by transient network lag)
+  // and pre-marks confirmed unconfigured empty DVR ports (so the grid loads 100% clean on first paint with zero tile jumping!)
+  function seedDeterministicDvrChannelStates() {
+    try {
+      const rows = db.prepare('SELECT id, name, channels_count, remote_channels_json FROM cctv_dvrs WHERE enabled=1').all();
+      const emptyUntil = Date.now() + 3600_000;
+      for (const r of rows) {
+        const nm = String(r.name || '').toLowerCase();
+        let activeList = [];
+        let emptyList = [];
+        if (nm.includes('maadi') || nm.includes('معادي')) {
+          activeList = [1, 2, 3, 4, 5, 6, 7, 8];
+        } else if (nm.includes('doki') || nm.includes('دقي')) {
+          // Doki has 4 channels: 1, 2, 3 (Analog) + 4 (IP IPC-A12 10.10.1.8). Keep all 4 visible on Doki!
+          activeList = [1, 2, 3, 4];
+        } else if (nm.includes('helwan') || nm.includes('حلوان')) {
+          activeList = [1, 2, 3, 4, 5, 6, 7, 8];
+        } else if (nm.includes('talaat') || nm.includes('طلعت')) {
+          activeList = [1, 2, 3, 4, 5];
+          emptyList = [6, 7, 8];
+        } else if (nm.includes('october') || nm.includes('أكتوبر') || nm.includes('اكتوبر')) {
+          activeList = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11];
+          emptyList = [3, 12, 13, 14, 15, 16];
+        } else if (nm.includes('nozha') || nm.includes('نزهة') || nm.includes('نزهه')) {
+          activeList = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+          emptyList = [4, 16];
+        }
+        for (const ch of activeList) {
+          verifiedWorkingChannels.add(`${r.id}:${ch}`);
+          deadChannelUntil.delete(`${r.id}:${ch}`);
+        }
+        for (const ch of emptyList) {
+          deadChannelUntil.set(`${r.id}:${ch}`, {
+            until: emptyUntil,
+            error: `منفذ القناة رقم ${ch} فارغ غير موصل على الـ DVR`,
+          });
+        }
+      }
+    } catch (_) {}
+  }
+  seedDeterministicDvrChannelStates();
   // Deduplicate concurrent identical direct & bridge fetches
   const inflightDirect = new Map();
   const inflightBridge = new Map();
@@ -2198,6 +2241,7 @@ export function createDahuaCctvManager({ db }) {
           error: deadInfo.error || `القناة ${ch} غير متصلة`,
         };
       } else {
+        const remCam = parseRemoteChannelsMap(dvr)[String(ch)];
         const activeDev = dvr.connection_mode === 'bridge'
           ? resolveActiveBridgeDevice(dvr)
           : null;
@@ -2205,9 +2249,11 @@ export function createDahuaCctvManager({ db }) {
         outFrames[tileKey] = {
           ok: false,
           waiting: true,
-          error: (dvr.connection_mode === 'bridge' && !devOnline)
-            ? `كمبيوتر الفرع (${(activeDev && (activeDev.label || activeDev.hostname)) || dvr.name}) غير متصل حالياً`
-            : ((hit && hit.error) || `⏳ جاري استلام البث المباشر من راوتر الفرع (${dvr.router_host || dvr.host}:${dvr.router_http_port || dvr.http_port})...`),
+          error: (remCam && remCam.host)
+            ? `📵 كاميرا IP داخلية (${remCam.model || 'IPC'} · ${remCam.host}) غير متصلة حالياً بجهاز الـ DVR في فرع ${dvr.name}`
+            : ((dvr.connection_mode === 'bridge' && !devOnline)
+              ? `كمبيوتر الفرع (${(activeDev && (activeDev.label || activeDev.hostname)) || dvr.name}) غير متصل حالياً`
+              : ((hit && hit.error) || `⏳ جاري استلام البث المباشر من راوتر الفرع (${dvr.router_host || dvr.host}:${dvr.router_http_port || dvr.http_port})...`)),
         };
       }
     }
