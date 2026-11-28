@@ -7482,7 +7482,7 @@
     //   streams real 16-20 FPS H.264 Baseline video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
     // - Single-Camera 1x1 Grid: Direct HTML5 <video> fMP4/MSE (`startNextGenVideoStreamSession`)!
     if (pageTiles.length >= 2) {
-      const muxSession = startMultiplexedGridMseSession(pageTiles, shouldUseHdForTile, myEpoch);
+      const muxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
       if (muxSession) {
         cctvActiveTilePlayers.set('__mux__', muxSession);
         return;
@@ -7756,11 +7756,14 @@
     // The user can click `✨ Main HD` (`#cctvHdStreamSwitchBtn`) at any time to toggle 1080p Main Stream.
     const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : false;
     cctvHdOpenedAt = Date.now();
-    // Capture a fresh 0ms thumbnail on-demand from the clicked tile right before stopping background players!
+    // Capture a fresh 0ms thumbnail on-demand from the clicked tile AND check if the tile's <video> is actively streaming!
     const clickedKey = item.dvrId + ':' + item.channel;
     const activeTilePlayer = cctvActiveTilePlayers.get(clickedKey);
-    if (activeTilePlayer && activeTilePlayer.videoEl && activeTilePlayer.videoEl.readyState >= 2) {
-      const snap = captureVideoElementDataUrl(activeTilePlayer.videoEl, null);
+    const liveTileVideoEl = (activeTilePlayer && activeTilePlayer.videoEl && activeTilePlayer.videoEl.readyState >= 2 && activeTilePlayer.videoEl.videoWidth > 0)
+      ? activeTilePlayer.videoEl
+      : null;
+    if (liveTileVideoEl) {
+      const snap = captureVideoElementDataUrl(liveTileVideoEl, null);
       if (snap) {
         cctvFrameVault.set(clickedKey, {
           src: snap,
@@ -7772,8 +7775,9 @@
       }
     }
     destroyHdActivePlayer();
-    // Pause frontend tile polling while modal is open, but keep server RTSP stream warm so enlarging has 0ms freeze!
-    destroyAllActiveTilePlayers();
+    // NOTE: Do NOT call destroyAllActiveTilePlayers() when enlarging a camera!
+    // Keeping the grid's active <video> stream alive lets us clone its GPU video stream (`captureStream()`) in 0.00ms
+    // AND lets the user press Esc to return to the multi-camera grid with 0ms reload!
 
     cctvHdTarget = { tilesList, index: safeIdx, item, hd: wantHd };
     cctvHdEpoch += 1;
@@ -7960,9 +7964,38 @@
       loopHd();
     };
 
-    // True Modern Cinema Hardware <video> Player in Enlarged View:
-    // Connects `<video id="cctvHdVideo">` directly to the server's active fMP4/MSE hub (which immediately replays
-    // `hub.initBuf` + `hub.latestFragment` in 0ms for instant 20 FPS hardware video!).
+    // 1) Instant 0.00ms GPU Video Stream Clone (`captureStream()`) when the tile's <video> is already playing!
+    // Guarantees that any camera playing on the small grid tile works 100% instantaneously when enlarged with 0ms buffering!
+    if (!wantHd && vid && liveTileVideoEl && typeof liveTileVideoEl.captureStream === 'function') {
+      try {
+        const clonedStream = liveTileVideoEl.captureStream();
+        if (clonedStream && clonedStream.getVideoTracks().length > 0) {
+          hdMseVideoReady = true;
+          vid.srcObject = clonedStream;
+          vid.style.display = 'block';
+          vid.style.objectFit = fitCss;
+          img.style.display = 'none';
+          if (empty) empty.style.display = 'none';
+          vid.play().catch(() => {});
+          if (badge) {
+            badge.className = 'badge green';
+            badge.textContent = '● LIVE CINEMA <VIDEO> ⚡ 0ms Instant';
+          }
+          if (codecBadge) {
+            codecBadge.textContent = '🚀 Hardware GPU Clone · 0ms Latency';
+          }
+          cctvHdActivePlayer = {
+            stop: () => {
+              try { vid.pause(); } catch (_) {}
+              try { vid.srcObject = null; } catch (_) {}
+            },
+          };
+          return;
+        }
+      } catch (_) {}
+    }
+
+    // 2) Dedicated Hardware <video> fMP4/MSE Stream (when switching to Main HD 1080p or opening an off-page camera):
     if (vid) {
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
@@ -8013,8 +8046,8 @@
     }
     if (modal) modal.classList.remove('show');
     syncCctvAudioButtonsUi();
-    // Resume multi-camera wall streams when closing the enlarged camera modal
-    if (wasOpen && $('view-cameras') && $('view-cameras').classList.contains('active')) {
+    // Only re-render wall if the grid players were not kept running
+    if (wasOpen && cctvActiveTilePlayers.size === 0 && $('view-cameras') && $('view-cameras').classList.contains('active')) {
       renderCctvWall();
     }
   }

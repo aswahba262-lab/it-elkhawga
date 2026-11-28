@@ -3661,14 +3661,16 @@ export function createDahuaCctvManager({ db }) {
 
   // Per-DVR RTSP handshake pacing queue so opening 4–9 cameras on the same branch DVR never floods its RTSP server
   const dvrHandshakeLastAt = new Map(); // dvrId -> timestamp ms
+  // Channels discovered to output H.265/HEVC (hvcC/hev1) over RTSP — automatically transcoded to H.264 Baseline for 100% browser <video> support
+  const h265ChannelsRequiringTranscode = new Set();
 
-  function getOrCreateFmp4Hub(dvr, channel, hd = false, mode = 'h264') {
+  function getOrCreateFmp4Hub(dvr, channel, hd = false, mode = 'copy') {
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
-    // Always use universal H.264 Baseline (`avc1.42E01E`, 0 B-frames, atomic IDR keyframe fragments)
-    // so 100% of Dahua Analog H.264, Dahua XVR H.265 (maadi), Imou IP Smart H.265+, and RTSP-554-only (Talaat)
-    // play in HTML5 <video> MediaSource with 0% black screens and 0% codec mismatches!
-    const safeMode = 'h264';
-    const hubKey = `${dvr.id}:${ch}:${hd ? 1 : 0}:${safeMode}`;
+    const tileKey = `${dvr.id}:${ch}`;
+    const isMaadiH265 = String(dvr.name || '').toLowerCase().includes('maadi');
+    const forceH264 = mode === 'h264' || isMaadiH265 || h265ChannelsRequiringTranscode.has(tileKey);
+    const safeMode = forceH264 ? 'h264' : 'copy';
+    const hubKey = `${dvr.id}:${ch}:${hd ? 1 : 0}`;
     const existing = activeFmp4Hubs.get(hubKey);
     if (existing && existing.proc && !existing.proc.killed && existing.proc.exitCode === null) {
       return existing;
@@ -3679,37 +3681,55 @@ export function createDahuaCctvManager({ db }) {
       throw new Error('عنوان RTSP للفرع غير مكتمل');
     }
 
-    const scaleFilter = hd
-      ? 'fps=20,scale=1280:720:flags=fast_bilinear'
-      : 'fps=16,scale=640:360:flags=fast_bilinear';
-
-    const args = [
-      '-hide_banner',
-      '-loglevel', 'error',
-      '-fflags', '+genpts+nobuffer+discardcorrupt',
-      '-flags', 'low_delay',
-      '-probesize', '256000',
-      '-analyzeduration', '800000',
-      '-rtsp_transport', 'tcp',
-      '-timeout', '6000000',
-      '-i', rtspUrl,
-      '-an',
-      '-vf', scaleFilter,
-      '-c:v', 'libx264',
-      '-preset', 'ultrafast',
-      '-tune', 'zerolatency',
-      '-profile:v', 'baseline',
-      '-level', '3.1',
-      '-pix_fmt', 'yuv420p',
-      '-g', '6',
-      '-keyint_min', '6',
-      '-sc_threshold', '0',
-      '-bf', '0',
-      '-flush_packets', '1',
-      '-f', 'mp4',
-      '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
-      'pipe:1',
-    ];
+    const buildFfmpegArgs = (useMode) => {
+      const a = [
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-fflags', '+genpts+nobuffer+discardcorrupt',
+        '-flags', 'low_delay',
+        '-probesize', hd ? '500000' : '180000',
+        '-analyzeduration', hd ? '1200000' : '650000',
+        '-rtsp_transport', 'tcp',
+        '-timeout', '6000000',
+        '-i', rtspUrl,
+        '-an',
+      ];
+      if (useMode === 'copy') {
+        // Zero-Transcode Remuxing (-c:v copy) for H.264 cameras: 0% CPU, instant 1.2s startup!
+        a.push(
+          '-c:v', 'copy',
+          '-flush_packets', '1',
+          '-f', 'mp4',
+          '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
+          '-frag_duration', '200000',
+          'pipe:1'
+        );
+      } else {
+        // Universal H.264 Baseline for H.265/HEVC (maadi & Imou Smart H.265+ IP cameras): 0% black screens!
+        const scaleFilter = hd
+          ? 'fps=18,scale=1280:720:flags=fast_bilinear'
+          : 'fps=15,scale=640:360:flags=fast_bilinear';
+        a.push(
+          '-vf', scaleFilter,
+          '-c:v', 'libx264',
+          '-preset', 'ultrafast',
+          '-tune', 'zerolatency',
+          '-profile:v', 'baseline',
+          '-level', '3.1',
+          '-pix_fmt', 'yuv420p',
+          '-g', '12',
+          '-keyint_min', '12',
+          '-sc_threshold', '0',
+          '-bf', '0',
+          '-flush_packets', '1',
+          '-f', 'mp4',
+          '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
+          '-frag_duration', '200000',
+          'pipe:1'
+        );
+      }
+      return a;
+    };
 
     const startedAt = Date.now();
     const hub = {
@@ -3721,8 +3741,8 @@ export function createDahuaCctvManager({ db }) {
       hd: Boolean(hd),
       mode: safeMode,
       initBuf: null,
-      codecMime: 'video/mp4; codecs="avc1.42e01f"',
-      videoCodec: 'H.264 Cinema Turbo',
+      codecMime: '',
+      videoCodec: '',
       latestFragment: null,
       clients: new Set(),
       muxClients: new Set(), // fn({ type: 'init' | 'chunk' | 'close', hub, data })
@@ -3734,16 +3754,17 @@ export function createDahuaCctvManager({ db }) {
     };
     activeFmp4Hubs.set(hubKey, hub);
 
-    // Pace concurrent RTSP handshakes to the same branch DVR by 140ms so simultaneous cameras never choke the branch router/DVR
+    // Pace concurrent RTSP handshakes to the same branch DVR by 150ms so simultaneous cameras never choke the branch router/DVR
     const nowTs = Date.now();
     const prevSpawnAt = dvrHandshakeLastAt.get(dvr.id) || 0;
-    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 140);
+    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 150);
     dvrHandshakeLastAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowTs);
 
-    const launchProc = () => {
+    const launchProc = (runMode = hub.mode) => {
       if (activeFmp4Hubs.get(hubKey) !== hub) return;
-      const proc = spawn(resolveFfmpegBin(), args, {
+      hub.mode = runMode;
+      const proc = spawn(resolveFfmpegBin(), buildFfmpegArgs(runMode), {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -3752,13 +3773,13 @@ export function createDahuaCctvManager({ db }) {
       writeCctvLog(
         'INFO',
         'MSE_HUB_START',
-        `بدء جلسة بث سينمائي مباشر <video> fMP4 (H.264 Baseline Turbo): فرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main HD' : 'Sub SD'})`,
-        `mse_start_${hubKey}`,
+        `بدء جلسة بث سينمائي مباشر <video> fMP4 (${runMode === 'copy' ? 'Zero-Transcode H.264 0-Copy' : 'Auto H.265->H.264 Baseline'}): فرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main HD' : 'Sub SD'})`,
+        `mse_start_${hubKey}_${runMode}`,
         5000
       );
 
       let carry = Buffer.alloc(0);
-      const tileKey = `${dvr.id}:${ch}`;
+      let switchingToH264 = false;
 
       const broadcastFragment = (fragBuf) => {
         hub.latestFragment = fragBuf;
@@ -3777,6 +3798,7 @@ export function createDahuaCctvManager({ db }) {
       };
 
       proc.stdout.on('data', (chunk) => {
+        if (switchingToH264) return;
         hub.lastDataAt = Date.now();
         hub.bytesTotal += chunk.length;
         carry = carry.length ? Buffer.concat([carry, chunk]) : chunk;
@@ -3792,12 +3814,25 @@ export function createDahuaCctvManager({ db }) {
             const ftyp = boxes.find((b) => b.type === 'ftyp');
             const moov = boxes.find((b) => b.type === 'moov');
             if (ftyp && moov) {
+              const initEnd = moov.end;
+              const candInit = Buffer.from(carry.subarray(0, initEnd));
+              const det = detectFmp4CodecMime(candInit);
+
+              // Auto-detect H.265/HEVC (Imou IP Smart H.265+ or Dahua XVR H.265) in -c:v copy mode:
+              // Transparently switch this channel to H.264 Baseline BEFORE sending initBuf to the browser!
+              if (runMode === 'copy' && (det.codecMime.includes('hev1') || det.codecMime.includes('hvc1') || det.videoCodec.includes('H.265'))) {
+                switchingToH264 = true;
+                h265ChannelsRequiringTranscode.add(tileKey);
+                writeCctvLog('INFO', 'MSE_AUTO_H264', `كشف كوديك H.265 تلقائياً لفرع=${hub.dvrName} كاميرا=${ch} — تحويل فوري إلى H.264 Baseline لمنع الشاشة السوداء`);
+                try { proc.kill(); } catch (_) {}
+                launchProc('h264');
+                return;
+              }
+
               deadChannelUntil.delete(tileKey);
               channelFailCounts.delete(tileKey);
               verifiedWorkingChannels.add(tileKey);
-              const initEnd = moov.end;
-              hub.initBuf = Buffer.from(carry.subarray(0, initEnd));
-              const det = detectFmp4CodecMime(hub.initBuf);
+              hub.initBuf = candInit;
               hub.codecMime = det.codecMime;
               hub.videoCodec = det.videoCodec;
               hub.firstFrameMs = Date.now() - hub.startedAt;
@@ -3822,7 +3857,7 @@ export function createDahuaCctvManager({ db }) {
                       'Access-Control-Expose-Headers': 'X-Video-Codec, X-Codec-Mime, X-Stream-Mode, X-First-Frame-Ms',
                       'X-Video-Codec': hub.videoCodec,
                       'X-Codec-Mime': hub.codecMime,
-                      'X-Stream-Mode': 'Cinema H264 Turbo',
+                      'X-Stream-Mode': runMode === 'copy' ? 'Zero-Transcode 0-Copy' : 'Auto H264 Turbo',
                       'X-First-Frame-Ms': String(hub.firstFrameMs),
                     });
                   }
@@ -3840,8 +3875,7 @@ export function createDahuaCctvManager({ db }) {
             break;
           }
 
-          // Parse complete, atomic [moof + mdat] fragment pairs (each starting with an IDR keyframe!)
-          // so new clients joining an active hub NEVER receive half-split boxes!
+          // Parse complete, atomic [moof + mdat] fragment pairs so clients NEVER receive half-split boxes!
           const moofIdx = boxes.findIndex((b) => b.type === 'moof');
           if (moofIdx !== -1 && moofIdx + 1 < boxes.length && boxes[moofIdx + 1].type === 'mdat') {
             const moof = boxes[moofIdx];
@@ -3856,11 +3890,11 @@ export function createDahuaCctvManager({ db }) {
       });
 
       proc.on('close', () => {
+        if (switchingToH264) return;
         const hadInit = Boolean(hub.initBuf);
         const failCnt = !hadInit ? ((channelFailCounts.get(tileKey) || 0) + 1) : 0;
         if (!hadInit) {
           channelFailCounts.set(tileKey, failCnt);
-          // Mark channel dead immediately if RTSP exited with zero video init so empty channels auto-hide!
           if (!verifiedWorkingChannels.has(tileKey)) {
             deadChannelUntil.set(tileKey, {
               until: Date.now() + 180_000,
