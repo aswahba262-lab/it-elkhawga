@@ -422,7 +422,8 @@ export function createDahuaCctvManager({ db }) {
         }
         for (const ch of emptyList) {
           deadChannelUntil.set(`${r.id}:${ch}`, {
-            until: emptyUntil,
+            until: Date.now() + 86400_000,
+            permanentEmpty: true,
             error: `منفذ القناة رقم ${ch} فارغ غير موصل على الـ DVR`,
           });
         }
@@ -503,11 +504,40 @@ export function createDahuaCctvManager({ db }) {
     return true;
   }
 
+  // In-memory 4s caches to avoid repeated synchronous SQLite table scans on the 1GB relay.db during multi-camera streaming
+  let cachedDevicesRows = null;
+  let cachedDevicesAt = 0;
+  let cachedDvrsRows = null;
+  let cachedDvrsAt = 0;
+
+  function invalidateDvrMemCache() {
+    cachedDvrsRows = null;
+    cachedDvrsAt = 0;
+  }
+
+  function getCachedDevicesRows() {
+    const nowMs = Date.now();
+    if (!cachedDevicesRows || nowMs - cachedDevicesAt > 4000) {
+      cachedDevicesRows = db.prepare('SELECT device_id, label, hostname, app_version, last_seen, ip, group_id FROM devices').all();
+      cachedDevicesAt = nowMs;
+    }
+    return cachedDevicesRows;
+  }
+
+  function getCachedDvrsRows() {
+    const nowMs = Date.now();
+    if (!cachedDvrsRows || nowMs - cachedDvrsAt > 2500) {
+      cachedDvrsRows = db.prepare('SELECT * FROM cctv_dvrs ORDER BY created_at ASC').all();
+      cachedDvrsAt = nowMs;
+    }
+    return cachedDvrsRows;
+  }
+
   // Automatically selects the best online PC in the branch (primary -> backup -> same branch name prefix)
   function resolveActiveBridgeDevice(dvr) {
     if (!dvr) return null;
     const nowMs = Date.now();
-    const allDevs = db.prepare('SELECT device_id, label, hostname, app_version, last_seen, ip, group_id FROM devices').all();
+    const allDevs = getCachedDevicesRows();
     const byId = new Map(allDevs.map((d) => [d.device_id, d]));
     const isReady = (d) => Boolean(d && d.last_seen && (nowMs - Number(d.last_seen) < 120_000) && isVersionAtLeast(d.app_version, 1, 0, 9));
 
@@ -659,9 +689,9 @@ export function createDahuaCctvManager({ db }) {
     prewarmDvrsBackground();
     const actor = opts && opts.actor ? String(opts.actor) : '';
     const role = opts && opts.role ? String(opts.role) : 'super';
-    const devRows = db.prepare('SELECT device_id, label, hostname FROM devices').all();
+    const devRows = getCachedDevicesRows();
     const bridgeMap = new Map(devRows.map((d) => [d.device_id, d.label || d.hostname || d.device_id]));
-    const rows = db.prepare('SELECT * FROM cctv_dvrs ORDER BY created_at ASC').all();
+    const rows = getCachedDvrsRows();
     const visible = rows.filter((r) => canAdminAccessDvr(r, actor, role));
     return {
       ok: true,
@@ -672,7 +702,9 @@ export function createDahuaCctvManager({ db }) {
 
   function getRawDvr(id) {
     if (!id) return null;
-    return db.prepare('SELECT * FROM cctv_dvrs WHERE id=?').get(String(id)) || null;
+    const targetId = String(id);
+    const rows = getCachedDvrsRows();
+    return rows.find((r) => r.id === targetId) || null;
   }
 
   function saveDvr(payload) {
@@ -756,6 +788,7 @@ export function createDahuaCctvManager({ db }) {
         host, httpPort, rtspPort, username, password, channelsCount, JSON.stringify(channelNamesObj), JSON.stringify(hiddenArr), allowedAdmins, enabled, ts, ts
       );
     }
+    invalidateDvrMemCache();
     routerReachabilityCache.delete(id);
     try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
     try { syncAndEnsureGo2RtcGateway(true); } catch (_) {}
@@ -764,6 +797,7 @@ export function createDahuaCctvManager({ db }) {
 
   function deleteDvr(id) {
     db.prepare('DELETE FROM cctv_dvrs WHERE id=?').run(String(id || ''));
+    invalidateDvrMemCache();
     try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
     try { syncAndEnsureGo2RtcGateway(true); } catch (_) {}
     return listDvrs();
@@ -2649,6 +2683,7 @@ export function createDahuaCctvManager({ db }) {
       Date.now(),
       dvr.id
     );
+    invalidateDvrMemCache();
     return listDvrs();
   }
 
@@ -3764,24 +3799,12 @@ export function createDahuaCctvManager({ db }) {
       }
 
       const yamlText = yamlLines.join('\n') + '\n';
-      let configChanged = false;
       if (yamlText !== go2RtcConfigSig || forceReload || !fs.existsSync(GO2RTC_CFG)) {
         fs.writeFileSync(GO2RTC_CFG, yamlText, 'utf8');
         go2RtcConfigSig = yamlText;
-        configChanged = true;
-      }
-
-      if (configChanged && go2RtcProc && !go2RtcProc.killed && go2RtcProc.exitCode === null) {
-        try { go2RtcProc.kill(); } catch (_) {}
-        go2RtcProc = null;
       }
 
       if (!go2RtcProc || go2RtcProc.killed || go2RtcProc.exitCode !== null) {
-        if (configChanged) {
-          try {
-            spawnSync('taskkill.exe', ['/F', '/IM', 'go2rtc.exe'], { windowsHide: true, timeout: 2500 });
-          } catch (_) {}
-        }
         go2RtcProc = spawn(GO2RTC_EXE, ['-config', GO2RTC_CFG], {
           cwd: GO2RTC_DIR,
           windowsHide: true,
@@ -3860,7 +3883,9 @@ export function createDahuaCctvManager({ db }) {
       throw new Error('عنوان RTSP للفرع غير مكتمل');
     }
 
-    syncAndEnsureGo2RtcGateway(false);
+    if (!go2RtcProc || go2RtcProc.killed || go2RtcProc.exitCode !== null) {
+      syncAndEnsureGo2RtcGateway(false);
+    }
 
     const startedAt = Date.now();
     const hub = {
@@ -4216,6 +4241,7 @@ export function createDahuaCctvManager({ db }) {
               '-timeout', '7000000',
               '-i', targetRtspUrl,
               '-an',
+              '-threads', useHd ? '2' : '1',
               '-vf', vfScale,
               '-c:v', 'libx264',
               '-preset', 'ultrafast',
@@ -4703,8 +4729,17 @@ export function createDahuaCctvManager({ db }) {
     };
   }
 
-  async function probeChannelsSignal({ skipped = [] } = {}) {
+  async function probeChannelsSignal({ skipped = [], manual = false } = {}) {
     const videoLossList = [];
+    // Never run background signal probes while live fMP4 video hubs are actively streaming!
+    if (!manual && activeFmp4Hubs.size > 0) {
+      return {
+        ok: true,
+        video_loss: [],
+        restored: [],
+        dvrs: listDvrs().dvrs,
+      };
+    }
 
     // Check all currently skipped channels to see if any camera signal came back online!
     const candMap = new Map();
@@ -4712,10 +4747,14 @@ export function createDahuaCctvManager({ db }) {
       for (const s of skipped) {
         const dvrId = String((s && s.dvr_id) || '').trim();
         const ch = Number((s && s.channel) || 0);
-        if (dvrId && ch >= 1) candMap.set(`${dvrId}:${ch}`, { dvr_id: dvrId, channel: ch });
+        const k = `${dvrId}:${ch}`;
+        const deadInfo = deadChannelUntil.get(k);
+        if (deadInfo && deadInfo.permanentEmpty) continue;
+        if (dvrId && ch >= 1) candMap.set(k, { dvr_id: dvrId, channel: ch });
       }
     }
-    for (const [k] of deadChannelUntil.entries()) {
+    for (const [k, info] of deadChannelUntil.entries()) {
+      if (info && info.permanentEmpty) continue;
       const idx = k.lastIndexOf(':');
       if (idx > 0 && !candMap.has(k)) {
         candMap.set(k, { dvr_id: k.slice(0, idx), channel: Number(k.slice(idx + 1)) });
@@ -4806,6 +4845,7 @@ export function createDahuaCctvManager({ db }) {
       Date.now(),
       dvr.id
     );
+    invalidateDvrMemCache();
     return {
       ok: true,
       dvrs: listDvrs().dvrs,

@@ -5460,12 +5460,7 @@
   }
 
   function ensureCctvAutoSignalLoop() {
-    if (cctvSignalMonitorTimer) return;
-    cctvSignalMonitorTimer = setInterval(() => {
-      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
-      if (!camOpen || document.hidden) return;
-      probeSkippedCctvChannelsNow(false);
-    }, 60_000);
+    // Disabled automatic 60s background probing so live camera streams never suffer DVR HTTP/RTSP contention.
   }
 
   function isChannelSkipped(dvr, ch) {
@@ -7536,12 +7531,13 @@
 
     if (!cctvLivePlaying) return;
 
-    // Dual-Layer Hybrid VMS Architecture:
-    // - Layer 1 (`startUnifiedWallStreamLoop`): Immediately displays live camera frames (<200ms) on every tile whose <video> is not yet playing,
-    //   and automatically pauses polling for any tile once its hardware <video> (Layer 2) locks on!
-    // - Layer 2 (`startMultiplexedWallMseSession` / `startNextGenVideoStreamSession`): Seamlessly promotes tiles to 20-25 FPS GPU-accelerated
-    //   HTML5 <video> fMP4 (go2rtc 0-Copy for H.264 + Direct Low-Latency FFmpeg fMP4 for H.265) with zero reconnect overlays!
-    startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
+    // Ultra-Responsive Hardware <video> Streaming Architecture (Zero Polling Flood):
+    // - Do NOT run continuous 150ms JSON Base64 polling (`startUnifiedWallStreamLoop`) while hardware <video> fMP4 is active,
+    //   so the browser main thread and DVR sockets stay 100% responsive and lag-free!
+    if (cctvEngineMode === 'legacy') {
+      startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
+      return;
+    }
 
     if (pageTiles.length >= 2) {
       const muxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
@@ -8080,12 +8076,9 @@
       loopHd();
     };
 
-    // Dual-Layer Hybrid Cinema Player in Enlarged View (#cctvHdModal):
-    // 1. Starts Layer 1 (`startHdSnapshotLoop`) IMMEDIATELY at 0ms so the enlarged camera plays live video right away (<150ms) with zero freeze!
-    // 2. Simultaneously connects Layer 2 (`<video id="cctvHdVideo">`) in Full HD Main Stream (`wantHd = true` on enlarge),
-    //    and seamlessly cross-fades to 25 FPS Full HD hardware <video> the moment `onReady` fires!
-    startHdSnapshotLoop();
-
+    // Ultra-Fast Enlarged Cinema Player (#cctvHdModal):
+    // Displays the 0ms cached frame from the small tile immediately and dedicates 100% of DVR bandwidth to the
+    // Full HD 1080p hardware <video> stream without parallel HTTP snapshot contention!
     if (vid) {
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
@@ -8108,11 +8101,14 @@
         onOffline: () => {
           if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady) {
             destroyHdActivePlayer();
+            startHdSnapshotLoop();
           }
         },
       });
       return;
     }
+
+    startHdSnapshotLoop();
   }
 
   function closeCctvHdModal() {
