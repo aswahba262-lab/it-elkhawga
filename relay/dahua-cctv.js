@@ -40,9 +40,9 @@ function writeCctvLog(level, event, detail, throttleKey = '', throttleMs = 0) {
           }
         }
         fs.appendFileSync(lp, line + '\r\n', 'utf8');
-      } catch (_) {}
+      } catch (_) { }
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 function readRecentCctvLogs(limit = 160) {
@@ -56,7 +56,7 @@ function readRecentCctvLogs(limit = 160) {
         const lines = fs.readFileSync(lp, 'utf8').split(/\r?\n/).filter(Boolean);
         return lines.slice(-cap);
       }
-    } catch (_) {}
+    } catch (_) { }
   }
   return cctvLogMemoryRing.slice(-cap);
 }
@@ -81,7 +81,7 @@ function resolveFfmpegBin() {
         cachedFfmpegBin = p;
         return p;
       }
-    } catch (_) {}
+    } catch (_) { }
   }
   return 'ffmpeg';
 }
@@ -121,7 +121,7 @@ function remuxDavBufferToMp4(davBuf) {
       }
     }
     if (needH264Transcode) {
-      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) {}
+      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) { }
       res = spawnSync(
         bin,
         ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'libx264', '-preset', 'ultrafast', '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', outPath],
@@ -136,8 +136,8 @@ function remuxDavBufferToMp4(davBuf) {
     }
   } catch (_) {
   } finally {
-    try { if (fs.existsSync(inPath)) fs.unlinkSync(inPath); } catch (_) {}
-    try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) {}
+    try { if (fs.existsSync(inPath)) fs.unlinkSync(inPath); } catch (_) { }
+    try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) { }
   }
   return null;
 }
@@ -158,7 +158,7 @@ function transcodeH264KeyframeToJpeg(h264Buf) {
     if (res && res.stdout && res.stdout.length >= 256 && res.stdout[0] === 0xff && res.stdout[1] === 0xd8) {
       return res.stdout;
     }
-  } catch (_) {}
+  } catch (_) { }
   return null;
 }
 
@@ -315,7 +315,7 @@ export function createDahuaCctvManager({ db }) {
     "ALTER TABLE cctv_settings ADD COLUMN schedule_morning TEXT DEFAULT '10:00'",
     "ALTER TABLE cctv_settings ADD COLUMN schedule_evening TEXT DEFAULT '22:00'",
   ]) {
-    try { db.exec(sql); } catch (_) {}
+    try { db.exec(sql); } catch (_) { }
   }
 
   // Precomputed ITU-T G.711 A-law & Mu-law -> 16-bit PCM lookup tables (for coaxial/analog Dahua mics)
@@ -398,7 +398,7 @@ export function createDahuaCctvManager({ db }) {
   function getSettings() {
     const row = db.prepare('SELECT * FROM cctv_settings WHERE id=1').get() || {};
     let favorites = [];
-    try { favorites = JSON.parse(row.favorites_json || '[]') || []; } catch (_) {}
+    try { favorites = JSON.parse(row.favorites_json || '[]') || []; } catch (_) { }
     if (!Array.isArray(favorites)) favorites = [];
     return {
       super_only: Boolean(row.super_only),
@@ -467,7 +467,7 @@ export function createDahuaCctvManager({ db }) {
       if (dev && isPublicIpv4(dev.ip) && dev.ip !== dvr.router_host) {
         dvr.router_host = String(dev.ip).trim();
         if (dvr.id && !String(dvr.id).startsWith('test_')) {
-          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(dvr.router_host, dvr.id); } catch (_) {}
+          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(dvr.router_host, dvr.id); } catch (_) { }
         }
       }
     };
@@ -527,10 +527,10 @@ export function createDahuaCctvManager({ db }) {
     let audioChannels = [];
     const audioScanned = typeof row.audio_channels === 'string' && row.audio_channels.trim().startsWith('[');
     let health = {};
-    try { channelNames = JSON.parse(row.channel_names || '{}') || {}; } catch (_) {}
-    try { hiddenChannels = JSON.parse(row.hidden_channels || '[]') || []; } catch (_) {}
-    try { if (audioScanned) audioChannels = JSON.parse(row.audio_channels) || []; } catch (_) {}
-    try { health = JSON.parse(row.health_json || '{}') || {}; } catch (_) {}
+    try { channelNames = JSON.parse(row.channel_names || '{}') || {}; } catch (_) { }
+    try { hiddenChannels = JSON.parse(row.hidden_channels || '[]') || []; } catch (_) { }
+    try { if (audioScanned) audioChannels = JSON.parse(row.audio_channels) || []; } catch (_) { }
+    try { health = JSON.parse(row.health_json || '{}') || {}; } catch (_) { }
     if (!Array.isArray(hiddenChannels)) hiddenChannels = [];
     if (!Array.isArray(audioChannels)) audioChannels = [];
     const bName = row.bridge_device_id && bridgeDevicesMap ? (bridgeDevicesMap.get(row.bridge_device_id) || '') : '';
@@ -598,10 +598,10 @@ export function createDahuaCctvManager({ db }) {
         const prevRouterIp = dvr.router_host;
         resolveActiveBridgeDevice(dvr);
         if (dvr.router_host && dvr.router_host !== prevRouterIp) {
-          try { syncAndEnsureMediaMtxGateway(true); } catch (_) {}
+          try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
   setTimeout(prewarmDvrsBackground, 1500);
 
@@ -652,7 +652,7 @@ export function createDahuaCctvManager({ db }) {
         if (refDev && isPublicIpv4(refDev.ip)) {
           routerHost = String(refDev.ip).trim();
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     const routerHttpPort = Math.max(1, Math.min(65535, Number(payload.router_http_port || (existing && existing.router_http_port) || 8081) || 8081));
     const routerRtspPort = Math.max(1, Math.min(65535, Number(payload.router_rtsp_port || (existing && existing.router_rtsp_port) || 5540) || 5540));
@@ -676,13 +676,13 @@ export function createDahuaCctvManager({ db }) {
     if (payload.channel_names && typeof payload.channel_names === 'object') {
       channelNamesObj = payload.channel_names;
     } else if (existing && existing.channel_names) {
-      try { channelNamesObj = JSON.parse(existing.channel_names) || {}; } catch (_) {}
+      try { channelNamesObj = JSON.parse(existing.channel_names) || {}; } catch (_) { }
     }
     let hiddenArr = [];
     if (Array.isArray(payload.hidden_channels)) {
       hiddenArr = payload.hidden_channels.map((n) => parseInt(n, 10)).filter((n) => n > 0 && n <= 64);
     } else if (existing && existing.hidden_channels) {
-      try { hiddenArr = JSON.parse(existing.hidden_channels) || []; } catch (_) {}
+      try { hiddenArr = JSON.parse(existing.hidden_channels) || []; } catch (_) { }
     }
     const allowedAdmins = payload.allowed_admins !== undefined
       ? String(payload.allowed_admins || '').trim().slice(0, 300)
@@ -707,14 +707,14 @@ export function createDahuaCctvManager({ db }) {
       );
     }
     routerReachabilityCache.delete(id);
-    try { syncAndEnsureMediaMtxGateway(true); } catch (_) {}
+    try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
     try { syncAndEnsureGo2RtcGateway(true); } catch (_) {}
     return listDvrs();
   }
 
   function deleteDvr(id) {
     db.prepare('DELETE FROM cctv_dvrs WHERE id=?').run(String(id || ''));
-    try { syncAndEnsureMediaMtxGateway(true); } catch (_) {}
+    try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
     try { syncAndEnsureGo2RtcGateway(true); } catch (_) {}
     return listDvrs();
   }
@@ -764,7 +764,7 @@ export function createDahuaCctvManager({ db }) {
         if (authProbe.statusCode === 401 && authProbe.headers && authProbe.headers['www-authenticate']) {
           probe = authProbe;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     if (probe.statusCode !== 401) {
       return probe;
@@ -984,7 +984,7 @@ export function createDahuaCctvManager({ db }) {
 
       proc.stdout.on('data', (chunk) => {
         if (Date.now() > state.until) {
-          try { proc.kill(); } catch (_) {}
+          try { proc.kill(); } catch (_) { }
           activeRtspStreams.delete(cacheKey);
           return;
         }
@@ -1081,7 +1081,7 @@ export function createDahuaCctvManager({ db }) {
           }
           rtspFailCooldown.set(tk, nowMs + 25_000);
         }
-        try { if (st.proc) st.proc.kill(); } catch (_) {}
+        try { if (st.proc) st.proc.kill(); } catch (_) { }
         activeRtspStreams.delete(key);
       }
     }
@@ -1138,7 +1138,7 @@ export function createDahuaCctvManager({ db }) {
             password: targetPass,
             timeoutMs: 4200,
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       if ((!resp || resp.statusCode !== 200 || !isLikelyImage(resp.body)) && Number(dvr.channels_count || 8) === 1) {
@@ -1157,7 +1157,7 @@ export function createDahuaCctvManager({ db }) {
               resp = altResp;
               break;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       }
 
@@ -1325,7 +1325,7 @@ export function createDahuaCctvManager({ db }) {
         const m = txt.match(/type=(.+)$/i);
         deviceModel = (m ? m[1] : txt).trim().slice(0, 60);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const snap = await fetchDirectSnapshot(tempDvr, 1, false);
     return {
@@ -1362,7 +1362,7 @@ export function createDahuaCctvManager({ db }) {
     try {
       const h = JSON.parse((dvr && dvr.health_json) || '{}') || {};
       model = String(h.device_model || '');
-    } catch (_) {}
+    } catch (_) { }
     // Older Dahua HCVR-S2 / HCVR-S3 / DVR04 / DVR08 models use a single hardware JPEG encoder
     // that responds ~2.5x faster and 100% reliably when queried sequentially (`concurrency = 1`).
     if (/HCVR|DVR04|DVR08|-S2|-S3/i.test(model) || Number((dvr && dvr.channels_count) || 8) <= 4) {
@@ -1398,7 +1398,7 @@ export function createDahuaCctvManager({ db }) {
           continue;
         }
         const dvr = item.override || getRawDvr(item.dvr_id);
-        if (!dvr || !dvr.enabled || dvr.connection_mode === 'router') {
+        if (!dvr || !dvr.enabled) {
           map.delete(k);
           continue;
         }
@@ -1410,11 +1410,14 @@ export function createDahuaCctvManager({ db }) {
         const remoteMap = parseRemoteChannelsMap(dvr);
         const remCam = remoteMap[String(item.channel)];
         const directIpSkipUntil = ipCamDirectFailUntil.get(chKey) || 0;
-        const parentDvrFailedForIpCam = (dvrIpChannelFallbackUntil.get(chKey) || 0) > nowMs;
+        const parentDvrFailedForIpCam = (dvrIpChannelFallbackUntil.get(chKey) || 0) > nowMs || dvr.connection_mode === 'router';
         const hasValidRemPass = Boolean(remCam && remCam.password && !/^\*+$/.test(String(remCam.password)));
-        // Only query the IP camera's individual LAN IP directly if the parent DVR itself failed on that channel
-        // (e.g. Dokki Ch4 Imou IPC-A12 where the old HCVR returns HTTP 500 on snapshot.cgi), whereas in all standard
-        // branches (October, Maadi, etc.) the DVR itself streams all added IP cameras directly!
+        if (dvr.connection_mode === 'router' && !(remCam && remCam.host && hasValidRemPass)) {
+          map.delete(k);
+          continue;
+        }
+        // Query the IP camera's individual LAN IP directly via the branch bridge PC when the parent DVR
+        // cannot proxy that hybrid IP channel over the router port (e.g. Dokki Ch4 Imou IPC-A12 at 10.10.1.8)
         if (remCam && remCam.host && hasValidRemPass && parentDvrFailedForIpCam && directIpSkipUntil <= nowMs) {
           const vId = `${dvr.id}__ipch_${item.channel}`;
           const rCh = Number(remCam.remote_channel || 1) || 1;
@@ -1638,10 +1641,10 @@ export function createDahuaCctvManager({ db }) {
         });
         const cleanIp = String(ipTxt || '').split(/\r?\n/)[0].trim();
         if (isPublicIpv4(cleanIp)) {
-          try { db.prepare('UPDATE devices SET ip=? WHERE device_id=?').run(cleanIp, devId); } catch (_) {}
+          try { db.prepare('UPDATE devices SET ip=? WHERE device_id=?').run(cleanIp, devId); } catch (_) { }
           return cleanIp;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     return '';
   }
@@ -1658,7 +1661,7 @@ export function createDahuaCctvManager({ db }) {
       if (activeDev && isPublicIpv4(activeDev.ip)) {
         rHost = String(activeDev.ip).trim();
         if (dvr.id && !String(dvr.id).startsWith('test_')) {
-          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(rHost, dvr.id); } catch (_) {}
+          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(rHost, dvr.id); } catch (_) { }
         }
       }
     }
@@ -1702,7 +1705,7 @@ export function createDahuaCctvManager({ db }) {
                 frameCache.set(`${dvr.id}:1:0`, { buf: snap.buf, mime: snap.mime, at: snap.at, error: '', transport: 'router' });
               }
             }
-          } catch (_) {}
+          } catch (_) { }
           if (!verifiedDahua) {
             try {
               const titleResp = await dahuaAuthedGet({
@@ -1716,7 +1719,7 @@ export function createDahuaCctvManager({ db }) {
               if (titleResp && titleResp.statusCode === 200) {
                 verifiedDahua = true;
               }
-            } catch (_) {}
+            } catch (_) { }
           }
         }
         const state = {
@@ -1764,7 +1767,7 @@ export function createDahuaCctvManager({ db }) {
       if (autoDiscoveredIp) {
         routerHost = autoDiscoveredIp;
         if (dvr) {
-          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(routerHost, dvr.id); } catch (_) {}
+          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(routerHost, dvr.id); } catch (_) { }
         }
       }
     }
@@ -1818,7 +1821,7 @@ export function createDahuaCctvManager({ db }) {
           }
           if (Object.keys(names).length) channelNames = names;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (dvr) {
@@ -1870,8 +1873,8 @@ export function createDahuaCctvManager({ db }) {
     );
     const useBridgeForHybridIp = hasValidRemCam && ((dvrIpChannelFallbackUntil.get(tileKey) || 0) > nowMs);
 
-    // 1) If mode === 'router', connect 100% directly through the Branch Router (never route through employee PCs!)
-    if (dvr.connection_mode === 'router') {
+    // 1) If mode === 'router' (and not a hybrid IP channel that requires the LAN bridge PC), connect directly through the Branch Router
+    if (dvr.connection_mode === 'router' && !useBridgeForHybridIp) {
       const rState = await ensureRouterDirectStatus(dvr, false);
       const rHost = (rState && rState.routerHost) || String(dvr.router_host || '').trim();
       const rPort = (rState && rState.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
@@ -1910,7 +1913,14 @@ export function createDahuaCctvManager({ db }) {
         frameCache.set(cacheKey, rec);
         return rec;
       } catch (httpErr) {
-        if (rState && rState.rtspOpen) {
+        if (hasValidRemCam) {
+          dvrIpChannelFallbackUntil.set(tileKey, Date.now() + 600_000);
+          const activeDev = resolveActiveBridgeDevice(dvr);
+          if (activeDev && activeDev.device_id) {
+            registerBridgeLease({ ...dvr, bridge_device_id: activeDev.device_id }, ch, hd, 16_000);
+          }
+        }
+        if (rState && rState.rtspOpen && !hasValidRemCam) {
           ensureRtspLiveStream(dvr, rHost, rState.rtspPort || 554, ch, hd, 'router');
           const startWait = Date.now();
           while (Date.now() - startWait < 3200) {
@@ -1926,7 +1936,7 @@ export function createDahuaCctvManager({ db }) {
       }
     }
 
-    if (dvr.connection_mode === 'bridge') {
+    if (dvr.connection_mode === 'bridge' || useBridgeForHybridIp) {
       const activeDev = resolveActiveBridgeDevice(dvr);
       const activeDevId = (activeDev && activeDev.device_id) || dvr.bridge_device_id;
       const devLabel = (activeDev && (activeDev.label || activeDev.hostname)) || activeDevId || 'غير محدد';
@@ -2029,7 +2039,7 @@ export function createDahuaCctvManager({ db }) {
     for (const [k, st] of activeRtspStreams.entries()) {
       const tk = `${st.dvrId}:${st.ch}`;
       if (!requestedTileKeys.has(tk) && (nowMs - (st.lastPolledAt || st.startedAt || 0) >= pruneGraceMs)) {
-        try { if (st.proc) st.proc.kill(); } catch (_) {}
+        try { if (st.proc) st.proc.kill(); } catch (_) { }
         activeRtspStreams.delete(k);
       }
     }
@@ -2063,48 +2073,68 @@ export function createDahuaCctvManager({ db }) {
           const rtspStreaming = ensureRtspLiveStream(dvr, dvr.host, Number(dvr.rtsp_port || 554) || 554, ch, hd, 'direct');
           const cur = frameCache.get(cacheKey);
           if (!rtspStreaming && (!cur || nowMs - cur.at > 240) && !inflightDirect.has(cacheKey)) {
-            getFrame({ dvrId: dvr.id, channel: ch, hd, waitMs: 3000 }).catch(() => {});
+            getFrame({ dvrId: dvr.id, channel: ch, hd, waitMs: 3000 }).catch(() => { });
           }
         } else if (dvr.connection_mode === 'router') {
-          let rCached = routerReachabilityCache.get(dvr.id);
-          if (!rCached || (nowMs - rCached.checkedAt > (rCached.ok ? 40_000 : 18_000))) {
-            ensureRouterDirectStatus(dvr, false).catch(() => {});
-          }
-          const rHost = (rCached && rCached.routerHost) || String(dvr.router_host || '').trim();
-          const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
-          const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
-          if (rHost) {
-            const canTryRtsp = !rCached || rCached.rtspOpen !== false;
-            const rtspStreaming = canTryRtsp
-              ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
-              : false;
-            // If HD (subtype=0) was requested but hasn't produced its first frame yet, keep Sub-Stream (subtype=1) alive too so motion never pauses!
-            if (hd && !rtspStreaming && canTryRtsp) {
-              ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, false, 'router');
+          const remCam = parseRemoteChannelsMap(dvr)[String(ch)];
+          const hasValidRemCam = Boolean(
+            remCam &&
+            remCam.host &&
+            remCam.password &&
+            !/^\*+$/.test(String(remCam.password))
+          );
+          if (hasValidRemCam && ((dvrIpChannelFallbackUntil.get(tileKey) || 0) > nowMs)) {
+            const activeDev = resolveActiveBridgeDevice(dvr);
+            if (activeDev && activeDev.last_seen && (nowMs - Number(activeDev.last_seen) < 120_000)) {
+              registerBridgeLease({ ...dvr, bridge_device_id: activeDev.device_id }, ch, hd, 14_000);
             }
-            const cur = frameCache.get(cacheKey);
-            const canTryHttp = !rCached || rCached.tcpOpen !== false;
-            // Only fetch HTTP snapshot if we don't have a recent RTSP frame AND either we have no frame at all (!cur) or RTSP is on cooldown
-            const needHttpFallback = !cur || ((rtspFailCooldown.get(tileKey) || 0) > nowMs && (nowMs - cur.at > 450));
-            if (canTryHttp && !rtspStreaming && needHttpFallback && !inflightDirect.has(cacheKey)) {
-              const p = fetchDirectSnapshot(
-                { ...dvr, host: rHost, http_port: rPort },
-                ch,
-                hd
-              )
-                .then((res) => {
-                  verifiedWorkingChannels.add(tileKey);
-                  if (rCached) rCached.failStreak = 0;
-                  const latest = frameCache.get(cacheKey);
-                  if (!latest || !String(latest.transport || '').includes('rtsp') || (nowMs - latest.at > 1500)) {
-                    frameCache.set(cacheKey, { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router', hd: Boolean(hd) });
-                  }
-                })
-                .catch(() => {})
-                .finally(() => {
-                  inflightDirect.delete(cacheKey);
-                });
-              inflightDirect.set(cacheKey, p);
+          } else {
+            let rCached = routerReachabilityCache.get(dvr.id);
+            if (!rCached || (nowMs - rCached.checkedAt > (rCached.ok ? 40_000 : 18_000))) {
+              ensureRouterDirectStatus(dvr, false).catch(() => { });
+            }
+            const rHost = (rCached && rCached.routerHost) || String(dvr.router_host || '').trim();
+            const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
+            const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
+            if (rHost) {
+              // When go2rtc is active, do NOT spawn duplicate ffmpeg.exe RTSP streams inside pollWallFrames
+              // so we never overload the DVR's RTSP socket limit!
+              const useLegacyRtsp = !fs.existsSync(GO2RTC_EXE);
+              const canTryRtsp = useLegacyRtsp && (!rCached || rCached.rtspOpen !== false);
+              const rtspStreaming = canTryRtsp
+                ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
+                : false;
+              const cur = frameCache.get(cacheKey);
+              const canTryHttp = !rCached || rCached.tcpOpen !== false;
+              const needHttpFallback = !cur || (nowMs - cur.at > 850);
+              if (canTryHttp && !rtspStreaming && needHttpFallback && !inflightDirect.has(cacheKey)) {
+                const p = fetchDirectSnapshot(
+                  { ...dvr, host: rHost, http_port: rPort },
+                  ch,
+                  hd
+                )
+                  .then((res) => {
+                    verifiedWorkingChannels.add(tileKey);
+                    if (rCached) rCached.failStreak = 0;
+                    const latest = frameCache.get(cacheKey);
+                    if (!latest || !String(latest.transport || '').includes('rtsp') || (nowMs - latest.at > 1500)) {
+                      frameCache.set(cacheKey, { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router', hd: Boolean(hd) });
+                    }
+                  })
+                  .catch(() => {
+                    if (hasValidRemCam) {
+                      dvrIpChannelFallbackUntil.set(tileKey, Date.now() + 600_000);
+                      const activeDev = resolveActiveBridgeDevice(dvr);
+                      if (activeDev && activeDev.last_seen && (nowMs - Number(activeDev.last_seen) < 120_000)) {
+                        registerBridgeLease({ ...dvr, bridge_device_id: activeDev.device_id }, ch, hd, 14_000);
+                      }
+                    }
+                  })
+                  .finally(() => {
+                    inflightDirect.delete(cacheKey);
+                  });
+                inflightDirect.set(cacheKey, p);
+              }
             }
           }
         } else {
@@ -2186,7 +2216,7 @@ export function createDahuaCctvManager({ db }) {
       const finish = (ok) => {
         if (done) return;
         done = true;
-        try { sock.destroy(); } catch (_) {}
+        try { sock.destroy(); } catch (_) { }
         resolve(ok);
       };
       sock.setTimeout(timeoutMs);
@@ -2437,7 +2467,7 @@ export function createDahuaCctvManager({ db }) {
     if (resp.statusCode !== 200) throw new Error(`رفض الـ DVR طلب أسماء القنوات (HTTP ${resp.statusCode})`);
     const txt = resp.body.toString('utf8');
     let existingNames = {};
-    try { existingNames = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) {}
+    try { existingNames = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) { }
     let count = 0;
     let maxIdx = 0;
     for (const ln of txt.split(/\r?\n/)) {
@@ -2485,8 +2515,8 @@ export function createDahuaCctvManager({ db }) {
             const resolvedPass = (rawPass && !/^\*+$/.test(rawPass))
               ? rawPass
               : ((prevEntry && prevEntry.password && !/^\*+$/.test(String(prevEntry.password)))
-                  ? prevEntry.password
-                  : (dvr.password || ''));
+                ? prevEntry.password
+                : (dvr.password || ''));
             remoteChannels[String(ch1)] = {
               host: addr,
               http_port: Number(info.HttpPort || 80) || 80,
@@ -2504,7 +2534,7 @@ export function createDahuaCctvManager({ db }) {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const nextChCount = (maxIdx > 0 && maxIdx !== dvr.channels_count) ? maxIdx : dvr.channels_count;
     db.prepare('UPDATE cctv_dvrs SET channel_names=?, channels_count=?, remote_channels_json=?, updated_at=? WHERE id=?').run(
@@ -2542,8 +2572,8 @@ export function createDahuaCctvManager({ db }) {
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
     let names = {};
     let hiddenArr = [];
-    try { names = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) {}
-    try { hiddenArr = JSON.parse(dvr.hidden_channels || '[]') || []; } catch (_) {}
+    try { names = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) { }
+    try { hiddenArr = JSON.parse(dvr.hidden_channels || '[]') || []; } catch (_) { }
     if (!Array.isArray(hiddenArr)) hiddenArr = [];
     if (typeof title === 'string') {
       const clean = title.trim().slice(0, 60);
@@ -2654,7 +2684,7 @@ export function createDahuaCctvManager({ db }) {
         const kv = parseDahuaKvLines(mResp.body.toString('utf8'));
         deviceModel = (kv.type || mResp.body.toString('utf8').trim()).slice(0, 60);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     try {
       const sResp = await executeDvrCgi(dvr, '/cgi-bin/magicBox.cgi?action=getSerialNo', { timeoutMs: 5000 });
@@ -2662,7 +2692,7 @@ export function createDahuaCctvManager({ db }) {
         const kv = parseDahuaKvLines(sResp.body.toString('utf8'));
         serialNo = (kv.sn || '').slice(0, 60);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const totalGb = totalBytes > 0 ? Math.round((totalBytes / (1024 ** 3)) * 10) / 10 : 0;
     const freeGb = totalBytes > usedBytes ? Math.round(((totalBytes - usedBytes) / (1024 ** 3)) * 10) / 10 : 0;
@@ -2680,7 +2710,7 @@ export function createDahuaCctvManager({ db }) {
     };
     db.prepare('UPDATE cctv_dvrs SET health_json=? WHERE id=?').run(JSON.stringify(health), dvr.id);
     if (!dvr.audio_channels || !String(dvr.audio_channels).trim().startsWith('[')) {
-      try { await detectAudioChannels(dvr.id); } catch (_) {}
+      try { await detectAudioChannels(dvr.id); } catch (_) { }
     }
     return { ok: true, dvr_id: dvr.id, name: dvr.name, health, dvrs: listDvrs().dvrs };
   }
@@ -2802,8 +2832,8 @@ export function createDahuaCctvManager({ db }) {
       }
     } catch (_) {
     } finally {
-      executeDvrCgi(dvr, `/cgi-bin/mediaFileFind.cgi?action=close&object=${encodeURIComponent(objId)}`, { timeoutMs: 3500 }).catch(() => {});
-      executeDvrCgi(dvr, `/cgi-bin/mediaFileFind.cgi?action=factory.destroy&object=${encodeURIComponent(objId)}`, { timeoutMs: 3500 }).catch(() => {});
+      executeDvrCgi(dvr, `/cgi-bin/mediaFileFind.cgi?action=close&object=${encodeURIComponent(objId)}`, { timeoutMs: 3500 }).catch(() => { });
+      executeDvrCgi(dvr, `/cgi-bin/mediaFileFind.cgi?action=factory.destroy&object=${encodeURIComponent(objId)}`, { timeoutMs: 3500 }).catch(() => { });
     }
 
     if (!items.length) {
@@ -2870,7 +2900,7 @@ export function createDahuaCctvManager({ db }) {
       }
     } catch (_) {
     } finally {
-      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) {}
+      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) { }
     }
     return null;
   }
@@ -2914,7 +2944,7 @@ export function createDahuaCctvManager({ db }) {
               fileName: `Dahua_${dvr.name.replace(/[^\w\u0600-\u06FF-]+/g, '_')}_CH${ch}_${safeTime}.${ext}`,
             };
           }
-        } catch (_) {}
+        } catch (_) { }
       }
     }
 
@@ -2944,7 +2974,7 @@ export function createDahuaCctvManager({ db }) {
     const stopPath = `/cgi-bin/ptz.cgi?action=stop&channel=${ch}&code=${cleanCode}&arg1=0&arg2=${spd}&arg3=0`;
     await executeDvrCgi(dvr, startPath, { timeoutMs: 4500 });
     setTimeout(() => {
-      executeDvrCgi(dvr, stopPath, { timeoutMs: 4500 }).catch(() => {});
+      executeDvrCgi(dvr, stopPath, { timeoutMs: 4500 }).catch(() => { });
     }, Math.max(180, Math.min(1500, Number(durationMs || 350))));
     return { ok: true };
   }
@@ -2994,7 +3024,7 @@ export function createDahuaCctvManager({ db }) {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     const sorted = Array.from(foundSet).sort((a, b) => a - b);
     db.prepare('UPDATE cctv_dvrs SET audio_channels=? WHERE id=?').run(JSON.stringify(sorted), dvr.id);
     return {
@@ -3111,7 +3141,7 @@ export function createDahuaCctvManager({ db }) {
           db.prepare('UPDATE cctv_dvrs SET audio_channels=? WHERE id=?').run(JSON.stringify(curArr), dvrId);
         }
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const ctLower = String(contentType || '').toLowerCase();
     const isExplicitPcm = ctLower.includes('pcm') || ctLower.includes('l16');
@@ -3242,7 +3272,7 @@ export function createDahuaCctvManager({ db }) {
         let pcmCarry = Buffer.alloc(0);
         const wrapper = {
           destroy: () => {
-            try { proc.kill(); } catch (_) {}
+            try { proc.kill(); } catch (_) { }
           },
         };
         directAudioReqs.set(streamKey, wrapper);
@@ -3251,7 +3281,7 @@ export function createDahuaCctvManager({ db }) {
           gotRtspAudio = true;
           const lease = audioLeases.get(dvr.id);
           if (!lease || lease.channel !== ch || lease.until <= Date.now()) {
-            try { proc.kill(); } catch (_) {}
+            try { proc.kill(); } catch (_) { }
             directAudioReqs.delete(streamKey);
             return;
           }
@@ -3289,7 +3319,7 @@ export function createDahuaCctvManager({ db }) {
         const wwwStr = Array.isArray(rawWww) ? rawWww.join(', ') : String(rawWww || '');
         const chObj = parseDigestHeader(wwwStr);
         if (chObj) digestCache.set(cacheKey, { challenge: chObj, nc: 1 });
-      } catch (_) {}
+      } catch (_) { }
     }
     const curDigest = digestCache.get(cacheKey);
     if (curDigest && curDigest.challenge) {
@@ -3345,7 +3375,7 @@ export function createDahuaCctvManager({ db }) {
           gotAny = true;
           const lease = audioLeases.get(dvr.id);
           if (!lease || lease.channel !== ch || lease.until <= Date.now()) {
-            try { req.destroy(); } catch (_) {}
+            try { req.destroy(); } catch (_) { }
             directAudioReqs.delete(streamKey);
             return;
           }
@@ -3388,7 +3418,7 @@ export function createDahuaCctvManager({ db }) {
       if (prevLease && prevLease.channel !== ch) {
         const oldDirect = directAudioReqs.get(`${dvr.id}:${prevLease.channel}`);
         if (oldDirect) {
-          try { oldDirect.destroy(); } catch (_) {}
+          try { oldDirect.destroy(); } catch (_) { }
           directAudioReqs.delete(`${dvr.id}:${prevLease.channel}`);
         }
       }
@@ -3419,9 +3449,9 @@ export function createDahuaCctvManager({ db }) {
             routerDvrForAudio,
             `/cgi-bin/configManager.cgi?action=setConfig&Encode[${idx}].MainFormat[0].AudioEnable=true&Encode[${idx}].ExtraFormat[0].AudioEnable=true`,
             { timeoutMs: 3200 }
-          ).catch(() => {});
+          ).catch(() => { });
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const activeBridgeDev = (dvr.connection_mode === 'bridge' || (dvr.connection_mode === 'router' && !useDirectRouterAudio))
@@ -3468,7 +3498,7 @@ export function createDahuaCctvManager({ db }) {
           });
       }
     } else {
-      ensureDirectAudioStream(routerDvrForAudio, ch).catch(() => {});
+      ensureDirectAudioStream(routerDvrForAudio, ch).catch(() => { });
     }
 
     if (st.error && (!st.chunks.length || Date.now() - st.errorAt < 5000)) {
@@ -3497,14 +3527,14 @@ export function createDahuaCctvManager({ db }) {
       if (lease) {
         const req = directAudioReqs.get(`${dvrId}:${lease.channel}`);
         if (req) {
-          try { req.destroy(); } catch (_) {}
+          try { req.destroy(); } catch (_) { }
           directAudioReqs.delete(`${dvrId}:${lease.channel}`);
         }
       }
     } else {
       audioLeases.clear();
       for (const req of directAudioReqs.values()) {
-        try { req.destroy(); } catch (_) {}
+        try { req.destroy(); } catch (_) { }
       }
       directAudioReqs.clear();
     }
@@ -3662,6 +3692,9 @@ export function createDahuaCctvManager({ db }) {
 
       for (const dvr of rows) {
         const totalCh = Math.max(1, Math.min(64, Number(dvr.channels_count || 8) || 8));
+        // Only Maadi XVR uses H.265 on sub/main streams; all other DVRs (Doki, October, Nozha, Talaat, Helwan) output native H.264!
+        // Using a single native RTSP source for H.264 DVRs guarantees go2rtc NEVER opens a second ffmpeg connection to the DVR!
+        const isH265Dvr = /maadi|معادي/i.test(String(dvr.name || ''));
         for (let ch = 1; ch <= totalCh; ch++) {
           for (const hd of [false, true]) {
             const rtspUrl = buildDvrRtspUrl(dvr, ch, hd);
@@ -3669,8 +3702,11 @@ export function createDahuaCctvManager({ db }) {
             const sName = buildGo2RtcStreamName(dvr.id, ch, hd);
             const escapedUrl = rtspUrl.replace(/"/g, '\\"');
             yamlLines.push(`  ${sName}:`);
-            yamlLines.push(`    - "${escapedUrl}"`);
-            yamlLines.push(`    - "ffmpeg:${escapedUrl}#video=h264"`);
+            if (isH265Dvr) {
+              yamlLines.push(`    - "ffmpeg:${escapedUrl}#video=h264"`);
+            } else {
+              yamlLines.push(`    - "${escapedUrl}"`);
+            }
           }
         }
       }
@@ -3791,17 +3827,25 @@ export function createDahuaCctvManager({ db }) {
     };
     activeFmp4Hubs.set(hubKey, hub);
 
-    // Light 45ms pacing per DVR so concurrent requests don't hit the branch router in the exact same millisecond
+    // Pace concurrent RTSP handshakes to the same DVR by 160ms so embedded Dahua DVRs (like Doki 4-ch) never drop concurrent DESCRIBE requests
     const nowTs = Date.now();
     const prevSpawnAt = dvrHandshakeLastAt.get(dvr.id) || 0;
-    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 45);
+    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 160);
     dvrHandshakeLastAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowTs);
+
+    const remCam = parseRemoteChannelsMap(dvr)[String(ch)];
+    const hasValidRemCam = Boolean(
+      remCam &&
+      remCam.host &&
+      remCam.password &&
+      !/^\*+$/.test(String(remCam.password))
+    );
 
     const launchGo2RtcStream = () => {
       if (activeFmp4Hubs.get(hubKey) !== hub) return;
       const streamName = buildGo2RtcStreamName(dvr.id, ch, hd);
-      const streamPath = `/api/stream.mp4?src=${encodeURIComponent(streamName)}&video=h264`;
+      const streamPath = `/api/stream.mp4?src=${encodeURIComponent(streamName)}`;
       const tileKey = `${dvr.id}:${ch}`;
       let closed = false;
       let carry = Buffer.alloc(0);
@@ -3821,7 +3865,7 @@ export function createDahuaCctvManager({ db }) {
             initWatchdog = null;
           }
           if (gReq) {
-            try { gReq.destroy(); } catch (_) {}
+            try { gReq.destroy(); } catch (_) { }
           }
         },
       };
@@ -3838,17 +3882,33 @@ export function createDahuaCctvManager({ db }) {
         }
 
         const hadInit = Boolean(hub.initBuf);
-        const failCnt = !hadInit ? ((channelFailCounts.get(tileKey) || 0) + 1) : 0;
-        if (!hadInit && !hd) {
+        if (hadInit) {
+          verifiedWorkingChannels.add(tileKey);
+          channelFailCounts.delete(tileKey);
+          deadChannelUntil.delete(tileKey);
+        }
+
+        if (!hadInit && hasValidRemCam) {
+          dvrIpChannelFallbackUntil.set(tileKey, Date.now() + 600_000);
+          deadChannelUntil.delete(tileKey);
+          const activeDev = resolveActiveBridgeDevice(dvr);
+          if (activeDev && activeDev.device_id) {
+            registerBridgeLease({ ...dvr, bridge_device_id: activeDev.device_id }, ch, hd, 16_000);
+          }
+        }
+
+        const failCnt = (!hadInit && !hasValidRemCam) ? ((channelFailCounts.get(tileKey) || 0) + 1) : 0;
+        let isConfirmedNoSignal = false;
+        if (!hadInit && !hd && !hasValidRemCam && !verifiedWorkingChannels.has(tileKey)) {
           channelFailCounts.set(tileKey, failCnt);
-          if (!verifiedWorkingChannels.has(tileKey)) {
+          const dvrHasAnyWorking = Array.from(verifiedWorkingChannels).some((k) => k.startsWith(`${dvr.id}:`));
+          if (failCnt >= 2 && dvrHasAnyWorking) {
+            isConfirmedNoSignal = true;
             deadChannelUntil.set(tileKey, {
               until: Date.now() + 180_000,
               error: 'لا توجد صورة في هذه الكاميرا حالياً (No Signal)',
             });
           }
-        } else if (hadInit) {
-          verifiedWorkingChannels.add(tileKey);
         }
 
         if (activeFmp4Hubs.get(hubKey) === hub) {
@@ -3861,23 +3921,27 @@ export function createDahuaCctvManager({ db }) {
               clientRes.writeHead(502, {
                 'Content-Type': 'application/json; charset=utf-8',
                 'Access-Control-Allow-Origin': '*',
-                'X-Cctv-No-Signal': (!hadInit && !hd && !verifiedWorkingChannels.has(tileKey)) ? '1' : '0',
+                'X-Cctv-No-Signal': isConfirmedNoSignal ? '1' : '0',
+                'X-Cctv-Bridge-Fallback': (!hadInit && hasValidRemCam) ? '1' : '0',
               });
               clientRes.end(JSON.stringify({
                 ok: false,
+                code: (!hadInit && hasValidRemCam) ? 'bridge_fallback' : (isConfirmedNoSignal ? 'no_signal' : 'stream_closed'),
                 error: 'لا توجد إشارة فيديو من هذه القناة',
               }));
             } else if (!clientRes.writableEnded) {
               clientRes.end();
             }
-          } catch (_) {}
+          } catch (_) { }
         }
         hub.clients.clear();
 
         for (const muxCb of hub.muxClients) {
           try {
             muxCb({
-              type: (!hadInit && !hd && !verifiedWorkingChannels.has(tileKey)) ? 'no_signal' : 'close',
+              type: (!hadInit && hasValidRemCam)
+                ? 'bridge_fallback'
+                : (isConfirmedNoSignal ? 'no_signal' : 'close'),
               hub,
             });
           } catch (_) {}
@@ -4044,7 +4108,7 @@ export function createDahuaCctvManager({ db }) {
       const finish = (open) => {
         if (done) return;
         done = true;
-        try { sock.destroy(); } catch (_) {}
+        try { sock.destroy(); } catch (_) { }
         rtspPortStatusCache.set(key, { open, at: Date.now() });
         resolve(open);
       };
@@ -4113,7 +4177,7 @@ export function createDahuaCctvManager({ db }) {
         if (hub.latestFragment) {
           res.write(hub.latestFragment);
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const cleanup = () => {
@@ -4122,7 +4186,7 @@ export function createDahuaCctvManager({ db }) {
         // Keep hub warm for 6 seconds in case user switches Fit/Fill or fullscreen, then close RTSP to save 100% bandwidth
         hub.idleTimer = setTimeout(() => {
           if (hub.clients.size === 0 && hub.muxClients.size === 0) {
-            try { if (hub.proc) hub.proc.kill(); } catch (_) {}
+            try { if (hub.proc) hub.proc.kill(); } catch (_) { }
             activeFmp4Hubs.delete(hub.hubKey);
             writeCctvLog('INFO', 'MSE_HUB_STOP', `إيقاف جلسة البث fMP4 تلقائياً لعدم وجود مشاهدين: فرع=${hub.dvrName} كاميرا=${hub.ch}`);
           }
@@ -4154,7 +4218,7 @@ export function createDahuaCctvManager({ db }) {
     });
 
     if (res.socket && typeof res.socket.setNoDelay === 'function') {
-      try { res.socket.setNoDelay(true); } catch (_) {}
+      try { res.socket.setNoDelay(true); } catch (_) { }
     }
 
     let closed = false;
@@ -4168,7 +4232,7 @@ export function createDahuaCctvManager({ db }) {
       try {
         res.write(hdr);
         if (body.length > 0) res.write(body);
-      } catch (_) {}
+      } catch (_) { }
     };
 
     const subscriptions = []; // Array<{ hub, cb }>
@@ -4182,7 +4246,7 @@ export function createDahuaCctvManager({ db }) {
         if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
           hub.idleTimer = setTimeout(() => {
             if (hub.clients.size === 0 && hub.muxClients.size === 0) {
-              try { if (hub.proc) hub.proc.kill(); } catch (_) {}
+              try { if (hub.proc) hub.proc.kill(); } catch (_) { }
               activeFmp4Hubs.delete(hub.hubKey);
               writeCctvLog('INFO', 'MSE_HUB_STOP', `إيقاف جلسة البث fMP4 تلقائياً لعدم وجود مشاهدين: فرع=${hub.dvrName} كاميرا=${hub.ch}`);
             }
@@ -4269,6 +4333,13 @@ export function createDahuaCctvManager({ db }) {
           } else if (evt.type === 'chunk') {
             if (!sentMeta) sendMetaOnce();
             writeMuxPacket(slotIdx, 2, evt.data);
+          } else if (evt.type === 'bridge_fallback') {
+            writeMuxPacket(slotIdx, 3, JSON.stringify({
+              error: 'تحويل البث المباشر لكاميرا IP عبر جسر الفرع',
+              code: 'bridge_fallback',
+              dvr_id: dvr.id,
+              channel,
+            }));
           } else if (evt.type === 'no_signal') {
             writeMuxPacket(slotIdx, 3, JSON.stringify({
               error: 'لا توجد صورة في هذه الكاميرا حالياً',
@@ -4279,7 +4350,7 @@ export function createDahuaCctvManager({ db }) {
           } else if (evt.type === 'close') {
             writeMuxPacket(slotIdx, 3, JSON.stringify({
               error: 'انقطع اتصال RTSP بكاميرا الفرع',
-              code: sentMeta ? 'stream_closed' : 'no_signal',
+              code: 'stream_closed',
               dvr_id: dvr.id,
               channel,
             }));
@@ -4510,14 +4581,14 @@ export function createDahuaCctvManager({ db }) {
   function stopAllBackgroundWallStreams() {
     let killed = 0;
     for (const [k, st] of activeRtspStreams.entries()) {
-      try { if (st.proc) st.proc.kill(); } catch (_) {}
+      try { if (st.proc) st.proc.kill(); } catch (_) { }
       activeRtspStreams.delete(k);
       killed++;
     }
     for (const [k, hub] of activeFmp4Hubs.entries()) {
       if (hub.clients.size === 0 && hub.muxClients.size === 0) {
         if (hub.idleTimer) { clearTimeout(hub.idleTimer); hub.idleTimer = null; }
-        try { if (hub.proc) hub.proc.kill(); } catch (_) {}
+        try { if (hub.proc) hub.proc.kill(); } catch (_) { }
         activeFmp4Hubs.delete(k);
         killed++;
       }
@@ -4529,7 +4600,7 @@ export function createDahuaCctvManager({ db }) {
     const dvr = getRawDvr(dvrId);
     if (!dvr) throw new Error('جهاز الـ DVR غير موجود');
     let names = {};
-    try { names = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) {}
+    try { names = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) { }
     if (channelNames && typeof channelNames === 'object') {
       for (const [k, v] of Object.entries(channelNames)) {
         const ch = Math.max(1, Math.min(64, Number(k) || 1));
@@ -4539,7 +4610,7 @@ export function createDahuaCctvManager({ db }) {
       }
     }
     let hiddenArr = [];
-    try { hiddenArr = JSON.parse(dvr.hidden_channels || '[]') || []; } catch (_) {}
+    try { hiddenArr = JSON.parse(dvr.hidden_channels || '[]') || []; } catch (_) { }
     if (Array.isArray(hiddenChannels)) {
       hiddenArr = hiddenChannels.map((x) => Number(x)).filter((x) => x >= 1 && x <= 64);
     }
@@ -4663,7 +4734,7 @@ export function createDahuaCctvManager({ db }) {
       case 'clear_cctv_logs':
         cctvLogMemoryRing.length = 0;
         for (const lp of CCTV_LOG_PATHS) {
-          try { fs.writeFileSync(lp, '', 'utf8'); } catch (_) {}
+          try { fs.writeFileSync(lp, '', 'utf8'); } catch (_) { }
         }
         writeCctvLog('INFO', 'LOG_CLEARED', `تم مسح سجل الكاميرات بواسطة ${actor || 'admin'}`);
         return {
