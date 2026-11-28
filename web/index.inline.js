@@ -9168,6 +9168,26 @@
   }
 
   (function initCctvUi() {
+    if (!document.getElementById('cctvModernVmsCss')) {
+      const stEl = document.createElement('style');
+      stEl.id = 'cctvModernVmsCss';
+      stEl.textContent = [
+        '#view-cameras .cctv-cmd-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:7px 12px;border-radius:12px;background:linear-gradient(135deg,rgba(15,23,42,0.97),rgba(2,6,23,0.99));border:1px solid rgba(56,189,248,0.24);box-shadow:0 8px 24px rgba(0,0,0,0.28);}',
+        '#view-cameras .cctv-filter-strip{display:flex;flex-direction:column;gap:6px;padding:7px 11px;border-radius:12px;background:var(--surface-1);border:1px solid var(--border);}',
+        '#view-cameras .cctv-seg-group{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:9px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.2);}',
+        '#view-cameras .cctv-tile{transition:border-color 0.18s ease,box-shadow 0.18s ease;}',
+        '#view-cameras .cctv-tile:hover{border-color:rgba(56,189,248,0.68)!important;box-shadow:0 8px 26px rgba(2,132,199,0.22)!important;}',
+        '#view-cameras .cctv-tile-title-pill{position:absolute;top:7px;right:8px;z-index:4;max-width:calc(100% - 16px);display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:rgba(2,6,23,0.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border:1px solid rgba(148,163,184,0.2);pointer-events:none;transition:opacity 0.22s ease;}',
+        '#view-cameras .cctv-tile-hover-hud{opacity:0;pointer-events:none;transition:opacity 0.18s ease,transform 0.18s ease;}',
+        '#view-cameras .cctv-tile:hover .cctv-tile-hover-hud,#view-cameras .cctv-tile.cctv-tile-media-active .cctv-tile-hover-hud{opacity:1;pointer-events:auto;}',
+        '@media (hover:none){#view-cameras .cctv-tile-hover-hud{opacity:0.92;pointer-events:auto;}}',
+        '#view-cameras .cctv-quick-strip{display:flex;align-items:center;gap:6px;overflow-x:auto;padding:4px 2px 6px;}',
+        '#view-cameras .cctv-quick-pill{flex-shrink:0;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#cbd5e1;transition:all 0.15s ease;white-space:nowrap;}',
+        '#view-cameras .cctv-quick-pill:hover{border-color:#38bdf8;color:#ffffff;}',
+        '#view-cameras .cctv-quick-pill.active{background:linear-gradient(135deg,#0284c7,#2563eb);border-color:#38bdf8;color:#ffffff;box-shadow:0 0 12px rgba(56,189,248,0.4);}',
+      ].join('\n');
+      document.head.appendChild(stEl);
+    }
     if ($('cctvBranchSelect')) {
       $('cctvBranchSelect').addEventListener('change', (e) => {
         cctvSelectedBranch = e.target.value || 'all';
