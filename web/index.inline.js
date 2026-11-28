@@ -5073,12 +5073,8 @@
   let cctvWallFsIdleTimer = null;
 
   function resolveCctvRelayOrigin() {
-    if (location.port === '8790') return '';
-    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost' || isNativeTauriOrigin) {
+    if (isNativeTauriOrigin) {
       return 'http://127.0.0.1:8790';
-    }
-    if (location.port === '8787' && location.hostname) {
-      return location.protocol + '//' + location.hostname + ':8790';
     }
     return '';
   }
@@ -7020,7 +7016,7 @@
           st.sourceBuffer = sb;
 
           const markSlotPlaying = () => {
-            if (st.startedPlayback || cancelled) return;
+            if (cancelled) return;
             st.startedPlayback = true;
             st.videoEl.style.display = 'block';
             st.videoEl.style.objectFit = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
@@ -7035,7 +7031,7 @@
 
           sb.addEventListener('updateend', () => {
             st.appending = false;
-            if (!st.startedPlayback && st.videoEl && st.videoEl.readyState >= 1) {
+            if (st.videoEl && st.videoEl.readyState >= 2 && st.videoEl.videoWidth > 0) {
               markSlotPlaying();
             }
             try {
@@ -7050,7 +7046,10 @@
             pumpSlot(st);
           });
 
-          st.videoEl.addEventListener('loadeddata', markSlotPlaying, { once: true });
+          st.videoEl.addEventListener('loadeddata', () => {
+            if (st.videoEl && st.videoEl.readyState >= 2) markSlotPlaying();
+          });
+          st.videoEl.addEventListener('playing', markSlotPlaying);
           pumpSlot(st);
         } catch (_) {
           st.failed = true;
@@ -7809,10 +7808,14 @@
               msgEl.textContent = '📵 ' + (f.error || ('القناة ' + tileInfo.channel + ' غير موصلة'));
             }
           } else {
-            if (!imgEl.dataset.lastSrc) {
+            const vidAlreadyLive = Boolean(dom.vidEl && dom.vidEl.style.display !== 'none' && dom.vidEl.readyState >= 2);
+            if (vidAlreadyLive) {
+              if (msgEl) msgEl.style.display = 'none';
+              if (dotEl) dotEl.style.background = '#10b981';
+            } else if (!imgEl.dataset.lastSrc) {
               if (dotEl) dotEl.style.background = '#f59e0b';
               if (msgEl) {
-                msgEl.style.display = 'block';
+                msgEl.style.display = 'flex';
                 msgEl.textContent = f.error || '⚡ جاري استلام البث المباشر من راوتر الفرع...';
               }
             }

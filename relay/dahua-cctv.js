@@ -2153,14 +2153,9 @@ export function createDahuaCctvManager({ db }) {
             const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
             const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
             if (rHost) {
-              // When go2rtc is active, only spawn a fallback MJPEG RTSP worker for RTSP-only routers (where HTTP port 8085 is closed, like Talaat)
-              // if no fMP4 hub has locked onto that channel yet, so we never overload the DVR's RTSP socket limit!
-              const isHttpClosedRouter = Boolean(rCached && rCached.tcpOpen === false);
-              const hasLockedFmp4Hub = Boolean(
-                (activeFmp4Hubs.get(`${dvr.id}:${ch}:0:h264`) && activeFmp4Hubs.get(`${dvr.id}:${ch}:0:h264`).initBuf) ||
-                (activeFmp4Hubs.get(`${dvr.id}:${ch}:1:h264`) && activeFmp4Hubs.get(`${dvr.id}:${ch}:1:h264`).initBuf)
-              );
-              const useRtspFramePipe = !fs.existsSync(GO2RTC_EXE) || (isHttpClosedRouter && !hasLockedFmp4Hub);
+              // When go2rtc is active, never spawn duplicate ffmpeg.exe RTSP MJPEG workers inside pollWallFrames
+              // because getOrCreateFmp4Hub already opens the RTSP stream for every visible tile!
+              const useRtspFramePipe = !fs.existsSync(GO2RTC_EXE);
               const canTryRtsp = useRtspFramePipe && (!rCached || rCached.rtspOpen !== false);
               const rtspStreaming = canTryRtsp
                 ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
@@ -3826,24 +3821,26 @@ export function createDahuaCctvManager({ db }) {
     if (!initSegment || initSegment.length < 16) {
       return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
     }
+    const hasMp4a = initSegment.indexOf(Buffer.from('mp4a')) !== -1;
+    const audioSuffix = hasMp4a ? ',mp4a.40.2' : '';
     const avcIdx = initSegment.indexOf(Buffer.from('avcC'));
     if (avcIdx !== -1 && avcIdx + 8 <= initSegment.length) {
       const prof = initSegment[avcIdx + 5].toString(16).padStart(2, '0');
       const compat = initSegment[avcIdx + 6].toString(16).padStart(2, '0');
       const level = initSegment[avcIdx + 7].toString(16).padStart(2, '0');
       return {
-        codecMime: `video/mp4; codecs="avc1.${prof}${compat}${level}"`,
+        codecMime: `video/mp4; codecs="avc1.${prof}${compat}${level}${audioSuffix}"`,
         videoCodec: 'H.264',
       };
     }
     const hvcIdx = initSegment.indexOf(Buffer.from('hvcC'));
     if (hvcIdx !== -1) {
       return {
-        codecMime: 'video/mp4; codecs="hev1.1.6.L120.90"',
+        codecMime: `video/mp4; codecs="hev1.1.6.L120.90${audioSuffix}"`,
         videoCodec: 'H.265 / HEVC',
       };
     }
-    return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
+    return { codecMime: `video/mp4; codecs="avc1.640020${audioSuffix}"`, videoCodec: 'H.264' };
   }
 
   // Per-DVR RTSP handshake pacing queue so opening 4–9 cameras on the same branch DVR never floods its RTSP server
@@ -3910,7 +3907,10 @@ export function createDahuaCctvManager({ db }) {
         forceDirectFfmpeg ||
         /maadi|معادي|talaat|طلعت/i.test(String(dvr.name || '')) ||
         confirmedH265Go2RtcStreams.has(baseStreamName);
-      const streamPath = `/api/stream.mp4?src=${encodeURIComponent(baseStreamName)}`;
+      // CRITICAL: Pass `&video=h264,h265&audio=false` so go2rtc strips any secondary RTSP audio track (`mp4a`/`alaw`)
+      // from `moov` (trakCount = 1). Without `&audio=false`, DVRs with audio enabled (October, Nozha, Helwan) emit a 2-track
+      // `moov` that causes Chromium's MSE ChunkDemuxer to abort the video SourceBuffer!
+      const streamPath = `/api/stream.mp4?src=${encodeURIComponent(baseStreamName)}&video=h264,h265&audio=false`;
       const tileKey = `${dvr.id}:${ch}`;
       let closed = false;
       let carry = Buffer.alloc(0);
