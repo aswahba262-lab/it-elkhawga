@@ -591,16 +591,61 @@ export function createDahuaCctvManager({ db }) {
 
     const primary = byId.get(String(dvr.bridge_device_id || '').trim());
     const backup = byId.get(String(dvr.backup_bridge_device_id || '').trim());
+    const branchFirstWord = String(dvr.name || '')
+      .trim()
+      .toLowerCase()
+      .split(/[\s_-]+/)[0];
+
     const syncRouterIpFromDev = (dev) => {
-      if (dev && isPublicIpv4(dev.ip) && dev.ip !== dvr.router_host) {
-        dvr.router_host = String(dev.ip).trim();
+      if (dev && isPublicIpv4(dev.ip) && String(dev.ip).trim() !== String(dvr.router_host || '').trim()) {
+        const prevIp = String(dvr.router_host || '').trim();
+        const nextIp = String(dev.ip).trim();
+        dvr.router_host = nextIp;
         if (dvr.id && !String(dvr.id).startsWith('test_')) {
-          try { db.prepare('UPDATE cctv_dvrs SET router_host=? WHERE id=?').run(dvr.router_host, dvr.id); } catch (_) { }
+          try {
+            db.prepare('UPDATE cctv_dvrs SET router_host=?, updated_at=? WHERE id=?').run(nextIp, Date.now(), dvr.id);
+            invalidateDvrMemCache();
+            routerReachabilityCache.delete(dvr.id);
+            try { rtspPortStatusCache.clear(); } catch (_) { }
+            for (const [hk, oldH] of activeFmp4Hubs.entries()) {
+              if (oldH.dvrId === dvr.id) {
+                if (oldH.idleTimer) { clearTimeout(oldH.idleTimer); oldH.idleTimer = null; }
+                try { if (oldH.proc) oldH.proc.kill(); } catch (_) { }
+                activeFmp4Hubs.delete(hk);
+              }
+            }
+            setTimeout(() => { try { syncAndEnsureMediaMtxGateway(false); } catch (_) { } }, 50);
+            writeCctvLog(
+              'INFO',
+              'AUTO_DDNS_SYNC',
+              `تحديث تلقائي للـ Public IP لفرع «${dvr.name}» من جهاز «${dev.label || dev.hostname || dev.device_id}»: ${prevIp || 'فارغ'} ⬅ ${nextIp}`,
+              `ddns_${dvr.id}_${nextIp}`,
+              10000
+            );
+          } catch (_) { }
         }
       }
     };
-    if (primary && isPublicIpv4(primary.ip)) syncRouterIpFromDev(primary);
-    else if (backup && isPublicIpv4(backup.ip)) syncRouterIpFromDev(backup);
+
+    // Always pick the MOST RECENTLY SEEN (`MAX(last_seen)`) PC belonging to this branch so an offline PC (`Sales-1` turned off hours ago)
+    // NEVER overwrites the fresh Public IP reported by an online PC (`Sales-2` active right now)!
+    const branchCandidates = [];
+    if (primary && isPublicIpv4(primary.ip)) branchCandidates.push(primary);
+    if (backup && isPublicIpv4(backup.ip) && backup !== primary) branchCandidates.push(backup);
+    if (branchFirstWord && branchFirstWord.length >= 3) {
+      for (const d of allDevs) {
+        if (!isPublicIpv4(d.ip)) continue;
+        if (d === primary || d === backup) continue;
+        const lbl = String(d.label || d.hostname || '').toLowerCase();
+        if (lbl.includes(branchFirstWord)) {
+          branchCandidates.push(d);
+        }
+      }
+    }
+    if (branchCandidates.length > 0) {
+      branchCandidates.sort((a, b) => Number(b.last_seen || 0) - Number(a.last_seen || 0));
+      syncRouterIpFromDev(branchCandidates[0]);
+    }
 
     // If primary is online, check if it has stalled while backup is online
     if (isReady(primary)) {
@@ -613,20 +658,15 @@ export function createDahuaCctvManager({ db }) {
       }
     }
     if (isReady(backup)) {
-      syncRouterIpFromDev(backup);
       return backup;
     }
     // Auto-match another online PC on the exact same Branch Router Public IP!
-    const primaryPublicIp = primary && isPublicIpv4(primary.ip) ? primary.ip : (isPublicIpv4(dvr.router_host) ? dvr.router_host : '');
+    const primaryPublicIp = isPublicIpv4(dvr.router_host) ? dvr.router_host : (primary && isPublicIpv4(primary.ip) ? primary.ip : '');
     if (primaryPublicIp) {
       const sameIpMatch = allDevs.find((d) => isReady(d) && d.ip === primaryPublicIp);
       if (sameIpMatch) return sameIpMatch;
     }
     // Auto-match another online PC in the same branch by branch name prefix (e.g. "october", "doki", "zayed", "nozha", "maadi", "helwan")
-    const branchFirstWord = String(dvr.name || '')
-      .trim()
-      .toLowerCase()
-      .split(/[\s_-]+/)[0];
     if (branchFirstWord && branchFirstWord.length >= 3) {
       const match = allDevs.find((d) => {
         if (!isReady(d)) return false;
@@ -634,15 +674,7 @@ export function createDahuaCctvManager({ db }) {
         return lbl.includes(branchFirstWord);
       });
       if (match) {
-        syncRouterIpFromDev(match);
         return match;
-      }
-      // Even if the branch PC was seen earlier today (not within 120s), still sync its last known public IP if router_host is stale
-      const anyRecentBranchDev = allDevs
-        .filter((d) => String(d.label || d.hostname || '').toLowerCase().includes(branchFirstWord) && isPublicIpv4(d.ip))
-        .sort((a, b) => Number(b.last_seen || 0) - Number(a.last_seen || 0))[0];
-      if (anyRecentBranchDev) {
-        syncRouterIpFromDev(anyRecentBranchDev);
       }
     }
     // Fallback to primary record even if offline so caller can display a clear message
@@ -716,22 +748,25 @@ export function createDahuaCctvManager({ db }) {
   let lastPrewarmAt = 0;
   function prewarmDvrsBackground() {
     const nowMs = Date.now();
-    if (nowMs - lastPrewarmAt < 45_000) return;
+    if (nowMs - lastPrewarmAt < 20_000) return;
     lastPrewarmAt = nowMs;
-    // Do not send background HTTP snapshots if active fMP4 video hubs are already streaming
-    if (activeFmp4Hubs.size > 0) return;
     try {
       const rows = db.prepare('SELECT * FROM cctv_dvrs WHERE enabled=1 ORDER BY created_at ASC').all();
+      let anyChanged = false;
       for (const dvr of rows) {
         const prevRouterIp = dvr.router_host;
         resolveActiveBridgeDevice(dvr);
         if (dvr.router_host && dvr.router_host !== prevRouterIp) {
-          try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
+          anyChanged = true;
         }
+      }
+      if (anyChanged) {
+        try { syncAndEnsureMediaMtxGateway(false); } catch (_) { }
       }
     } catch (_) { }
   }
-  setTimeout(prewarmDvrsBackground, 1500);
+  setTimeout(prewarmDvrsBackground, 1200);
+  setInterval(prewarmDvrsBackground, 20_000).unref();
 
   function listDvrs(opts = {}) {
     prewarmDvrsBackground();
@@ -3920,7 +3955,9 @@ export function createDahuaCctvManager({ db }) {
       if (sigChanged) {
         fs.writeFileSync(MEDIAMTX_CFG, yamlText, 'utf8');
         mediaMtxConfigSig = yamlText;
-        if (mediaMtxProc && !mediaMtxProc.killed && mediaMtxProc.exitCode === null) {
+        // MediaMTX automatically hot-reloads mediamtx.generated.yml on disk write without dropping active streams;
+        // only restart the process when explicitly forced (e.g. port/global config change).
+        if (forceReload && mediaMtxProc && !mediaMtxProc.killed && mediaMtxProc.exitCode === null) {
           try { mediaMtxProc.kill(); } catch (_) { }
           mediaMtxProc = null;
         }
