@@ -3857,87 +3857,25 @@ export function createDahuaCctvManager({ db }) {
   setTimeout(() => syncAndEnsureMediaMtxGateway(false), 1200);
 
   // ==========================================================================
-  // Integrated go2rtc v1.9.15 Ultra-Fast RTSP / fMP4 / WebRTC Streaming Engine
-  // - 0% CPU native Go H.264 RTP-to-fMP4 remuxing (~350ms TTFF, 60ms micro-fragments)
-  // - Automatic on-demand #video=h264 fallback ONLY for H.265 / Smart H.265+ channels
+  // Direct Zero-Leak RTSP-to-fMP4 Streaming Engine (Restored 0cad0c6 Architecture)
+  // - Disabled background go2rtc daemon (which leaked permanent RTSP sockets and choked branch VDSL upload)
+  // - 0% CPU native -c:v copy fMP4 remuxing with monotonic +genpts for H.264 streams
+  // - Instant on-demand H.264 ultrafast pipe ONLY for H.265 streams when client lacks hardware HEVC
+  // - IDR Keyframe GOP ring cache for 5ms warm-join without P-frame corruption, and 5s auto-idle RTSP release
   // ==========================================================================
-  const GO2RTC_DIR = 'C:\\ProgramData\\IT-ELKHAWGA-Relay\\go2rtc';
-  const GO2RTC_EXE = `${GO2RTC_DIR}\\go2rtc.exe`;
-  const GO2RTC_CFG = `${GO2RTC_DIR}\\go2rtc.yaml`;
   let go2RtcProc = null;
-  let go2RtcConfigSig = '';
-
   function buildGo2RtcStreamName(dvrId, channel, hd = false) {
     const cleanId = String(dvrId || '').replace(/[^A-Za-z0-9_-]/g, '');
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
     return `${cleanId}_${ch}_${hd ? 'main' : 'sub'}`;
   }
-
-  function syncAndEnsureGo2RtcGateway(forceReload = false) {
-    try {
-      if (!fs.existsSync(GO2RTC_EXE)) return false;
-      const rows = db.prepare('SELECT * FROM cctv_dvrs WHERE enabled=1 ORDER BY created_at ASC').all();
-      const ffBin = resolveFfmpegBin().replace(/\\/g, '/');
-      const yamlLines = [
-        'api:',
-        '  listen: "127.0.0.1:1984"',
-        '  origin: "*"',
-        'rtsp:',
-        '  listen: "127.0.0.1:18554"',
-        'webrtc:',
-        '  listen: ":18555/tcp"',
-        'ffmpeg:',
-        `  bin: "${ffBin}"`,
-        '  global: "-hide_banner -loglevel error"',
-        '  rtsp: "-rtsp_transport tcp -timeout 7000000"',
-        '  h264: "-codec:v libx264 -g:v 15 -bf:v 0 -profile:v baseline -level:v 3.1 -preset:v ultrafast -tune:v zerolatency -pix_fmt:v yuv420p"',
-        'log:',
-        '  level: "warn"',
-        'streams:',
-      ];
-
-      for (const dvr of rows) {
-        const totalCh = Math.max(1, Math.min(64, Number(dvr.channels_count || 8) || 8));
-        for (let ch = 1; ch <= totalCh; ch++) {
-          for (const hd of [false, true]) {
-            const rtspUrl = buildDvrRtspUrl(dvr, ch, hd);
-            if (!rtspUrl) continue;
-            const sName = buildGo2RtcStreamName(dvr.id, ch, hd);
-            const escapedUrl = rtspUrl.replace(/"/g, '\\"');
-            yamlLines.push(`  ${sName}:`);
-            yamlLines.push(`    - "${escapedUrl}"`);
-          }
-        }
-      }
-
-      const yamlText = yamlLines.join('\n') + '\n';
-      if (yamlText !== go2RtcConfigSig || forceReload || !fs.existsSync(GO2RTC_CFG)) {
-        fs.writeFileSync(GO2RTC_CFG, yamlText, 'utf8');
-        go2RtcConfigSig = yamlText;
-      }
-
-      if (!go2RtcProc || go2RtcProc.killed || go2RtcProc.exitCode !== null) {
-        go2RtcProc = spawn(GO2RTC_EXE, ['-config', GO2RTC_CFG], {
-          cwd: GO2RTC_DIR,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        go2RtcProc.on('exit', () => {
-          go2RtcProc = null;
-        });
-        writeCctvLog('INFO', 'GO2RTC_BOOT', 'تم تشغيل محرك البث المتكامل go2rtc v1.9.15 على 127.0.0.1:1984 (0-Copy fMP4 & Smart H.265 Auto-Transcode)');
-      }
-      return true;
-    } catch (err) {
-      writeCctvLog('ERROR', 'GO2RTC_ERR', `خطأ في تهيئة محرك go2rtc: ${(err && err.message) || err}`);
-      return false;
-    }
+  function syncAndEnsureGo2RtcGateway() {
+    return false;
   }
-  setTimeout(() => syncAndEnsureGo2RtcGateway(false), 400);
 
   // Deduplicated Zero-Transcode fMP4/MSE Multiplexer Sessions:
-  // If 3 admins watch the same camera simultaneously, ONLY 1 RTSP connection is opened to the branch router!
-  const activeFmp4Hubs = new Map(); // hubKey -> { proc, dvrId, ch, hd, mode, initBuf, codecMime, videoCodec, width, height, latestGopChunks, clients: Set<res>, startedAt, lastDataAt, bytesTotal, firstFrameMs }
+  // If multiple admins watch the same camera simultaneously, ONLY 1 RTSP connection is opened to the branch router!
+  const activeFmp4Hubs = new Map();
 
   function parseIsoBoxes(buf) {
     const out = [];
@@ -3952,30 +3890,73 @@ export function createDahuaCctvManager({ db }) {
     return out;
   }
 
+  function isKeyframeMoofFragment(fragBuf) {
+    try {
+      if (!fragBuf || fragBuf.length < 24) return false;
+      const moofSz = fragBuf.readUInt32BE(0);
+      if (moofSz < 16 || moofSz > fragBuf.length) return false;
+      if (fragBuf.slice(4, 8).toString('ascii') !== 'moof') return false;
+      const moofBoxes = parseIsoBoxes(fragBuf.subarray(8, moofSz));
+      const traf = moofBoxes.find((b) => b.type === 'traf');
+      if (!traf) return false;
+      const trafSlice = fragBuf.subarray(8 + traf.start + 8, 8 + traf.end);
+      const trafBoxes = parseIsoBoxes(trafSlice);
+      let defaultSampleFlags = 0x01010000;
+      const tfhd = trafBoxes.find((b) => b.type === 'tfhd');
+      if (tfhd && tfhd.size >= 16) {
+        const tfhdFlags = trafSlice.readUInt32BE(tfhd.start + 8) & 0xffffff;
+        let pos = tfhd.start + 16; // after version/flags (4) + track_ID (4)
+        if (tfhdFlags & 0x000001) pos += 8; // base-data-offset
+        if (tfhdFlags & 0x000002) pos += 4; // sample-description-index
+        if (tfhdFlags & 0x000008) pos += 4; // default-sample-duration
+        if (tfhdFlags & 0x000010) pos += 4; // default-sample-size
+        if ((tfhdFlags & 0x000020) && pos + 4 <= tfhd.end) {
+          defaultSampleFlags = trafSlice.readUInt32BE(pos);
+        }
+      }
+      const trun = trafBoxes.find((b) => b.type === 'trun');
+      if (!trun || trun.size < 16) return (defaultSampleFlags & 0x01010000) === 0;
+      const trunFlags = trafSlice.readUInt32BE(trun.start + 8) & 0xffffff;
+      let pos = trun.start + 16; // after version/flags (4) + sample_count (4)
+      if (trunFlags & 0x000001) pos += 4; // data-offset
+      if ((trunFlags & 0x000004) && pos + 4 <= trun.end) {
+        const firstFlags = trafSlice.readUInt32BE(pos);
+        return (firstFlags & 0x01010000) === 0;
+      }
+      if (trunFlags & 0x000100) pos += 4; // sample-duration of sample[0]
+      if (trunFlags & 0x000200) pos += 4; // sample-size of sample[0]
+      if ((trunFlags & 0x000400) && pos + 4 <= trun.end) {
+        const sample0Flags = trafSlice.readUInt32BE(pos);
+        return (sample0Flags & 0x01010000) === 0;
+      }
+      return (defaultSampleFlags & 0x01010000) === 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function detectFmp4CodecMime(initSegment) {
     if (!initSegment || initSegment.length < 16) {
       return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
     }
-    const hasMp4a = initSegment.indexOf(Buffer.from('mp4a')) !== -1;
-    const audioSuffix = hasMp4a ? ',mp4a.40.2' : '';
     const avcIdx = initSegment.indexOf(Buffer.from('avcC'));
     if (avcIdx !== -1 && avcIdx + 8 <= initSegment.length) {
       const prof = initSegment[avcIdx + 5].toString(16).padStart(2, '0');
       const compat = initSegment[avcIdx + 6].toString(16).padStart(2, '0');
       const level = initSegment[avcIdx + 7].toString(16).padStart(2, '0');
       return {
-        codecMime: `video/mp4; codecs="avc1.${prof}${compat}${level}${audioSuffix}"`,
+        codecMime: `video/mp4; codecs="avc1.${prof}${compat}${level}"`,
         videoCodec: 'H.264',
       };
     }
     const hvcIdx = initSegment.indexOf(Buffer.from('hvcC'));
     if (hvcIdx !== -1) {
       return {
-        codecMime: `video/mp4; codecs="hev1.1.6.L120.90${audioSuffix}"`,
+        codecMime: 'video/mp4; codecs="hev1.1.6.L120.90"',
         videoCodec: 'H.265 / HEVC',
       };
     }
-    return { codecMime: `video/mp4; codecs="avc1.640020${audioSuffix}"`, videoCodec: 'H.264' };
+    return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
   }
 
   // Per-DVR RTSP handshake pacing queue so opening 4–9 cameras on the same branch DVR never floods its RTSP server
@@ -3983,7 +3964,7 @@ export function createDahuaCctvManager({ db }) {
 
   function getOrCreateFmp4Hub(dvr, channel, hd = false, mode = 'h264') {
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
-    const safeMode = 'h264';
+    const safeMode = mode === 'copy' ? 'copy' : 'h264';
     const hubKey = `${dvr.id}:${ch}:${hd ? 1 : 0}:${safeMode}`;
     const existing = activeFmp4Hubs.get(hubKey);
     if (existing && existing.proc && !existing.proc.killed && existing.proc.exitCode === null) {
@@ -3993,10 +3974,6 @@ export function createDahuaCctvManager({ db }) {
     const rtspUrl = buildDvrRtspUrl(dvr, ch, hd);
     if (!rtspUrl) {
       throw new Error('عنوان RTSP للفرع غير مكتمل');
-    }
-
-    if (!go2RtcProc || go2RtcProc.killed || go2RtcProc.exitCode !== null) {
-      syncAndEnsureGo2RtcGateway(false);
     }
 
     const startedAt = Date.now();
@@ -4010,8 +3987,10 @@ export function createDahuaCctvManager({ db }) {
       mode: safeMode,
       initBuf: null,
       codecMime: 'video/mp4; codecs="avc1.640020"',
-      videoCodec: 'H.264 go2rtc',
+      videoCodec: 'H.264',
       latestFragment: null,
+      gopChunks: [],
+      isKeyframeAligned: false,
       clients: new Set(),
       muxClients: new Set(), // fn({ type: 'init' | 'chunk' | 'close' | 'no_signal', hub, data })
       startedAt,
@@ -4022,10 +4001,10 @@ export function createDahuaCctvManager({ db }) {
     };
     activeFmp4Hubs.set(hubKey, hub);
 
-    // Pace concurrent RTSP handshakes to the same DVR by 160ms so embedded Dahua DVRs (like Doki 4-ch) never drop concurrent DESCRIBE requests
+    // Pace concurrent RTSP handshakes to the same DVR by 180ms so embedded Dahua DVRs never drop concurrent DESCRIBE requests
     const nowTs = Date.now();
     const prevSpawnAt = dvrHandshakeLastAt.get(dvr.id) || 0;
-    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 160);
+    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 180);
     dvrHandshakeLastAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowTs);
 
@@ -4037,27 +4016,21 @@ export function createDahuaCctvManager({ db }) {
       !/^\*+$/.test(String(remCam.password))
     );
 
-    const launchGo2RtcStream = (useHd = Boolean(hd), forceDirectFfmpeg = false) => {
+    const launchDirectFmp4Stream = (useHd = Boolean(hd), forceTranscodeH264 = false) => {
       if (activeFmp4Hubs.get(hubKey) !== hub) return;
       const baseStreamName = buildGo2RtcStreamName(dvr.id, ch, useHd);
       const dvrNm = String(dvr.name || '');
-      // Maadi Sub-Stream (`!useHd`) was upgraded to native H.264 (320kbps, GOP=7), so it now streams via 0-Copy go2rtc!
-      // Only Talaat (H.265) and Maadi/Helwan Main-Stream (`useHd === true`, H.265) use Direct Turbo H.264 FFmpeg pipe.
+      const isMaadiDvr = /maadi|معادي/i.test(dvrNm);
       const isKnownH265 =
-        forceDirectFfmpeg ||
-        /talaat|طلعت/i.test(dvrNm) ||
-        (useHd && /maadi|معادي|helwan|حلوان/i.test(dvrNm)) ||
-        confirmedH265Go2RtcStreams.has(baseStreamName);
-      hub.isKeyframeAligned = Boolean(isKnownH265);
-      // CRITICAL: Pass `&video=h264,h265&audio=false` so go2rtc strips any secondary RTSP audio track (`mp4a`/`alaw`)
-      // from `moov` (trakCount = 1). Without `&audio=false`, DVRs with audio enabled (October, Nozha, Helwan) emit a 2-track
-      // `moov` that causes Chromium's MSE ChunkDemuxer to abort the video SourceBuffer!
-      const streamPath = `/api/stream.mp4?src=${encodeURIComponent(baseStreamName)}&video=h264,h265&audio=false`;
+        forceTranscodeH264 ||
+        (safeMode === 'h264' && (
+          /talaat|طلعت/i.test(dvrNm) ||
+          (useHd && /maadi|معادي|helwan|حلوان/i.test(dvrNm)) ||
+          confirmedH265Go2RtcStreams.has(baseStreamName)
+        ));
       const tileKey = `${dvr.id}:${ch}`;
       let closed = false;
       let carry = Buffer.alloc(0);
-
-      let gReq = null;
       let ffProc = null;
       let initWatchdog = null;
 
@@ -4072,10 +4045,6 @@ export function createDahuaCctvManager({ db }) {
             clearTimeout(initWatchdog);
             initWatchdog = null;
           }
-          if (gReq) {
-            try { gReq.destroy(); } catch (_) { }
-            gReq = null;
-          }
           if (ffProc) {
             try { ffProc.kill(); } catch (_) { }
             ffProc = null;
@@ -4086,18 +4055,12 @@ export function createDahuaCctvManager({ db }) {
 
       const finalizeClose = () => {
         if (closed) return;
-        // Transparent HD -> SD Auto-Failover inside the same hub:
-        // If Main Stream (subtype=0) failed or timed out before producing ftyp+moov (e.g. October Ch1 Main Stream),
-        // seamlessly switch this hub to Sub Stream (subtype=1) without dropping the client connection!
+        // Transparent HD -> SD Auto-Failover inside the same hub if Main Stream (subtype=0) fails
         if (!hub.initBuf && useHd && !handleObj.killed && activeFmp4Hubs.get(hubKey) === hub) {
           closed = true;
           if (initWatchdog) {
             clearTimeout(initWatchdog);
             initWatchdog = null;
-          }
-          if (gReq) {
-            try { gReq.destroy(); } catch (_) { }
-            gReq = null;
           }
           if (ffProc) {
             try { ffProc.kill(); } catch (_) { }
@@ -4112,7 +4075,7 @@ export function createDahuaCctvManager({ db }) {
           );
           setTimeout(() => {
             if (activeFmp4Hubs.get(hubKey) === hub) {
-              launchGo2RtcStream(false, isKnownH265);
+              launchDirectFmp4Stream(false, false);
             }
           }, 80);
           return;
@@ -4193,33 +4156,38 @@ export function createDahuaCctvManager({ db }) {
                 : (isConfirmedNoSignal ? 'no_signal' : 'close'),
               hub,
             });
-          } catch (_) {}
+          } catch (_) { }
         }
         hub.muxClients.clear();
       };
 
-      const watchdogTimeoutMs = useHd ? 5200 : (isKnownH265 ? 12000 : 8000);
+      const watchdogTimeoutMs = useHd ? 6500 : 8500;
       initWatchdog = setTimeout(() => {
         if (!hub.initBuf && !closed) {
-          try { if (gReq) gReq.destroy(); } catch (_) {}
-          try { if (ffProc) ffProc.kill(); } catch (_) {}
+          try { if (ffProc) ffProc.kill(); } catch (_) { }
           finalizeClose();
         }
       }, watchdogTimeoutMs);
 
       const broadcastFragment = (fragBuf) => {
         hub.latestFragment = fragBuf;
+        if (isKeyframeMoofFragment(fragBuf)) {
+          hub.gopChunks = [fragBuf];
+          hub.isKeyframeAligned = true;
+        } else if (hub.gopChunks.length > 0 && hub.gopChunks.length < 14) {
+          hub.gopChunks.push(fragBuf);
+        }
         for (const clientRes of hub.clients) {
           try {
             if (clientRes.headersSent && !clientRes.writableEnded) {
               clientRes.write(fragBuf);
             }
-          } catch (_) {}
+          } catch (_) { }
         }
         for (const muxCb of hub.muxClients) {
           try {
             muxCb({ type: 'chunk', hub, data: fragBuf });
-          } catch (_) {}
+          } catch (_) { }
         }
       };
 
@@ -4243,15 +4211,16 @@ export function createDahuaCctvManager({ db }) {
               const initEnd = moov.end;
               const candInitBuf = Buffer.from(carry.subarray(0, initEnd));
               const det = detectFmp4CodecMime(candInitBuf);
-              // If go2rtc emitted an H.265 / HEVC (`hev1`) stream that Chromium MSE cannot decode natively,
-              // immediately register `baseStreamName` in confirmedH265Go2RtcStreams and switch this hub
-              // to our Direct Low-Latency FFmpeg fMP4 pipe (~2.2s lock time, bypassing go2rtc's slow RTSP loopback)!
-              if (!isKnownH265 && (det.codecMime.includes('hev1') || det.codecMime.includes('hvc1') || det.videoCodec.includes('H.265'))) {
+              if (
+                safeMode === 'h264' &&
+                !isKnownH265 &&
+                (det.codecMime.includes('hev1') || det.codecMime.includes('hvc1') || det.videoCodec.includes('H.265'))
+              ) {
                 confirmedH265Go2RtcStreams.add(baseStreamName);
                 writeCctvLog(
                   'INFO',
-                  'GO2RTC_H265_DIRECT_PIPE',
-                  `تحويل فوري لقناة H.265 إلى مسار Direct Low-Latency H.264 fMP4: فرع=${hub.dvrName} كاميرا=${ch} (${useHd ? 'Main HD' : 'Sub SD'})`,
+                  'MSE_H265_AUTO_TRANSCODE',
+                  `تحويل فوري لقناة H.265 إلى مسار Direct H.264 السلس: فرع=${hub.dvrName} كاميرا=${ch} (${useHd ? 'Main HD' : 'Sub SD'})`,
                   `h265_upgrade_${baseStreamName}`,
                   10000
                 );
@@ -4260,13 +4229,13 @@ export function createDahuaCctvManager({ db }) {
                   clearTimeout(initWatchdog);
                   initWatchdog = null;
                 }
-                try { if (gReq) gReq.destroy(); } catch (_) {}
+                try { if (ffProc) ffProc.kill(); } catch (_) { }
                 carry = Buffer.alloc(0);
                 setTimeout(() => {
                   if (activeFmp4Hubs.get(hubKey) === hub) {
-                    launchGo2RtcStream(useHd, true);
+                    launchDirectFmp4Stream(useHd, true);
                   }
-                }, 40);
+                }, 30);
                 return;
               }
               if (initWatchdog) {
@@ -4284,8 +4253,8 @@ export function createDahuaCctvManager({ db }) {
 
               writeCctvLog(
                 'INFO',
-                'GO2RTC_MSE_READY',
-                `جاهزية البث السريع fMP4 (${engineLabel}) لفرع=${hub.dvrName} كاميرا=${ch} (${useHd ? 'Main HD' : 'Sub SD'}) خلال ${hub.firstFrameMs}ms | الترميز=${hub.videoCodec} (${hub.codecMime})`,
+                'MSE_INIT_READY',
+                `جاهزية البث المباشر fMP4 (${engineLabel}) لفرع=${hub.dvrName} كاميرا=${ch} (${useHd ? 'Main HD' : 'Sub SD'}) خلال ${hub.firstFrameMs}ms | الترميز=${hub.videoCodec}`,
                 `mse_init_${hubKey}`,
                 8000
               );
@@ -4306,13 +4275,13 @@ export function createDahuaCctvManager({ db }) {
                     });
                   }
                   clientRes.write(hub.initBuf);
-                } catch (_) {}
+                } catch (_) { }
               }
 
               for (const muxCb of hub.muxClients) {
                 try {
                   muxCb({ type: 'init', hub, data: hub.initBuf });
-                } catch (_) {}
+                } catch (_) { }
               }
               continue;
             }
@@ -4332,32 +4301,32 @@ export function createDahuaCctvManager({ db }) {
         }
       };
 
+      const targetRtspUrl = buildDvrRtspUrl(dvr, ch, useHd);
+      if (!targetRtspUrl) {
+        finalizeClose();
+        return;
+      }
+
       if (isKnownH265) {
-        // Direct Low-Latency Real-Time 1.0x FFmpeg fMP4 Pipe for H.265 streams (Talaat & Maadi/Helwan Main HD):
-        // Uses `-vsync 0` (NO `fps=` filter!) so non-monotonic Dahua RTSP timestamps NEVER cause slow-motion walking!
-        const targetRtspUrl = buildDvrRtspUrl(dvr, ch, useHd);
-        if (!targetRtspUrl) {
-          finalizeClose();
-          return;
-        }
+        // Direct Low-Latency Real-Time 1.0x FFmpeg H.264 Pipe ONLY for H.265 streams (Talaat & Maadi/Helwan Main HD)
         const vfScale = useHd
-          ? 'scale=1280:720:flags=bicubic'
-          : 'scale=640:360:flags=bicubic';
-        const maxRate = useHd ? '1300k' : '450k';
-        const bufSize = useHd ? '1900k' : '700k';
+          ? 'scale=1280:720:flags=fast_bilinear'
+          : 'scale=640:360:flags=fast_bilinear';
+        const maxRate = useHd ? '1100k' : '380k';
+        const bufSize = useHd ? '1600k' : '600k';
         try {
           ffProc = spawn(
             resolveFfmpegBin(),
             [
               '-hide_banner',
               '-loglevel', 'error',
+              ...(isMaadiDvr ? ['-use_wallclock_as_timestamps', '1'] : []),
               '-fflags', '+nobuffer+discardcorrupt+genpts',
               '-flags', 'low_delay',
-              '-flags2', '-showall',
-              '-probesize', '128000',
-              '-analyzeduration', '450000',
+              '-probesize', useHd ? '220000' : '96000',
+              '-analyzeduration', useHd ? '650000' : '350000',
               '-rtsp_transport', 'tcp',
-              '-timeout', '7000000',
+              '-timeout', '6500000',
               '-i', targetRtspUrl,
               '-an',
               '-vsync', '0',
@@ -4368,14 +4337,16 @@ export function createDahuaCctvManager({ db }) {
               '-tune', 'zerolatency',
               '-profile:v', 'baseline',
               '-level:v', '3.1',
-              '-crf', useHd ? '22' : '23',
+              '-crf', useHd ? '22' : '24',
               '-maxrate', maxRate,
               '-bufsize', bufSize,
               '-pix_fmt', 'yuv420p',
-              '-g', '8',
+              '-g', '12',
               '-bf', '0',
+              '-flush_packets', '1',
               '-f', 'mp4',
-              '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+              '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
+              '-frag_duration', '200000',
               'pipe:1',
             ],
             { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
@@ -4389,40 +4360,43 @@ export function createDahuaCctvManager({ db }) {
         return;
       }
 
-      gReq = http.get(
-        {
-          hostname: '127.0.0.1',
-          port: 1984,
-          path: streamPath,
-          timeout: 12000,
-        },
-        (gRes) => {
-          if (gRes.statusCode !== 200) {
-            gRes.resume();
-            finalizeClose();
-            return;
-          }
-
-          gRes.on('data', (chunk) => onFmp4Chunk(chunk, 'go2rtc 0-Copy'));
-          gRes.on('end', finalizeClose);
-          gRes.on('close', finalizeClose);
-          gRes.on('error', finalizeClose);
-        }
-      );
-
-      gReq.on('error', finalizeClose);
-      gReq.on('timeout', () => {
-        if (!hub.initBuf) {
-          try { gReq.destroy(); } catch (_) {}
-          finalizeClose();
-        }
-      });
+      // 0% CPU Native Zero-Transcode Remux (-c:v copy) — identical to the proven 0cad0c6 engine!
+      try {
+        ffProc = spawn(
+          resolveFfmpegBin(),
+          [
+            '-hide_banner',
+            '-loglevel', 'error',
+            ...(isMaadiDvr ? ['-use_wallclock_as_timestamps', '1'] : []),
+            '-fflags', '+genpts+discardcorrupt',
+            '-flags', 'low_delay',
+            '-probesize', useHd ? '450000' : '96000',
+            '-analyzeduration', useHd ? '1200000' : '380000',
+            '-rtsp_transport', 'tcp',
+            '-timeout', '6000000',
+            '-i', targetRtspUrl,
+            '-an',
+            '-c:v', 'copy',
+            '-flush_packets', '1',
+            '-f', 'mp4',
+            '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
+            '-frag_duration', '200000',
+            'pipe:1',
+          ],
+          { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+        );
+        ffProc.stdout.on('data', (chunk) => onFmp4Chunk(chunk, '0-Copy'));
+        ffProc.once('exit', finalizeClose);
+        ffProc.once('error', finalizeClose);
+      } catch (_) {
+        finalizeClose();
+      }
     };
 
     if (spawnDelayMs > 0) {
-      setTimeout(launchGo2RtcStream, spawnDelayMs);
+      setTimeout(launchDirectFmp4Stream, spawnDelayMs);
     } else {
-      launchGo2RtcStream();
+      launchDirectFmp4Stream();
     }
 
     return hub;
@@ -4509,8 +4483,8 @@ export function createDahuaCctvManager({ db }) {
       });
       try {
         res.write(hub.initBuf);
-        if (hub.isKeyframeAligned && hub.latestFragment) {
-          res.write(hub.latestFragment);
+        if (hub.isKeyframeAligned && hub.gopChunks && hub.gopChunks.length > 0) {
+          res.write(Buffer.concat(hub.gopChunks));
         }
       } catch (_) { }
     }
@@ -4518,7 +4492,7 @@ export function createDahuaCctvManager({ db }) {
     const cleanup = () => {
       hub.clients.delete(res);
       if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
-        const keepWarmMs = hub.hd ? 8000 : 35000;
+        const keepWarmMs = 5000;
         hub.idleTimer = setTimeout(() => {
           if (hub.clients.size === 0 && hub.muxClients.size === 0) {
             try { if (hub.proc) hub.proc.kill(); } catch (_) { }
@@ -4723,6 +4697,10 @@ export function createDahuaCctvManager({ db }) {
     }
 
     let closed = false;
+    const isUreqProxy = /^ureq\//i.test(String((req && req.headers && req.headers['user-agent']) || ''));
+    const UREQ_FLUSH_PAD = isUreqProxy ? Buffer.alloc(8192) : null;
+    let ureqFlushTimer = null;
+
     const writeMuxPacket = (slotIdx, pktType, payloadBuf) => {
       if (closed || res.writableEnded) return;
       const body = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
@@ -4733,6 +4711,20 @@ export function createDahuaCctvManager({ db }) {
       try {
         res.write(hdr);
         if (body.length > 0) res.write(body);
+        if (isUreqProxy && body.length < 8192) {
+          if (ureqFlushTimer) clearTimeout(ureqFlushTimer);
+          ureqFlushTimer = setTimeout(() => {
+            if (closed || res.writableEnded || !UREQ_FLUSH_PAD) return;
+            const noopHdr = Buffer.allocUnsafe(6);
+            noopHdr[0] = 0xff;
+            noopHdr[1] = 0;
+            noopHdr.writeUInt32BE(UREQ_FLUSH_PAD.length, 2);
+            try {
+              res.write(noopHdr);
+              res.write(UREQ_FLUSH_PAD);
+            } catch (_) { }
+          }, 25);
+        }
       } catch (_) { }
     };
 
@@ -4741,11 +4733,15 @@ export function createDahuaCctvManager({ db }) {
     const detachAll = () => {
       if (closed) return;
       closed = true;
+      if (ureqFlushTimer) {
+        clearTimeout(ureqFlushTimer);
+        ureqFlushTimer = null;
+      }
       for (const sub of subscriptions) {
         const { hub, cb } = sub;
         hub.muxClients.delete(cb);
         if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
-          const keepWarmMs = hub.hd ? 8000 : 35000;
+          const keepWarmMs = 5000;
           hub.idleTimer = setTimeout(() => {
             if (hub.clients.size === 0 && hub.muxClients.size === 0) {
               try { if (hub.proc) hub.proc.kill(); } catch (_) { }
@@ -4761,6 +4757,22 @@ export function createDahuaCctvManager({ db }) {
     req.on('close', detachAll);
     res.on('close', detachAll);
     res.on('error', detachAll);
+
+    // Immediately stop any orphaned/idle hubs from previous pages/branches so branch router VDSL upload is NEVER saturated!
+    const requestedPrefixSet = new Set(
+      validItems.map((it) => `${String((it && it.dvr_id) || '').trim()}:${Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1))}:${Boolean(it && it.hd) ? 1 : 0}`)
+    );
+    for (const [k, oldHub] of activeFmp4Hubs.entries()) {
+      const pfx = `${oldHub.dvrId}:${oldHub.ch}:${oldHub.hd ? 1 : 0}`;
+      if (!requestedPrefixSet.has(pfx) && oldHub.clients.size === 0 && oldHub.muxClients.size === 0) {
+        if (oldHub.idleTimer) {
+          clearTimeout(oldHub.idleTimer);
+          oldHub.idleTimer = null;
+        }
+        try { if (oldHub.proc) oldHub.proc.kill(); } catch (_) { }
+        activeFmp4Hubs.delete(k);
+      }
+    }
 
     // Attach each requested camera slot asynchronously in parallel
     await Promise.all(
@@ -4865,8 +4877,8 @@ export function createDahuaCctvManager({ db }) {
         if (hub.initBuf) {
           sendMetaOnce();
           writeMuxPacket(slotIdx, 2, hub.initBuf);
-          if (hub.isKeyframeAligned && hub.latestFragment) {
-            writeMuxPacket(slotIdx, 2, hub.latestFragment);
+          if (hub.isKeyframeAligned && hub.gopChunks && hub.gopChunks.length > 0) {
+            writeMuxPacket(slotIdx, 2, Buffer.concat(hub.gopChunks));
           }
         }
       })
