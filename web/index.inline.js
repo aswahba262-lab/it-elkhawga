@@ -5320,17 +5320,15 @@
   const cctvAutoSkippedChannels = new Map(); // `${dvrId}:${channel}` -> { dvrId, channel, branchName, camLabel, reason, at }
   let cctvSignalMonitorTimer = null;
   let cctvSignalProbeBusy = false;
+  let cctvRenderedPageTiles = []; // Exact snapshot of pageTiles currently mounted in #cctvWallGrid DOM
 
   function hideSkippedTileInPlace(dvrId, channel) {
-    const computed = getVisibleCctvTiles();
-    const pageTiles = (computed && computed.pageTiles) || [];
-    for (let i = 0; i < pageTiles.length; i++) {
-      const t = pageTiles[i];
-      if (t && t.dvrId === dvrId && Number(t.channel) === Number(channel)) {
-        const tileEl = $('cctvTile_' + i);
-        if (tileEl) tileEl.style.display = 'none';
+    const targetKey = String(dvrId || '') + ':' + Number(channel || 1);
+    document.querySelectorAll('#cctvWallGrid .cctv-tile').forEach((tileEl) => {
+      if (tileEl.getAttribute('data-tile-key') === targetKey) {
+        tileEl.style.display = 'none';
       }
-    }
+    });
   }
 
   function markCctvChannelNoSignal(dvrId, channel, reason) {
@@ -5498,7 +5496,7 @@
       const tiles = [];
       let maxCh = 1;
       enabledDvrs.forEach((d) => { if ((d.channels_count || 1) > maxCh) maxCh = d.channels_count || 1; });
-      for (let ch = 1; ch <= maxCh && tiles.length < 64; ch++) {
+      for (let ch = 1; ch <= maxCh && tiles.length < 256; ch++) {
         for (const d of enabledDvrs) {
           if (ch <= (d.channels_count || 8) && !isChannelSkipped(d, ch)) {
             const customTitle = (d.channel_names && d.channel_names[String(ch)]) || '';
@@ -5769,7 +5767,7 @@
     }
 
     const computed = getVisibleCctvTiles();
-    const pageTiles = computed.pageTiles || [];
+    const pageTiles = cctvRenderedPageTiles.length ? cctvRenderedPageTiles : (computed.pageTiles || []);
     document.querySelectorAll('[data-cctv-audio]').forEach((btn) => {
       const idx = Number(btn.getAttribute('data-cctv-audio') || 0);
       const t = pageTiles[idx];
@@ -6349,10 +6347,18 @@
         firstFrameElapsedMs = serverTtff;
       }
 
-      // Check if browser's Hardware GPU decoder supports this codec (e.g. HEVC on Maadi DVR)
-      if (remuxMode === 'copy' && !MediaSource.isTypeSupported(detectedMime)) {
+      // Check if browser's Hardware GPU decoder supports this codec:
+      // Dahua IP cameras & XVRs using Smart H.265+ (hev1) freeze Chromium's MSE SourceBuffer in -c:v copy mode,
+      // so automatically switch H.265 / hev1 streams to on-demand H.264 ultrafast zero-latency mode!
+      if (
+        remuxMode === 'copy' &&
+        (!MediaSource.isTypeSupported(detectedMime) ||
+          detectedMime.includes('hev1') ||
+          detectedMime.includes('hvc1') ||
+          detectedCodec.includes('H.265') ||
+          detectedCodec.includes('HEVC'))
+      ) {
         try { abortCtrl.abort(); } catch (_) {}
-        // Browser lacks native HEVC hardware support: seamlessly switch to on-demand H.264 ultrafast stream
         return tryFmp4MseStream('h264');
       }
 
@@ -6410,7 +6416,7 @@
 
       sourceBuffer.addEventListener('updateend', () => {
         appending = false;
-        if (!startedPlayback && videoEl && videoEl.readyState >= 1) {
+        if (!startedPlayback && videoEl && videoEl.readyState >= 2) {
           startedPlayback = true;
           videoEl.play().catch(() => {});
           markVideoPlaying(
@@ -6973,6 +6979,7 @@
     const allTiles = computed.allTiles || [];
     const totalPages = computed.totalPages || 1;
     const perPage = cctvGridCols * cctvGridCols;
+    cctvRenderedPageTiles = pageTiles.slice();
 
     if (!pageTiles.length) {
       wall.style.gridTemplateColumns = '1fr';
@@ -7191,11 +7198,9 @@
           if (ev.target.closest('button')) return;
           const st = cctvTileZoomState.get(tk);
           if (st && st.scale > 1.01) return;
-          openCctvHdModal(allTiles, cctvChannelPage * perPage + idx);
-        });
-        tileEl.addEventListener('dblclick', (ev) => {
-          if (ev.target.closest('button')) return;
-          openCctvHdModal(allTiles, cctvChannelPage * perPage + idx);
+          const freshAll = getVisibleCctvTiles().allTiles || allTiles;
+          const exactIdx = freshAll.findIndex((x) => (x.dvrId + ':' + x.channel) === tk);
+          openCctvHdModal(freshAll, exactIdx !== -1 ? exactIdx : (cctvChannelPage * perPage + idx));
         });
       }
     });
@@ -7574,9 +7579,10 @@
     let hdMime = 'image/jpeg';
     let hdTransport = 'rtsp_router';
     let hdFallbackStarted = false;
+    let hdMseVideoReady = false;
 
     const paintHdFrame = (b64Str, frameAt, bufLabel) => {
-      if (!b64Str) return;
+      if (!b64Str || hdMseVideoReady) return;
       const dUrl = 'data:' + hdMime + ';base64,' + b64Str;
       cctvHdLastDataUrl = dUrl;
       if (vid) vid.style.display = 'none';
@@ -7591,13 +7597,16 @@
     };
 
     const startHdSnapshotLoop = () => {
-      if (hdFallbackStarted || myHdEpoch !== cctvHdEpoch) return;
+      if (hdFallbackStarted || hdMseVideoReady || myHdEpoch !== cctvHdEpoch) return;
       hdFallbackStarted = true;
       tickHdPlayout();
       loopHd();
     };
 
     if (cctvEngineMode !== 'legacy' && vid) {
+      // Start snapshot/RTSP loop immediately so IP cameras & H.265 streams display live frames in <250ms with zero freeze
+      // while the hardware H.264 fMP4/MSE stream initializes in parallel!
+      startHdSnapshotLoop();
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
         channel: item.channel,
@@ -7610,14 +7619,14 @@
         timeBadgeEl: null,
         codecBadgeEl: codecBadge,
         onReady: (info) => {
+          hdMseVideoReady = true;
           if (badge) {
             badge.className = 'badge green';
             badge.textContent = '● LIVE ' + (wantHd ? 'MAIN HD' : 'SUB SD') + ' · ' + (info.protocol || 'MSE');
           }
         },
         onOffline: () => {
-          // If port 554 is closed on the branch router (e.g. Doki HTTP-only DVR), seamlessly stream via HTTP/Bridge loop!
-          if (myHdEpoch === cctvHdEpoch) {
+          if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady) {
             destroyHdActivePlayer();
             startHdSnapshotLoop();
           }
@@ -8843,7 +8852,7 @@
         e.stopPropagation();
         const tileIdx = Number(audBtn.getAttribute('data-cctv-audio') || 0);
         const computed = getVisibleCctvTiles();
-        const tile = (computed.pageTiles || [])[tileIdx];
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
         if (tile) {
           await toggleCctvAudio(tile.dvr, tile.channel, tile.branchName + ' · ' + tile.camLabel);
         }
@@ -8855,7 +8864,7 @@
         e.stopPropagation();
         const tileIdx = Number(favBtn.getAttribute('data-cctv-fav') || 0);
         const computed = getVisibleCctvTiles();
-        const tile = (computed.pageTiles || [])[tileIdx];
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
         if (tile) await toggleChannelFav(tile.dvrId, tile.channel);
         return;
       }
@@ -8865,8 +8874,11 @@
         e.stopPropagation();
         const tileIdx = Number(hdBtn.getAttribute('data-cctv-hd') || 0);
         const computed = getVisibleCctvTiles();
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
+        const allList = computed.allTiles || [];
+        const exactIdx = tile ? allList.findIndex((x) => x.dvrId === tile.dvrId && Number(x.channel) === Number(tile.channel)) : -1;
         const perPage = cctvGridCols * cctvGridCols;
-        openCctvHdModal(computed.allTiles || [], cctvChannelPage * perPage + tileIdx);
+        openCctvHdModal(allList, exactIdx !== -1 ? exactIdx : (cctvChannelPage * perPage + tileIdx));
         return;
       }
 
@@ -8877,7 +8889,7 @@
         const vidEl = $('cctvTile_' + tileIdx + '_vid');
         const imgEl = $('cctvTile_' + tileIdx + '_img');
         const computed = getVisibleCctvTiles();
-        const tile = (computed.pageTiles || [])[tileIdx];
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
         const fname = 'Dahua_' + ((tile && tile.branchName) || 'Cam') + '_CH' + ((tile && tile.channel) || 1) + '_' + Date.now() + '.jpg';
         const snapUrl = captureVideoElementDataUrl(vidEl, imgEl);
         await downloadCctvSnapshotUrl(snapUrl, fname);

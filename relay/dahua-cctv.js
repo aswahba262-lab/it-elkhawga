@@ -841,6 +841,7 @@ export function createDahuaCctvManager({ db }) {
   const rtspFailCooldown = new Map();  // `${dvrId}:${ch}` -> timestamp ms
   const dvrLastRtspSpawnAt = new Map(); // dvrId -> timestamp ms (staggers RTSP handshakes by 450ms so DVR never drops concurrent DESCRIBE)
   const dvrIpChannelFallbackUntil = new Map(); // `${dvrId}:${ch}` -> timestamp ms when parent DVR HTTP/RTSP failed for a hybrid IP cam
+  const httpSnapshotFailedChannels = new Set(); // `${dvrId}:${ch}` channels (like H.265 IP cameras attached to DVR) where HTTP snapshot.cgi fails/times out and RTSP 554 must be used
 
   function ensureRtspLiveStream(dvr, targetHost, rtspPort, channel, hd = false, transportTag = 'router') {
     if (!dvr || !dvr.id || !targetHost || !rtspPort) return false;
@@ -1011,9 +1012,9 @@ export function createDahuaCctvManager({ db }) {
           const fails = (channelFailCounts.get(tileKey) || 0) + 1;
           channelFailCounts.set(tileKey, fails);
           rtspFailCooldown.set(tileKey, Date.now() + 25_000);
-          if (fails >= 2 && !verifiedWorkingChannels.has(tileKey)) {
+          if ((fails >= 2 || httpSnapshotFailedChannels.has(tileKey)) && !verifiedWorkingChannels.has(tileKey)) {
             deadChannelUntil.set(tileKey, {
-              until: Date.now() + 60_000,
+              until: Date.now() + 75_000,
               error: `لا توجد صورة في الكاميرا ${ch} حالياً`,
             });
           }
@@ -1035,11 +1036,20 @@ export function createDahuaCctvManager({ db }) {
   setInterval(() => {
     const nowMs = Date.now();
     for (const [key, st] of activeRtspStreams.entries()) {
-      const stalledStartup = st.frameCount === 0 && (nowMs - st.startedAt > 7500);
+      const stalledStartup = st.frameCount === 0 && (nowMs - st.startedAt > 6200);
       const stalledMidstream = st.frameCount > 0 && (nowMs - st.lastFrameAt > 8500);
       if (nowMs > st.until || stalledStartup || stalledMidstream) {
         if (stalledStartup) {
-          rtspFailCooldown.set(`${st.dvrId}:${st.ch}`, nowMs + 30_000);
+          const tk = `${st.dvrId}:${st.ch}`;
+          rtspFailCooldown.set(tk, nowMs + 30_000);
+          const fails = (channelFailCounts.get(tk) || 0) + 1;
+          channelFailCounts.set(tk, fails);
+          if ((fails >= 2 || httpSnapshotFailedChannels.has(tk)) && !verifiedWorkingChannels.has(tk)) {
+            deadChannelUntil.set(tk, {
+              until: nowMs + 75_000,
+              error: `لا توجد صورة في الكاميرا ${st.ch} حالياً`,
+            });
+          }
         }
         try { if (st.proc) st.proc.kill(); } catch (_) {}
         activeRtspStreams.delete(key);
@@ -1976,13 +1986,15 @@ export function createDahuaCctvManager({ db }) {
     const dvrCache = new Map();
     const visibleItems = items.slice(0, 36);
     // For large multi-camera walls (> 8 cameras: 9, 16, 25, 36 tiles), prefer Zero-CPU Direct HTTP Snapshots
-    // on DVRs whose HTTP port is open, while ALWAYS keeping RTSP active for RTSP-only DVRs (like Talaat where HTTP 8085 is closed)!
+    // on analog channels whose HTTP snapshot works, while ALWAYS keeping RTSP active for RTSP-only DVRs (Talaat)
+    // AND for individual IP camera channels (like October ch 3, Nozha ch 4) where HTTP snapshot.cgi times out!
     const isLargeOverviewWall = visibleItems.length > 8;
     if (isLargeOverviewWall && activeRtspStreams.size > 0) {
       for (const [k, st] of activeRtspStreams.entries()) {
         const stDvrR = routerReachabilityCache.get(st.dvrId);
         const isRtspOnlyDvr = Boolean(stDvrR && stDvrR.tcpOpen === false && stDvrR.rtspOpen !== false);
-        if (!isRtspOnlyDvr) {
+        const tk = `${st.dvrId}:${st.ch}`;
+        if (!isRtspOnlyDvr && !httpSnapshotFailedChannels.has(tk)) {
           try { if (st.proc) st.proc.kill(); } catch (_) {}
           activeRtspStreams.delete(k);
         }
@@ -2040,13 +2052,14 @@ export function createDahuaCctvManager({ db }) {
           const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
           if (rHost) {
             const isRtspOnlyBranch = Boolean(rCached && rCached.tcpOpen === false && rCached.rtspOpen !== false);
-            const canTryRtsp = isRtspOnlyBranch || (!isLargeOverviewWall && (!rCached || rCached.rtspOpen !== false));
+            const isRtspNeededForChannel = isRtspOnlyBranch || httpSnapshotFailedChannels.has(tileKey);
+            const canTryRtsp = isRtspNeededForChannel || (!isLargeOverviewWall && (!rCached || rCached.rtspOpen !== false));
             const rtspStreaming = canTryRtsp
               ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
               : false;
             const cur = frameCache.get(cacheKey);
-            // Only fire HTTP snapshot if the branch router's HTTP port is not known to be closed (e.g. skip closed HTTP 8085 on Talaat)
-            const canTryHttp = !rCached || rCached.tcpOpen !== false;
+            // Only fire HTTP snapshot if the branch router's HTTP port is open AND this specific channel didn't fail HTTP snapshot (like H.265 IP cameras)
+            const canTryHttp = (!rCached || rCached.tcpOpen !== false) && !httpSnapshotFailedChannels.has(tileKey);
             if (canTryHttp && !rtspStreaming && (!cur || nowMs - cur.at > snapshotRefreshIntervalMs) && !inflightDirect.has(cacheKey)) {
               const p = fetchDirectSnapshot(
                 { ...dvr, host: rHost, http_port: rPort },
@@ -2055,6 +2068,7 @@ export function createDahuaCctvManager({ db }) {
               )
                 .then((res) => {
                   verifiedWorkingChannels.add(tileKey);
+                  httpSnapshotFailedChannels.delete(tileKey);
                   if (rCached) rCached.failStreak = 0;
                   // Only overwrite frameCache if a newer RTSP frame hasn't already arrived
                   const latest = frameCache.get(cacheKey);
@@ -2064,16 +2078,12 @@ export function createDahuaCctvManager({ db }) {
                 })
                 .catch((err) => {
                   const msg = String((err && err.message) || '');
-                  const isHttpPortClosed = /HTTP\s*0\b|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout|انتهت مهلة|socket hang up/i.test(msg);
-                  if (isHttpPortClosed) {
-                    // HTTP snapshot port (e.g. 8085 on Talaat) timed out or is closed -> immediately start RTSP 554 stream!
+                  const isHttpTimeoutOrErr = /HTTP\s*\d+|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout|انتهت مهلة|socket hang up/i.test(msg);
+                  if (isHttpTimeoutOrErr) {
+                    // Mark THIS specific channel as needing RTSP (either an H.265 IP camera like October:3 / Nozha:4, or an empty channel like Doki:4..8)
+                    // Never mark the whole DVR's tcpOpen=false if other channels on this DVR work over HTTP!
+                    httpSnapshotFailedChannels.add(tileKey);
                     ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router');
-                    if (rCached) {
-                      rCached.failStreak = (rCached.failStreak || 0) + 1;
-                      if (rCached.failStreak >= 2) {
-                        routerReachabilityCache.set(dvr.id, { ...rCached, tcpOpen: false, rtspOpen: true, checkedAt: Date.now() });
-                      }
-                    }
                   }
                 })
                 .finally(() => {
@@ -2962,9 +2972,12 @@ export function createDahuaCctvManager({ db }) {
     } catch (_) {}
 
     const ctLower = String(contentType || '').toLowerCase();
+    const isExplicitPcm = ctLower.includes('pcm') || ctLower.includes('l16');
     const looksAdts =
-      ctLower.includes('aac') ||
-      (inner.length >= 7 && inner[0] === 0xff && (inner[1] & 0xf0) === 0xf0 && (inner[1] & 0x06) === 0x00);
+      !isExplicitPcm && (
+        ctLower.includes('aac') ||
+        (inner.length >= 7 && inner[0] === 0xff && (inner[1] & 0xf0) === 0xf0 && (inner[1] & 0x06) === 0x00)
+      );
 
     if (looksAdts) {
       const combined = st.adtsCarry.length ? Buffer.concat([st.adtsCarry, inner]) : inner;
@@ -3224,26 +3237,10 @@ export function createDahuaCctvManager({ db }) {
     if (!dvr) throw new Error('جهاز الـ DVR غير موجود');
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
 
-    // If channel is not in cached audio_channels, automatically send AudioEnable=true to the DVR for this channel and attempt live audio stream!
-    if (typeof dvr.audio_channels === 'string' && dvr.audio_channels.trim().startsWith('[')) {
-      try {
-        const knownAudio = JSON.parse(dvr.audio_channels) || [];
-        if (Array.isArray(knownAudio) && !knownAudio.includes(ch) && sinceSeq === 0) {
-          const idx = ch - 1;
-          await executeDvrCgi(
-            dvr,
-            `/cgi-bin/configManager.cgi?action=setConfig&Encode[${idx}].MainFormat[0].AudioEnable=true&Encode[${idx}].ExtraFormat[0].AudioEnable=true`,
-            { timeoutMs: 3500 }
-          ).catch(() => {});
-        }
-      } catch (_) {}
-    }
-
     const streamKey = `${dvr.id}:${ch}`;
     const st = getOrCreateAudioStream(streamKey);
     const prevLease = audioLeases.get(dvr.id);
     if (!prevLease || prevLease.channel !== ch) {
-      // Fresh unmute or switched camera: clear old error & carry
       st.error = '';
       st.adtsCarry = Buffer.alloc(0);
       if (prevLease && prevLease.channel !== ch) {
@@ -3266,6 +3263,23 @@ export function createDahuaCctvManager({ db }) {
       }
       useDirectRouterAudio = true;
       routerDvrForAudio = { ...dvr, host: rHost, http_port: rPort };
+    }
+
+    // Automatically enable AudioEnable=true on both MainFormat and ExtraFormat for this channel via the active router/DVR endpoint
+    if (sinceSeq === 0) {
+      try {
+        const knownAudio = (typeof dvr.audio_channels === 'string' && dvr.audio_channels.trim().startsWith('['))
+          ? (JSON.parse(dvr.audio_channels) || [])
+          : [];
+        if (!Array.isArray(knownAudio) || !knownAudio.includes(ch)) {
+          const idx = ch - 1;
+          executeDvrCgi(
+            routerDvrForAudio,
+            `/cgi-bin/configManager.cgi?action=setConfig&Encode[${idx}].MainFormat[0].AudioEnable=true&Encode[${idx}].ExtraFormat[0].AudioEnable=true`,
+            { timeoutMs: 3200 }
+          ).catch(() => {});
+        }
+      } catch (_) {}
     }
 
     const activeBridgeDev = (dvr.connection_mode === 'bridge' || (dvr.connection_mode === 'router' && !useDirectRouterAudio))
