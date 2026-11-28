@@ -7056,3 +7056,233 @@ pub fn check_and_display_user_session_broadcast() {
     });
 }
 
+// ============================================================================
+// 5. 1-Click Hardware & Windows Inventory Card (Zero-CPU Cached Asset Specs)
+// ============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HardwareInventorySpec {
+    pub cpu_model: String,
+    pub cpu_cores: u32,
+    pub motherboard: String,
+    pub bios_serial: String,
+    pub ram_total_gb: f64,
+    pub ram_details: String,
+    pub storage_summary: String,
+    pub os_caption: String,
+    pub os_build: String,
+    pub os_install_date: String,
+    pub mac_address: String,
+    pub local_ip: String,
+    pub windows_user: String,
+    pub collected_at: u64,
+}
+
+static HW_INV_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<HardwareInventorySpec>>> =
+    std::sync::OnceLock::new();
+static HW_INV_BG_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn hw_inventory_cache_path() -> PathBuf {
+    data_dir().join("hw-inventory.json")
+}
+
+/// Returns the cached hardware inventory spec from memory or `hw-inventory.json` (`0% CPU`, `0` processes).
+/// If not yet collected on this machine, triggers a single low-priority background collection thread once.
+pub fn get_cached_hardware_inventory() -> Option<HardwareInventorySpec> {
+    let mtx = HW_INV_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = mtx.lock() {
+        if let Some(ref spec) = *g {
+            return Some(spec.clone());
+        }
+    }
+    let path = hw_inventory_cache_path();
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(spec) = serde_json::from_str::<HardwareInventorySpec>(raw.trim_start_matches('\u{feff}')) {
+            if !spec.cpu_model.is_empty() {
+                if let Ok(mut g) = mtx.lock() {
+                    *g = Some(spec.clone());
+                }
+                return Some(spec);
+            }
+        }
+    }
+    // Kick off a one-time background collection if not already running
+    if !HW_INV_BG_RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            let _ = collect_hardware_inventory_now();
+            HW_INV_BG_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+    None
+}
+
+/// Performs an on-demand full Hardware & Windows Inventory scan (CPU, Motherboard, Serial,
+/// SSD/HDD Disks, RAM modules, Windows Edition/Build, MAC Address, Local IP), persists to
+/// `hw-inventory.json`, updates in-memory cache, and returns the spec + Arabic summary report.
+pub fn collect_hardware_inventory_now() -> (HardwareInventorySpec, String) {
+    let hw = get_cached_hardware_health(true);
+    let cpu_from_reg = reg_query_string(
+        r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+        "ProcessorNameString",
+    )
+    .unwrap_or_default();
+    let os_prod_reg = reg_query_string(
+        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "ProductName",
+    )
+    .unwrap_or_else(|| "Windows".to_string());
+    let os_disp_ver = reg_query_string(
+        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "DisplayVersion",
+    )
+    .unwrap_or_default();
+    let os_build_reg = reg_query_string(
+        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "CurrentBuildNumber",
+    )
+    .unwrap_or_default();
+    let mb_mfg_reg = reg_query_string(r"HKLM\HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardManufacturer")
+        .unwrap_or_default();
+    let mb_prod_reg = reg_query_string(r"HKLM\HARDWARE\DESCRIPTION\System\BIOS", "BaseBoardProduct")
+        .unwrap_or_default();
+
+    let mut spec = HardwareInventorySpec {
+        cpu_model: cpu_from_reg.trim().to_string(),
+        cpu_cores: hw.cpu_cores,
+        motherboard: format!("{} {}", mb_mfg_reg.trim(), mb_prod_reg.trim()).trim().to_string(),
+        bios_serial: String::new(),
+        ram_total_gb: hw.ram_total_gb,
+        ram_details: format!("{:.1} GB", hw.ram_total_gb),
+        storage_summary: format!("C: {:.1} GB (حر {:.1} GB)", hw.disk_total_gb, hw.disk_free_gb),
+        os_caption: if os_disp_ver.is_empty() {
+            os_prod_reg
+        } else {
+            format!("{} ({})", os_prod_reg, os_disp_ver)
+        },
+        os_build: os_build_reg,
+        os_install_date: String::new(),
+        mac_address: String::new(),
+        local_ip: local_ip(),
+        windows_user: std::env::var("USERNAME").unwrap_or_default(),
+        collected_at: now_ms(),
+    };
+
+    let mut ps = Command::new("powershell");
+    ps.args([
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$cpu = (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1)
+$bb = (Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue | Select-Object -First 1)
+$bios = (Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue | Select-Object -First 1)
+$cs = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue | Select-Object -First 1)
+$os = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue | Select-Object -First 1)
+$rams = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
+$ramSticks = if ($rams.Count -gt 0) {
+  ($rams | ForEach-Object { "$([math]::Round($_.Capacity / 1GB, 0))GB $(if($_.Speed){"$($_.Speed)MHz"}else{''})" }) -join ' + '
+} else { '' }
+$disks = @()
+if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
+  $disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | ForEach-Object {
+    $sz = [math]::Round($_.Size / 1GB, 0)
+    $mt = if ($_.MediaType -and $_.MediaType -ne 'Unspecified') { $_.MediaType } elseif ($_.FriendlyName -match 'SSD|NVMe') { 'SSD' } else { 'Disk' }
+    "$($_.FriendlyName) ($sz GB $mt)"
+  })
+}
+if ($disks.Count -eq 0) {
+  $disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | ForEach-Object {
+    $sz = [math]::Round($_.Size / 1GB, 0)
+    $mt = if ($_.Model -match 'SSD|NVMe') { 'SSD' } else { 'HDD/Disk' }
+    "$($_.Model) ($sz GB $mt)"
+  })
+}
+$nic = (Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled = True" -ErrorAction SilentlyContinue | Select-Object -First 1)
+$activeUser = if ($cs -and $cs.UserName) { $cs.UserName } else { $env:USERNAME }
+$instDate = if ($os -and $os.InstallDate) { $os.InstallDate.ToString('yyyy-MM-dd') } else { '' }
+$mbStr = if ($bb) { "$($bb.Manufacturer) $($bb.Product)".Trim() } elseif ($cs) { "$($cs.Manufacturer) $($cs.Model)".Trim() } else { '' }
+$out = @{
+  cpu_model = if ($cpu -and $cpu.Name) { $cpu.Name.Trim() } else { '' }
+  cpu_cores = if ($cpu -and $cpu.NumberOfLogicalProcessors) { [int]$cpu.NumberOfLogicalProcessors } else { 0 }
+  motherboard = $mbStr
+  bios_serial = if ($bios -and $bios.SerialNumber) { $bios.SerialNumber.Trim() } else { '' }
+  ram_details = $ramSticks
+  storage_summary = ($disks -join ' + ')
+  os_caption = if ($os -and $os.Caption) { $os.Caption.Trim() } else { '' }
+  os_build = if ($os -and $os.BuildNumber) { "$($os.BuildNumber)" } else { '' }
+  os_install_date = $instDate
+  mac_address = if ($nic -and $nic.MACAddress) { $nic.MACAddress.Trim() } else { '' }
+  local_ip = if ($nic -and $nic.IPAddress) { ($nic.IPAddress | Where-Object { $_ -match '^\d+\.' } | Select-Object -First 1) } else { '' }
+  windows_user = "$activeUser"
+}
+$out | ConvertTo-Json -Compress"#,
+    ]);
+
+    if let Ok(out) = hidden(&mut ps).output() {
+        let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+            if let Some(s) = v["cpu_model"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.cpu_model = s.to_string();
+            }
+            if let Some(c) = v["cpu_cores"].as_u64().filter(|&c| c > 0) {
+                spec.cpu_cores = c as u32;
+            }
+            if let Some(s) = v["motherboard"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.motherboard = s.to_string();
+            }
+            if let Some(s) = v["bios_serial"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.bios_serial = s.to_string();
+            }
+            if let Some(s) = v["ram_details"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.ram_details = format!("{:.1} GB ({})", hw.ram_total_gb, s);
+            }
+            if let Some(s) = v["storage_summary"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.storage_summary = s.to_string();
+            }
+            if let Some(s) = v["os_caption"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.os_caption = if os_disp_ver.is_empty() {
+                    s.to_string()
+                } else {
+                    format!("{} ({})", s, os_disp_ver)
+                };
+            }
+            if let Some(s) = v["os_build"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.os_build = s.to_string();
+            }
+            if let Some(s) = v["os_install_date"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.os_install_date = s.to_string();
+            }
+            if let Some(s) = v["mac_address"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.mac_address = s.to_string();
+            }
+            if let Some(s) = v["local_ip"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.local_ip = s.to_string();
+            }
+            if let Some(s) = v["windows_user"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                spec.windows_user = s.to_string();
+            }
+        }
+    }
+
+    if let Ok(json_str) = serde_json::to_string_pretty(&spec) {
+        let _ = fs::write(hw_inventory_cache_path(), json_str);
+    }
+    let mtx = HW_INV_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut g) = mtx.lock() {
+        *g = Some(spec.clone());
+    }
+
+    let summary = format!(
+        "📋 بطاقة مواصفات الجهاز: المعالج: {} | البوردة: {} | الرام: {} | التخزين: {} | النظام: {} | MAC: {}",
+        if spec.cpu_model.is_empty() { "—" } else { &spec.cpu_model },
+        if spec.motherboard.is_empty() { "—" } else { &spec.motherboard },
+        spec.ram_details,
+        spec.storage_summary,
+        spec.os_caption,
+        if spec.mac_address.is_empty() { "—" } else { &spec.mac_address }
+    );
+    (spec, summary)
+}
+

@@ -93,6 +93,15 @@ try { db.exec("ALTER TABLE devices ADD COLUMN disk_total_gb REAL DEFAULT 0"); } 
 try { db.exec("ALTER TABLE devices ADD COLUMN ram_total_gb REAL DEFAULT 0"); } catch (e) { /* already exists */ }
 try { db.exec("ALTER TABLE devices ADD COLUMN ram_used_pct INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
 try { db.exec("ALTER TABLE devices ADD COLUMN uptime_hours REAL DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN hw_inventory TEXT DEFAULT '{}'"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_day TEXT DEFAULT ''"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_first_seen_at INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_drops_today INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_downtime_secs_today INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_ip_changes_today INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_prev_ip TEXT DEFAULT ''"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_last_drop_at INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
+try { db.exec("ALTER TABLE devices ADD COLUMN net_last_drop_secs INTEGER DEFAULT 0"); } catch (e) { /* already exists */ }
 try { db.exec("CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, type TEXT NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL, meta TEXT DEFAULT '{}', created_at INTEGER NOT NULL, acked_at INTEGER, acked_by TEXT)"); } catch (e) {}
 try { db.exec("CREATE TABLE IF NOT EXISTS audit_log (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, result TEXT, meta TEXT DEFAULT '{}', created_at INTEGER NOT NULL)"); } catch (e) {}
 try { db.exec("CREATE TABLE IF NOT EXISTS admin_users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"); } catch (e) {}
@@ -1926,7 +1935,7 @@ const server = http.createServer(async (req, res) => {
         : rawCmd === 'usb_block' ? 'usb_block'
         : rawCmd === 'usb_unblock' ? 'usb_unblock'
         : rawCmd === 'update_client' ? 'update_client'
-        : (rawCmd === 'optimize_pc' || rawCmd === 'fix_printers' || rawCmd === 'scan_startup' || rawCmd === 'refresh_health') ? rawCmd
+        : (rawCmd === 'optimize_pc' || rawCmd === 'fix_printers' || rawCmd === 'scan_startup' || rawCmd === 'refresh_health' || rawCmd === 'collect_inventory') ? rawCmd
         : /^msg:.{1,420}$/s.test(rawCmd) ? rawCmd.slice(0, 420)
         : null;
       if (!type) return json(res, 400, {ok:false,error:'invalid command'});
@@ -2038,7 +2047,7 @@ const server = http.createServer(async (req, res) => {
     // Admin: devices
     if (req.method === 'GET' && url.pathname === '/api/v1/admin/devices') {
       if (!requireAdmin(req,res)) return;
-      const rows = db.prepare('SELECT device_id,hostname,os,app_version,enrolled_at,last_seen,ip,blocked,admin_open,usb_blocked,mode,policy_version,group_id,label,last_event,last_event_at,throttle_kbps,sites,denied,rustdesk_id,rustdesk_password,disk_free_gb,disk_total_gb,ram_total_gb,ram_used_pct,uptime_hours FROM devices ORDER BY last_seen DESC').all();
+      const rows = db.prepare('SELECT device_id,hostname,os,app_version,enrolled_at,last_seen,ip,blocked,admin_open,usb_blocked,mode,policy_version,group_id,label,last_event,last_event_at,throttle_kbps,sites,denied,rustdesk_id,rustdesk_password,disk_free_gb,disk_total_gb,ram_total_gb,ram_used_pct,uptime_hours,hw_inventory,net_day,net_first_seen_at,net_drops_today,net_downtime_secs_today,net_ip_changes_today,net_prev_ip,net_last_drop_at,net_last_drop_secs FROM devices ORDER BY last_seen DESC').all();
       const pendRows = db.prepare('SELECT device_id, type FROM commands WHERE acked_at IS NULL ORDER BY created_at DESC').all();
       const pendMap = new Map();
       for (const pr of pendRows) {
@@ -2049,12 +2058,17 @@ const server = http.createServer(async (req, res) => {
       const out = rows.map(d => {
         let sites = [];
         let denied = [];
+        let hwInventory = null;
         try { sites = JSON.parse(d.sites || '[]'); } catch (e) { sites = []; }
         try { denied = JSON.parse(d.denied || '[]'); } catch (e) { denied = []; }
+        try {
+          const parsedInv = JSON.parse(d.hw_inventory || '{}');
+          if (parsedInv && parsedInv.cpu_model) hwInventory = parsedInv;
+        } catch (e) { hwInventory = null; }
         const isOpenByAdmin = Number(d.admin_open) === 1;
         const pendCmd = pendMap.get(d.device_id) || '';
         const effectiveBlocked = pendCmd === 'block' ? true : (pendCmd === 'unblock' || isOpenByAdmin ? false : !!d.blocked);
-        return {...d, sites, denied, pending_command: pendCmd, latest_client_version: latestVer, rustdesk_id: d.rustdesk_id || '', rustdesk_password: d.rustdesk_password || '', blocked: effectiveBlocked, usb_blocked: !!d.usb_blocked, online: d.last_seen && (now()-d.last_seen < 120_000)};
+        return {...d, sites, denied, hw_inventory: hwInventory, pending_command: pendCmd, latest_client_version: latestVer, rustdesk_id: d.rustdesk_id || '', rustdesk_password: d.rustdesk_password || '', blocked: effectiveBlocked, usb_blocked: !!d.usb_blocked, online: d.last_seen && (now()-d.last_seen < 120_000)};
       });
       out.sort((a, b) => {
         const ao = a.online ? 1 : 0;
@@ -2081,7 +2095,7 @@ const server = http.createServer(async (req, res) => {
         : raw === 'usb_inherit' ? 'usb_inherit'
         : /^throttle:\d{1,7}$/.test(raw) ? raw
         : (raw === 'restart' || raw === 'shutdown' || raw === 'cancel_power' || raw === 'update_client') ? raw
-        : (raw === 'optimize_pc' || raw === 'fix_printers' || raw === 'scan_startup' || raw === 'refresh_health') ? raw
+        : (raw === 'optimize_pc' || raw === 'fix_printers' || raw === 'scan_startup' || raw === 'refresh_health' || raw === 'collect_inventory') ? raw
         : /^remove_startup:.{1,120}$/.test(raw) ? raw.slice(0, 140)
         : /^msg:.{1,420}$/s.test(raw) ? raw.slice(0, 420)
         : null;
@@ -2641,8 +2655,58 @@ const server = http.createServer(async (req, res) => {
       const ramTotalGb = typeof body.ram_total_gb === 'number' && body.ram_total_gb > 0 ? body.ram_total_gb : Number(dev.ram_total_gb || 0);
       const ramUsedPct = typeof body.ram_used_pct === 'number' && body.ram_total_gb > 0 ? Math.round(body.ram_used_pct) : Number(dev.ram_used_pct || 0);
       const uptimeHours = typeof body.uptime_hours === 'number' && body.uptime_hours > 0 ? body.uptime_hours : Number(dev.uptime_hours || 0);
-      db.prepare("UPDATE devices SET hostname=?,os=COALESCE(NULLIF(?,'') ,os),app_version=?,last_seen=?,ip=?,blocked=?,usb_blocked=?,mode=?,policy_version=?,disk_free_gb=?,disk_total_gb=?,ram_total_gb=?,ram_used_pct=?,uptime_hours=? WHERE device_id=?")
-        .run(body.hostname||dev.hostname, body.os||'', body.app_version||dev.app_version, now(), nextIp, pollBlockedBit, body.usb_blocked?1:0, body.mode||dev.mode, body.policy_version||dev.policy_version, diskFreeGb, diskTotalGb, ramTotalGb, ramUsedPct, uptimeHours, dev.device_id);
+      const hwInventoryJson = (body.hw_inventory && typeof body.hw_inventory === 'object' && body.hw_inventory.cpu_model)
+        ? JSON.stringify(body.hw_inventory)
+        : (dev.hw_inventory || '{}');
+
+      // Branch Internet Stability & ISP Monitor (Zero-CPU server-side tracking)
+      const nowTs = now();
+      const todayKey = new Date(nowTs + 2 * 3600 * 1000).toISOString().slice(0, 10);
+      let netDay = String(dev.net_day || '');
+      let netFirstSeenAt = Number(dev.net_first_seen_at || 0);
+      let netDropsToday = Number(dev.net_drops_today || 0);
+      let netDowntimeSecsToday = Number(dev.net_downtime_secs_today || 0);
+      let netIpChangesToday = Number(dev.net_ip_changes_today || 0);
+      let netPrevIp = String(dev.net_prev_ip || '');
+      let netLastDropAt = Number(dev.net_last_drop_at || 0);
+      let netLastDropSecs = Number(dev.net_last_drop_secs || 0);
+
+      if (netDay !== todayKey) {
+        netDay = todayKey;
+        netFirstSeenAt = nowTs;
+        netDropsToday = 0;
+        netDowntimeSecsToday = 0;
+        netIpChangesToday = 0;
+        netLastDropAt = 0;
+        netLastDropSecs = 0;
+      } else {
+        if (!netFirstSeenAt) netFirstSeenAt = nowTs;
+        const prevSeen = Number(dev.last_seen || 0);
+        if (prevSeen > 0 && nowTs > prevSeen) {
+          const gapMs = nowTs - prevSeen;
+          // Any poll gap between 2.5 minutes (150s) and 4 hours within the same working day counts as a branch line drop
+          if (gapMs >= 150_000 && gapMs <= 4 * 3600 * 1000) {
+            const gapSecs = Math.round(gapMs / 1000);
+            netDropsToday += 1;
+            netDowntimeSecsToday += gapSecs;
+            netLastDropAt = nowTs;
+            netLastDropSecs = gapSecs;
+            writeProjectLog(
+              'devices',
+              'WARN',
+              'BRANCH_INTERNET_DROP_RECOVERED',
+              `عودة اتصال الفرع "${dev.label || dev.hostname}" (${dev.device_id}) بعد انقطاع دام ${Math.round(gapSecs / 60)} دقيقة (${gapSecs} ثانية) | إجمالي انقطاعات اليوم=${netDropsToday} | IP=${nextIp}`
+            );
+          }
+        }
+        if (dev.ip && nextIp && dev.ip !== nextIp && dev.ip !== '127.0.0.1' && nextIp !== '127.0.0.1') {
+          netIpChangesToday += 1;
+          netPrevIp = dev.ip;
+        }
+      }
+
+      db.prepare("UPDATE devices SET hostname=?,os=COALESCE(NULLIF(?,'') ,os),app_version=?,last_seen=?,ip=?,blocked=?,usb_blocked=?,mode=?,policy_version=?,disk_free_gb=?,disk_total_gb=?,ram_total_gb=?,ram_used_pct=?,uptime_hours=?,hw_inventory=?,net_day=?,net_first_seen_at=?,net_drops_today=?,net_downtime_secs_today=?,net_ip_changes_today=?,net_prev_ip=?,net_last_drop_at=?,net_last_drop_secs=? WHERE device_id=?")
+        .run(body.hostname||dev.hostname, body.os||'', body.app_version||dev.app_version, nowTs, nextIp, pollBlockedBit, body.usb_blocked?1:0, body.mode||dev.mode, body.policy_version||dev.policy_version, diskFreeGb, diskTotalGb, ramTotalGb, ramUsedPct, uptimeHours, hwInventoryJson, netDay, netFirstSeenAt, netDropsToday, netDowntimeSecsToday, netIpChangesToday, netPrevIp, netLastDropAt, netLastDropSecs, dev.device_id);
       if (Array.isArray(body.sites)) {
         const clean = body.sites
           .filter(function (s) { return typeof s === 'string' && s.length <= 120; })

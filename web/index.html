@@ -464,6 +464,7 @@
               <button class="btn btn-ghost" id="updateAllLanBtn">⬆ تحديث كل الأجهزة</button>
               <button class="btn btn-ghost" id="optimizeAllLanBtn" title="تنظيف Temp وPrefetch وتفريغ السلة وكاش DNS لجميع الأجهزة المتصلة">🧹 تسريع الكل</button>
               <button class="btn btn-ghost" id="broadcastAllLanBtn" title="إرسال رسالة تنبيه إدارية فورية تظهر على شاشات جميع الأجهزة">📢 رسالة جماعية</button>
+              <button class="btn btn-ghost" id="exportLanInventoryCsvBtn" title="تصدير جدول جرد مواصفات جميع الأجهزة وحالة ثبات الإنترنت إلى ملف Excel (CSV)">📊 تصدير جرد الأجهزة (Excel)</button>
             </div>
             <div class="hint">الأمر يصل لكل جهاز في أول اتصال تالي (كل 10 ثواني تقريبًا). يعمل فقط على الأجهزة المتصلة.</div>
           </div>
@@ -969,6 +970,7 @@
               <button class="btn btn-ghost btn-sm" id="relayUpdateAllBtn">⬆ تحديث الكل</button>
               <button class="btn btn-ghost btn-sm" id="relayOptimizeAllBtn" title="تنظيف Temp وPrefetch وكاش DNS لكل أجهزة الفروع">🧹 تسريع الكل</button>
               <button class="btn btn-ghost btn-sm" id="relayBroadcastAllBtn" title="إرسال رسالة تنبيه إدارية فورية تظهر على شاشات كل الفروع">📢 رسالة لكل الفروع</button>
+              <button class="btn btn-ghost btn-sm" id="exportRelayInventoryCsvBtn" title="تصدير جدول جرد مواصفات أجهزة الفروع وثبات الإنترنت إلى ملف Excel (CSV)" style="border-color:rgba(16,185,129,0.4);color:#059669;font-weight:700;">📊 تصدير جرد الأجهزة (Excel)</button>
               <button class="btn btn-ghost btn-sm" id="syncPolicyBtn2">مزامنة السياسة</button>
               <button class="btn btn-ghost btn-sm" id="refreshRelayBtn2">تحديث</button>
             </div>
@@ -2127,6 +2129,23 @@
           <a class="btn btn-ghost btn-sm" href="https://apps.apple.com/app/rustdesk-remote-desktop/id1581225015" target="_blank" rel="noopener" style="flex:1;text-decoration:none;justify-content:center;">📲 تحميل RustDesk من App Store</a>
           <button class="btn btn-ghost btn-sm" id="ipadRdCloseBtn" type="button" style="flex:0 0 90px;">إغلاق</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="hwInventoryModal">
+    <div class="modal" style="max-width:min(740px, 95vw);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <h3 id="hwInvTitle" style="margin:0;">📋 بطاقة المواصفات الكاملة وثبات الإنترنت</h3>
+        <span class="badge green" id="hwInvUpdatedBadge">—</span>
+      </div>
+      <div id="hwInvBody" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:10px;max-height:68vh;overflow:auto;padding:4px;"></div>
+      <div class="modal-actions" style="margin-top:16px;justify-content:space-between;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" id="hwInvRefreshNowBtn" type="button">🔄 سحب وتحديث المواصفات من الجهاز الآن</button>
+          <button class="btn btn-success btn-sm" id="hwInvExportAllCsvBtn" type="button">📊 تصدير جرد كل الأجهزة (Excel CSV)</button>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="hwInvCloseBtn" type="button">إغلاق</button>
       </div>
     </div>
   </div>

@@ -1443,6 +1443,51 @@
         '<span class="device-meta-pill mono" dir="ltr" style="' + rClr + 'font-weight:700;" title="استهلاك الذاكرة العشوائية RAM: ' + ramUsedPct + '% من إجمالي ' + ramTotalGb + ' GB' + (uptimeHours > 0 ? (' · مدة تشغيل الويندوز: ' + uptimeHours + ' ساعة') : '') + '">' +
         '🧠 RAM ' + ramUsedPct + '% (' + ramTotalGb + 'G)' + (uptimeHours >= 1 ? (' · ⏱ ' + Math.round(uptimeHours) + 'h') : '') + '</span>';
     }
+
+    // Branch Internet Stability & ISP Monitor Badge (Zero-CPU server-side tracking)
+    const netDrops = Number(d.net_drops_today || 0);
+    const netDownSecs = Number(d.net_downtime_secs_today || 0);
+    const netFirstSeen = Number(d.net_first_seen_at || 0);
+    const netIpChanges = Number(d.net_ip_changes_today || 0);
+    const netLastDropSecs = Number(d.net_last_drop_secs || 0);
+    const isUnstableNet = netDrops >= 2 || netDownSecs >= 600;
+    if (online || netFirstSeen > 0 || netDrops > 0) {
+      const elapsedDaySecs = netFirstSeen > 0 ? Math.max(300, Math.round((Date.now() - netFirstSeen) / 1000)) : 3600;
+      const stabPct = netDrops === 0
+        ? 100
+        : Math.max(10, Math.min(99, Math.round(((elapsedDaySecs - Math.min(elapsedDaySecs * 0.9, netDownSecs)) / elapsedDaySecs) * 100)));
+      const downMins = Math.max(1, Math.round(netDownSecs / 60));
+      let netStyle = '';
+      let netLabel = '';
+      if (netDrops === 0) {
+        netStyle = 'background:rgba(16,185,129,0.13);color:#059669;font-weight:800;';
+        netLabel = '🟢 إنترنت مستقر (100%)';
+      } else if (netDrops <= 2 && netDownSecs < 900) {
+        netStyle = 'background:rgba(245,158,11,0.16);color:#d97706;font-weight:800;';
+        netLabel = '🟠 خط متقطع (' + stabPct + '% · انقطع ' + netDrops + ' اليوم / ' + downMins + ' د)';
+      } else {
+        netStyle = 'background:rgba(239,68,68,0.16);color:#dc2626;border:1px solid rgba(239,68,68,0.38);font-weight:800;';
+        netLabel = '🔴 خط الفرع غير مستقر (' + stabPct + '% · انقطع ' + netDrops + ' مرات / ' + downMins + ' د)';
+      }
+      const netTip = 'مراقب ثبات الإنترنت في الفرع اليوم:\n' +
+        '• نسبة الاستقرار: ' + stabPct + '%\n' +
+        '• عدد مرات انقطاع الخط اليوم: ' + netDrops + '\n' +
+        '• إجمالي مدة الانقطاع اليوم: ' + (netDownSecs ? (downMins + ' دقيقة (' + netDownSecs + ' ثانية)') : '0 دقيقة') + '\n' +
+        (netLastDropSecs ? ('• مدة آخر انقطاع: ' + Math.max(1, Math.round(netLastDropSecs / 60)) + ' دقيقة\n') : '') +
+        '• الـ IP الحالي للفرع: ' + (d.ip || '—') +
+        (netIpChanges > 0 ? (' (تغير الـ IP اليوم ' + netIpChanges + ' مرة — السابق: ' + (d.net_prev_ip || '—') + ')') : '');
+      hwHealthBadges +=
+        '<span class="device-meta-pill" style="' + netStyle + 'cursor:pointer;" data-open-inventory="' + esc(d.device_id) + '" data-transport="' + prefix + '" title="' + esc(netTip) + '">' +
+        esc(netLabel) + '</span>';
+    }
+    const hasInvSpecs = Boolean(d.hw_inventory && d.hw_inventory.cpu_model);
+    if (hasInvSpecs) {
+      const inv = d.hw_inventory;
+      const shortCpu = String(inv.cpu_model || '').replace(/\(R\)|\(TM\)|CPU|Processor|@.*$/gi, '').replace(/\s+/g, ' ').trim().slice(0, 26);
+      hwHealthBadges +=
+        '<span class="device-meta-pill" style="background:rgba(99,102,241,0.12);color:#4f46e5;font-weight:700;cursor:pointer;" data-open-inventory="' + esc(d.device_id) + '" data-transport="' + prefix + '" title="اضغط لعرض بطاقة المواصفات الكاملة للجهاز (المعالج، البوردة، الهارد، الويندوز، MAC Address)">' +
+        '📋 ' + esc(shortCpu || 'المواصفات') + '</span>';
+    }
     const shown = d.label || d.hostname || d.device_id;
     const sub = d.label && d.hostname ? esc(d.hostname) : '';
     const rd = d.rustdesk_id ? esc(d.rustdesk_id) : '';
@@ -1466,6 +1511,7 @@
         '<button type="button" data-dev-prompt-cmd="remove_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✂️ تعطيل برنامج من بدء التشغيل...</button>' +
         '<button type="button" data-dev-prompt-cmd="msg" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📢 رسالة تنبيه فورية على الشاشة...</button>' +
         '<button type="button" data-dev-cmd="refresh_health" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">💻 فحص حالة الهارد C: والـ RAM الآن</button>' +
+        '<button type="button" data-dev-cmd="collect_inventory" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📋 سحب بطاقة المواصفات الكاملة للجهاز</button>' +
         '</div></details> ' +
         '<details class="power-menu"><summary class="btn btn-ghost btn-sm">⏻ الطاقة</summary><div class="power-list">' +
         '<button type="button" data-dev-cmd="restart" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⟳ إعادة تشغيل</button>' +
@@ -1473,6 +1519,7 @@
         '<button type="button" data-dev-cmd="cancel_power" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✕ إلغاء الإيقاف/الريستارت</button>' +
         '</div></details> ' +
         '<button class="btn btn-ghost btn-sm" data-dev-cmd="update_client" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="إرسال وتثبيت أحدث إصدار من الكلاينت عن بُعد بصمت">⬆ تحديث</button> ' : '') +
+      '<button class="btn btn-ghost btn-sm" data-open-inventory="' + esc(d.device_id) + '" data-transport="' + prefix + '" title="عرض بطاقة المواصفات الكاملة للجهاز وحالة ثبات خط الإنترنت">📋 مواصفات</button> ' +
       '<button class="btn btn-ghost btn-sm" data-rename-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-current-name="' + esc(d.label || '') + '">✎ اسم</button> ' +
       '<button class="btn btn-ghost btn-sm" data-screen-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="التقاط صورة للشاشة">🖥 شاشة</button> ' +
       '<button class="btn btn-ghost btn-sm" data-watch-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="مشاهدة سريعة للشاشة في بث حي (مشاهدة فقط بدون تحكم)">👁 مشاهدة</button> ' +
@@ -1492,6 +1539,7 @@
       ' data-online="' + (online ? '1' : '0') + '" data-blocked="' + (d.blocked ? '1' : '0') + '"' +
       ' data-usb-blocked="' + (usbBlocked ? '1' : '0') + '"' +
       ' data-low-disk="' + (isLowDisk ? '1' : '0') + '"' +
+      ' data-unstable-net="' + (isUnstableNet ? '1' : '0') + '"' +
       ' data-outdated="' + (isLatestVer ? '0' : '1') + '"' +
       ' data-group="' + esc(d.group_id || '') + '" data-q="' + esc(searchText) + '">' +
       '<div class="device-card-header">' +
@@ -1573,6 +1621,9 @@
       d.last_event_at || 0,
       d.disk_free_gb || 0,
       d.ram_used_pct || 0,
+      d.net_drops_today || 0,
+      d.net_downtime_secs_today || 0,
+      (d.hw_inventory && d.hw_inventory.cpu_model) || '',
       (d.sites || []).join(','),
       (d.denied || []).join(','),
     ].join('\x1f')).join('\n');
@@ -1595,6 +1646,7 @@
   }
 
   let lanDevicesBusy = false;
+  let lastLanDevicesSnapshot = [];
   let lastLanRenderKey = '';
   async function loadDevices() {
     if (!api.getDevices || lanDevicesBusy) return;
@@ -1607,6 +1659,7 @@
       await ensureGroupsCache();
       let devices = [];
       try { devices = (await api.getDevices()) || []; } catch (e) { devices = []; }
+      lastLanDevicesSnapshot = devices;
       const online = devices.filter((d) => d.online).length;
       if ($('navDeviceCount')) $('navDeviceCount').textContent = devices.length;
       if ($('kpiLan')) $('kpiLan').textContent = online;
@@ -1628,7 +1681,7 @@
   /* ---------- بحث وفلترة الأجهزة (LAN و Relay) ---------- */
   const deviceFilters = {};
   const FILTER_PILLS = [
-    ['all', 'الكل'], ['online', 'متصل'], ['offline', 'غير متصل'], ['blocked', 'مقفول'], ['open', 'مفتوح'], ['usb_locked', 'USB مقفول'], ['low_disk', 'قرص C ممتلئ'], ['outdated', 'يحتاج تحديث'],
+    ['all', 'الكل'], ['online', 'متصل'], ['offline', 'غير متصل'], ['blocked', 'مقفول'], ['open', 'مفتوح'], ['usb_locked', 'USB مقفول'], ['low_disk', 'قرص C ممتلئ'], ['unstable_net', 'خط متقطع'], ['outdated', 'يحتاج تحديث'],
   ];
 
   function mountDeviceToolbar(containerId) {
@@ -1677,13 +1730,14 @@
     const f = deviceFilters[containerId];
     if (!box || !f) return;
     const cards = Array.from(box.querySelectorAll('.device-card'));
-    const counts = { all: 0, online: 0, offline: 0, blocked: 0, open: 0, usb_locked: 0, low_disk: 0, outdated: 0 };
+    const counts = { all: 0, online: 0, offline: 0, blocked: 0, open: 0, usb_locked: 0, low_disk: 0, unstable_net: 0, outdated: 0 };
     let visible = 0;
     cards.forEach((c) => {
       const on = c.dataset.online === '1';
       const bl = c.dataset.blocked === '1';
       const ubl = c.dataset.usbBlocked === '1';
       const lowD = c.dataset.lowDisk === '1';
+      const unNet = c.dataset.unstableNet === '1';
       const out = c.dataset.outdated === '1';
       const inGroup = !f.group || c.dataset.group === f.group;
       const inSearch = !f.q || (c.dataset.q || '').includes(f.q);
@@ -1693,10 +1747,11 @@
         if (on) counts[bl ? 'blocked' : 'open']++;
         if (ubl) counts.usb_locked++;
         if (lowD) counts.low_disk++;
+        if (unNet) counts.unstable_net++;
         if (out) counts.outdated++;
       }
       const statusOk = f.status === 'all' || (f.status === 'online' && on) || (f.status === 'offline' && !on) ||
-        (f.status === 'blocked' && on && bl) || (f.status === 'open' && on && !bl) || (f.status === 'usb_locked' && ubl) || (f.status === 'low_disk' && lowD) || (f.status === 'outdated' && out);
+        (f.status === 'blocked' && on && bl) || (f.status === 'open' && on && !bl) || (f.status === 'usb_locked' && ubl) || (f.status === 'low_disk' && lowD) || (f.status === 'unstable_net' && unNet) || (f.status === 'outdated' && out);
       const show = inGroup && inSearch && statusOk;
       c.style.display = show ? '' : 'none';
       if (show) visible++;
@@ -1745,6 +1800,7 @@
         fix_printers: '🖨️ تم إرسال أمر إصلاح الطابعات وطابور الطباعة — ستظهر قائمة الطابعات على بطاقة الجهاز خلال ثوانٍ',
         scan_startup: '🚀 تم إرسال أمر فحص برامج بدء التشغيل — ستظهر القائمة على بطاقة الجهاز خلال ثوانٍ',
         refresh_health: '💻 تم إرسال طلب فحص الهارد C: والـ RAM',
+        collect_inventory: '📋 تم إرسال طلب سحب بطاقة المواصفات الكاملة — ستظهر على كارت الجهاز وفي بطاقة المواصفات خلال ثوانٍ',
         restart: 'تم إرسال أمر إعادة التشغيل — يُنفَّذ بعد 60 ثانية',
         shutdown: 'تم إرسال أمر إيقاف التشغيل — يُنفَّذ بعد 60 ثانية',
         cancel_power: 'تم إرسال أمر الإلغاء',
@@ -1834,6 +1890,247 @@
       else { toast('📢 تم إرسال الرسالة الإدارية الجماعية لكل أجهزة الفروع'); setTimeout(loadRelayDevices, 1200); }
     });
   }
+
+  /* ---------- بطاقة المواصفات الكاملة للجهاز (Hardware Inventory) + مراقب ثبات الإنترنت + تصدير Excel ---------- */
+  let currentInvDeviceId = '';
+  let currentInvTransport = 'relay';
+
+  function findCachedDevice(devId, transportHint) {
+    const relayHit = (lastRelayDevicesSnapshot || []).find((d) => d && d.device_id === devId);
+    const lanHit = (lastLanDevicesSnapshot || []).find((d) => d && d.device_id === devId);
+    if (transportHint === 'lan' && lanHit) return { dev: lanHit, transport: 'lan' };
+    if (transportHint === 'relay' && relayHit) return { dev: relayHit, transport: 'relay' };
+    if (relayHit) return { dev: relayHit, transport: 'relay' };
+    if (lanHit) return { dev: lanHit, transport: 'lan' };
+    return null;
+  }
+
+  function invCardItem(icon, label, value, mono) {
+    return '<div style="padding:10px 12px;border-radius:10px;background:var(--surface-2, rgba(15,23,42,0.05));border:1px solid var(--border);display:flex;flex-direction:column;gap:4px;">' +
+      '<span style="font-size:11.5px;color:var(--muted);font-weight:700;">' + icon + ' ' + esc(label) + '</span>' +
+      '<strong class="' + (mono ? 'mono' : '') + '" dir="' + (mono ? 'ltr' : 'auto') + '" style="font-size:13px;word-break:break-word;text-align:' + (mono ? 'left' : 'right') + ';">' + esc(value || '—') + '</strong>' +
+      '</div>';
+  }
+
+  function renderHardwareInventoryModal(devId, transportHint) {
+    const found = findCachedDevice(devId, transportHint);
+    if (!found || !found.dev) {
+      toast('تعذر العثور على بيانات الجهاز', 'error');
+      return;
+    }
+    const d = found.dev;
+    currentInvDeviceId = d.device_id;
+    currentInvTransport = found.transport;
+    const name = d.label || d.hostname || d.device_id;
+    const inv = (d.hw_inventory && typeof d.hw_inventory === 'object') ? d.hw_inventory : {};
+    const gObj = (groupsCache || []).find((g) => g.id === d.group_id);
+    const groupName = gObj ? gObj.name : 'افتراضي';
+
+    if ($('hwInvTitle')) {
+      $('hwInvTitle').textContent = '📋 بطاقة مواصفات الجهاز وثبات الإنترنت — ' + name;
+    }
+    if ($('hwInvUpdatedBadge')) {
+      $('hwInvUpdatedBadge').textContent = inv.collected_at
+        ? ('آخر تحديث للمواصفات: ' + ago(inv.collected_at))
+        : (d.online ? 'متصل الآن' : 'غير متصل');
+      $('hwInvUpdatedBadge').className = 'badge ' + (inv.cpu_model ? 'green' : 'amber');
+    }
+
+    const netDrops = Number(d.net_drops_today || 0);
+    const netDownSecs = Number(d.net_downtime_secs_today || 0);
+    const netFirstSeen = Number(d.net_first_seen_at || 0);
+    const elapsedDaySecs = netFirstSeen > 0 ? Math.max(300, Math.round((Date.now() - netFirstSeen) / 1000)) : 3600;
+    const stabPct = netDrops === 0
+      ? 100
+      : Math.max(10, Math.min(99, Math.round(((elapsedDaySecs - Math.min(elapsedDaySecs * 0.9, netDownSecs)) / elapsedDaySecs) * 100)));
+    const downMins = netDownSecs > 0 ? Math.max(1, Math.round(netDownSecs / 60)) : 0;
+    const netSummary = netDrops === 0
+      ? '🟢 إنترنت مستقر (' + stabPct + '%) — 0 انقطاع اليوم'
+      : ('🟠 انقطع ' + netDrops + ' مرات اليوم (إجمالي التوقف: ' + downMins + ' دقيقة · الاستقرار ' + stabPct + '%)');
+
+    const diskStr = d.disk_total_gb > 0
+      ? ('متاح ' + d.disk_free_gb + ' GB من ' + d.disk_total_gb + ' GB' + (inv.storage_summary ? (' — ' + inv.storage_summary) : ''))
+      : (inv.storage_summary || 'اضغط تحديث لسحب تفاصيل الهارد');
+    const ramStr = d.ram_total_gb > 0
+      ? ((inv.ram_details || (d.ram_total_gb + ' GB')) + ' (المستهلك حالياً: ' + (d.ram_used_pct || 0) + '%)')
+      : (inv.ram_details || '—');
+
+    if ($('hwInvBody')) {
+      $('hwInvBody').innerHTML = [
+        invCardItem('🏢', 'اسم الفرع / الموظف (المجموعة)', name + ' (' + groupName + ')', false),
+        invCardItem('💻', 'اسم الكمبيوتر ومستخدم الويندوز', (d.hostname || '—') + (inv.windows_user ? (' · ' + inv.windows_user) : ''), true),
+        invCardItem('⚙️', 'المعالج (CPU)', inv.cpu_model ? (inv.cpu_model + (inv.cpu_cores ? (' (' + inv.cpu_cores + ' أنوية)') : '')) : 'لم يُسحب بعد — اضغط زر السحب بالأسفل', true),
+        invCardItem('🧩', 'اللوحة الأم (Motherboard) والسيريال', (inv.motherboard || '—') + (inv.bios_serial ? (' · S/N: ' + inv.bios_serial) : ''), true),
+        invCardItem('🧠', 'الذاكرة العشوائية (RAM)', ramStr, true),
+        invCardItem('💾', 'وحدات التخزين (SSD / HDD & C:)', diskStr, true),
+        invCardItem('🪟', 'نسخة الويندوز وتاريخ التثبيت', (inv.os_caption || d.os || 'Windows') + (inv.os_build ? (' · Build ' + inv.os_build) : '') + (inv.os_install_date ? (' · ثُبّت: ' + inv.os_install_date) : ''), true),
+        invCardItem('🌐', 'الشبكة (Public IP / LAN IP / MAC)', 'Public: ' + (d.ip || '—') + (inv.local_ip ? (' | LAN: ' + inv.local_ip) : '') + (inv.mac_address ? (' | MAC: ' + inv.mac_address) : ''), true),
+        invCardItem('📡', 'ثبات خط الإنترنت والراوتر اليوم', netSummary + (d.net_ip_changes_today ? (' · تغير الـ IP اليوم ' + d.net_ip_changes_today + ' مرة') : ''), false),
+        invCardItem('🛠', 'رقم RustDesk وإصدار الكلاينت', 'RustDesk: ' + (d.rustdesk_id || '—') + ' · Client v' + (d.app_version || '—') + (d.uptime_hours ? (' · يعمل منذ ' + d.uptime_hours + ' ساعة') : ''), true),
+      ].join('');
+    }
+    if ($('hwInventoryModal')) $('hwInventoryModal').classList.add('show');
+
+    // إذا كان الجهاز متصلاً ولم تُسحب مواصفاته بعد، نرسل طلب السحب تلقائياً
+    if (!inv.cpu_model && d.online) {
+      const fn = currentInvTransport === 'relay' ? api.sendRelayCommand : api.sendDeviceCommand;
+      fn(currentInvDeviceId, 'collect_inventory', currentAdminUser, currentAdminRole).catch(() => {});
+    }
+  }
+
+  async function exportAllDevicesInventoryCsv() {
+    await ensureGroupsCache();
+    let lan = lastLanDevicesSnapshot || [];
+    let relay = lastRelayDevicesSnapshot || [];
+    try {
+      if (api.getDevices && !lan.length) lan = (await api.getDevices()) || [];
+    } catch (_) {}
+    try {
+      if (api.getRelayDevices && !relay.length) {
+        const r = await api.getRelayDevices();
+        relay = Array.isArray(r) ? r : ((r && r.devices) || []);
+      }
+    } catch (_) {}
+
+    const mergedMap = new Map();
+    lan.forEach((d) => { if (d && d.device_id) mergedMap.set(d.device_id, Object.assign({}, d, { _src: 'LAN' })); });
+    relay.forEach((d) => {
+      if (!d || !d.device_id) return;
+      const prev = mergedMap.get(d.device_id);
+      if (prev) {
+        mergedMap.set(d.device_id, Object.assign({}, prev, d, {
+          hw_inventory: (d.hw_inventory && d.hw_inventory.cpu_model) ? d.hw_inventory : prev.hw_inventory,
+          _src: 'LAN + Relay',
+        }));
+      } else {
+        mergedMap.set(d.device_id, Object.assign({}, d, { _src: 'Relay' }));
+      }
+    });
+
+    const list = Array.from(mergedMap.values());
+    if (!list.length) {
+      toast('لا توجد أجهزة لتصدير جردها حالياً', 'error');
+      return;
+    }
+
+    const headers = [
+      'الفرع / اسم الجهاز',
+      'المجموعة',
+      'Computer Hostname',
+      'مستخدم الويندوز',
+      'الحالة الآن',
+      'نوع الربط',
+      'إصدار الكلاينت',
+      'رقم RustDesk',
+      'المعالج (CPU)',
+      'عدد الأنوية',
+      'اللوحة الأم (Motherboard)',
+      'سيريال الجهاز (BIOS Serial)',
+      'إجمالي الـ RAM (GB)',
+      'تفاصيل الـ RAM',
+      'استهلاك الـ RAM (%)',
+      'مساحة C الحرة (GB)',
+      'إجمالي قرص C (GB)',
+      'تفاصيل الهاردات (SSD / HDD)',
+      'نسخة الويندوز',
+      'رقم إصدار الويندوز (Build)',
+      'تاريخ تثبيت الويندوز',
+      'MAC Address',
+      'IP الداخلي (LAN IP)',
+      'IP الفرع (Public IP)',
+      'حالة ثبات الإنترنت اليوم',
+      'عدد انقطاعات الإنترنت اليوم',
+      'إجمالي مدة الانقطاع اليوم (دقيقة)',
+      'تغير الـ Public IP اليوم',
+      'مدة تشغيل الويندوز (ساعة)',
+      'حالة الإنترنت',
+      'حالة منافذ USB',
+    ].map(csvCell).join(',');
+
+    const rows = list.map((d) => {
+      const inv = (d.hw_inventory && typeof d.hw_inventory === 'object') ? d.hw_inventory : {};
+      const gObj = (groupsCache || []).find((g) => g.id === d.group_id);
+      const netDrops = Number(d.net_drops_today || 0);
+      const netDownMins = Math.round(Number(d.net_downtime_secs_today || 0) / 60);
+      const netState = netDrops === 0 ? 'مستقر (100%)' : (netDrops <= 2 ? 'متقطع طفيف' : 'غير مستقر / متقطع');
+      return [
+        d.label || d.hostname || d.device_id || '',
+        gObj ? gObj.name : 'افتراضي',
+        d.hostname || '',
+        inv.windows_user || '',
+        d.online ? 'متصل' : 'غير متصل',
+        d._src || '',
+        d.app_version || '',
+        d.rustdesk_id || '',
+        inv.cpu_model || '',
+        inv.cpu_cores || '',
+        inv.motherboard || '',
+        inv.bios_serial || '',
+        d.ram_total_gb || inv.ram_total_gb || '',
+        inv.ram_details || '',
+        d.ram_used_pct ? (d.ram_used_pct + '%') : '',
+        d.disk_free_gb || '',
+        d.disk_total_gb || '',
+        inv.storage_summary || '',
+        inv.os_caption || '',
+        inv.os_build || '',
+        inv.os_install_date || '',
+        inv.mac_address || '',
+        inv.local_ip || '',
+        d.ip || '',
+        netState,
+        netDrops,
+        netDownMins,
+        d.net_ip_changes_today || 0,
+        d.uptime_hours || '',
+        d.blocked ? 'مقفول' : 'مفتوح',
+        d.usb_blocked ? 'USB مقفول' : 'USB مفتوح',
+      ].map(csvCell).join(',');
+    });
+
+    const dayStr = new Date().toISOString().slice(0, 10);
+    await saveDownloadText('\uFEFF' + [headers].concat(rows).join('\r\n'), 'IT-ELKHAWGA-Hardware-Inventory-' + dayStr + '.csv', 'text/csv;charset=utf-8');
+  }
+
+  document.addEventListener('click', (e) => {
+    const invBtn = e.target.closest('[data-open-inventory]');
+    if (!invBtn) return;
+    renderHardwareInventoryModal(invBtn.dataset.openInventory, invBtn.dataset.transport || '');
+  });
+
+  if ($('hwInvCloseBtn')) {
+    $('hwInvCloseBtn').addEventListener('click', () => $('hwInventoryModal').classList.remove('show'));
+  }
+  if ($('hwInventoryModal')) {
+    $('hwInventoryModal').addEventListener('click', (e) => {
+      if (e.target.id === 'hwInventoryModal') $('hwInventoryModal').classList.remove('show');
+    });
+  }
+  if ($('hwInvRefreshNowBtn')) {
+    $('hwInvRefreshNowBtn').addEventListener('click', async () => {
+      if (!currentInvDeviceId) return;
+      try {
+        const isRelay = currentInvTransport === 'relay';
+        const r = isRelay
+          ? await api.sendRelayCommand(currentInvDeviceId, 'collect_inventory', currentAdminUser, currentAdminRole)
+          : await api.sendDeviceCommand(currentInvDeviceId, 'collect_inventory', currentAdminUser, currentAdminRole);
+        if (r && r.success === false) {
+          toast(r.error || 'فشل إرسال الطلب', 'error');
+          return;
+        }
+        toast('📋 جارٍ سحب المواصفات الكاملة من الجهاز... ستتحدث البطاقة خلال ثوانٍ');
+        setTimeout(async () => {
+          if (isRelay) await loadRelayDevices(); else await loadDevices();
+          renderHardwareInventoryModal(currentInvDeviceId, currentInvTransport);
+        }, 4500);
+      } catch (err) {
+        toast(err.message || 'فشل إرسال الطلب', 'error');
+      }
+    });
+  }
+  ['exportLanInventoryCsvBtn', 'exportRelayInventoryCsvBtn', 'hwInvExportAllCsvBtn'].forEach((btnId) => {
+    if ($(btnId)) $(btnId).addEventListener('click', exportAllDevicesInventoryCsv);
+  });
 
   // إغلاق قائمة الطاقة عند الضغط خارجها
   document.addEventListener('click', (e) => {

@@ -240,6 +240,7 @@ pub fn lan_poll(http: &ureq::Agent, link: &ClientLink, ack_command_id: Option<&s
     let cfg = read_config();
     let alert = serde_json::from_str::<Value>(&link.pending_alert).unwrap_or(Value::Null);
     let hw = crate::common::get_cached_hardware_health(false);
+    let inv = crate::common::get_cached_hardware_inventory();
     let body = json!({
         "device_id": link.device_id,
         "hostname": hostname(),
@@ -258,6 +259,7 @@ pub fn lan_poll(http: &ureq::Agent, link: &ClientLink, ack_command_id: Option<&s
         "ram_total_gb": hw.ram_total_gb,
         "ram_used_pct": hw.ram_used_pct,
         "uptime_hours": hw.uptime_hours,
+        "hw_inventory": inv,
         "alert": alert,
     });
     let resp = http

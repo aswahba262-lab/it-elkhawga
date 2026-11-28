@@ -46,6 +46,24 @@ pub struct Device {
     pub ram_used_pct: u32,
     #[serde(default)]
     pub uptime_hours: f64,
+    #[serde(default)]
+    pub hw_inventory: serde_json::Value,
+    #[serde(default)]
+    pub net_day: String,
+    #[serde(default)]
+    pub net_first_seen_at: u64,
+    #[serde(default)]
+    pub net_drops_today: u32,
+    #[serde(default)]
+    pub net_downtime_secs_today: u64,
+    #[serde(default)]
+    pub net_ip_changes_today: u32,
+    #[serde(default)]
+    pub net_prev_ip: String,
+    #[serde(default)]
+    pub net_last_drop_at: u64,
+    #[serde(default)]
+    pub net_last_drop_secs: u64,
 }
 
 #[derive(Serialize)]
@@ -169,6 +187,8 @@ struct PollIn {
     ram_used_pct: u32,
     #[serde(default)]
     uptime_hours: f64,
+    #[serde(default)]
+    hw_inventory: serde_json::Value,
     #[serde(default)]
     alert: serde_json::Value,
 }
@@ -3619,6 +3639,53 @@ fn handle_poll(mut req: Request, registry: &Arc<Mutex<Registry>>) {
             prune_lan_alert_media_files(400);
         }
 
+        let now_t = now_ms();
+        let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let mut net_day = old.as_ref().map(|d| d.net_day.clone()).unwrap_or_default();
+        let mut net_first_seen_at = old.as_ref().map(|d| d.net_first_seen_at).unwrap_or(0);
+        let mut net_drops_today = old.as_ref().map(|d| d.net_drops_today).unwrap_or(0);
+        let mut net_downtime_secs_today = old.as_ref().map(|d| d.net_downtime_secs_today).unwrap_or(0);
+        let mut net_ip_changes_today = old.as_ref().map(|d| d.net_ip_changes_today).unwrap_or(0);
+        let mut net_prev_ip = old.as_ref().map(|d| d.net_prev_ip.clone()).unwrap_or_default();
+        let mut net_last_drop_at = old.as_ref().map(|d| d.net_last_drop_at).unwrap_or(0);
+        let mut net_last_drop_secs = old.as_ref().map(|d| d.net_last_drop_secs).unwrap_or(0);
+
+        if net_day != today_str {
+            net_day = today_str;
+            net_first_seen_at = now_t;
+            net_drops_today = 0;
+            net_downtime_secs_today = 0;
+            net_ip_changes_today = 0;
+            net_last_drop_at = 0;
+            net_last_drop_secs = 0;
+        } else {
+            if net_first_seen_at == 0 {
+                net_first_seen_at = now_t;
+            }
+            if let Some(ref prev) = old {
+                if prev.last_seen > 0 && now_t > prev.last_seen {
+                    let gap_ms = now_t.saturating_sub(prev.last_seen);
+                    // Gap between 2.5 minutes and 4 hours within the same day = branch internet/power drop
+                    if (150_000..=14_400_000).contains(&gap_ms) {
+                        let gap_s = gap_ms / 1000;
+                        net_drops_today = net_drops_today.saturating_add(1);
+                        net_downtime_secs_today = net_downtime_secs_today.saturating_add(gap_s);
+                        net_last_drop_at = now_t;
+                        net_last_drop_secs = gap_s;
+                    }
+                }
+                if !prev.ip.is_empty() && !ip.is_empty() && prev.ip != ip && prev.ip != "127.0.0.1" && ip != "127.0.0.1" {
+                    net_ip_changes_today = net_ip_changes_today.saturating_add(1);
+                    net_prev_ip = prev.ip.clone();
+                }
+            }
+        }
+        let hw_inventory = if poll.hw_inventory.is_object() && !poll.hw_inventory["cpu_model"].as_str().unwrap_or("").is_empty() {
+            poll.hw_inventory.clone()
+        } else {
+            old.as_ref().map(|d| d.hw_inventory.clone()).unwrap_or(serde_json::Value::Null)
+        };
+
         reg.devices.insert(
             poll.device_id.clone(),
             Device {
@@ -3629,7 +3696,7 @@ fn handle_poll(mut req: Request, registry: &Arc<Mutex<Registry>>) {
                 usb_blocked: poll.usb_blocked,
                 mode: poll.mode.clone(),
                 app_version: poll.app_version.clone(),
-                last_seen: now_ms(),
+                last_seen: now_t,
                 rustdesk_id,
                 throttle_kbps: throttle,
                 sites,
@@ -3648,6 +3715,15 @@ fn handle_poll(mut req: Request, registry: &Arc<Mutex<Registry>>) {
                 ram_total_gb: if poll.ram_total_gb > 0.0 { poll.ram_total_gb } else { old.as_ref().map(|d| d.ram_total_gb).unwrap_or(0.0) },
                 ram_used_pct: if poll.ram_total_gb > 0.0 { poll.ram_used_pct } else { old.as_ref().map(|d| d.ram_used_pct).unwrap_or(0) },
                 uptime_hours: if poll.uptime_hours > 0.0 { poll.uptime_hours } else { old.as_ref().map(|d| d.uptime_hours).unwrap_or(0.0) },
+                hw_inventory,
+                net_day,
+                net_first_seen_at,
+                net_drops_today,
+                net_downtime_secs_today,
+                net_ip_changes_today,
+                net_prev_ip,
+                net_last_drop_at,
+                net_last_drop_secs,
             },
         );
         let should_persist = match (old.as_ref(), reg.devices.get(&poll.device_id)) {
@@ -4148,6 +4224,15 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
                 "ram_total_gb": d.ram_total_gb,
                 "ram_used_pct": d.ram_used_pct,
                 "uptime_hours": d.uptime_hours,
+                "hw_inventory": d.hw_inventory,
+                "net_day": d.net_day,
+                "net_first_seen_at": d.net_first_seen_at,
+                "net_drops_today": d.net_drops_today,
+                "net_downtime_secs_today": d.net_downtime_secs_today,
+                "net_ip_changes_today": d.net_ip_changes_today,
+                "net_prev_ip": d.net_prev_ip,
+                "net_last_drop_at": d.net_last_drop_at,
+                "net_last_drop_secs": d.net_last_drop_secs,
                 "pending_command": reg.pending.get(&d.device_id).cloned().unwrap_or_default(),
                 "latest_client_version": APP_VERSION,
                 "online": now_ms().saturating_sub(d.last_seen) < ONLINE_WINDOW_MS,
@@ -4175,6 +4260,7 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
             "fix_printers" => "fix_printers",
             "scan_startup" => "scan_startup",
             "refresh_health" => "refresh_health",
+            "collect_inventory" => "collect_inventory",
             s if s.starts_with("throttle:") || s.starts_with("remove_startup:") || s.starts_with("msg:") => s,
             _ => {
                 let _ = req.respond(json_response(json!({"ok": false, "error": "invalid command"}), 400));
@@ -4470,6 +4556,7 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
             "fix_printers" => "fix_printers",
             "scan_startup" => "scan_startup",
             "refresh_health" => "refresh_health",
+            "collect_inventory" => "collect_inventory",
             s if s.starts_with("msg:") => s,
             _ => { let _ = req.respond(json_response(json!({"ok": false, "error": "invalid command"}), 400)); return; }
         };
@@ -4518,7 +4605,7 @@ impl ServerHandle {
             || command == "restart" || command == "shutdown" || command == "cancel_power"
             || command == "update_client"
             || command == "optimize_pc" || command == "fix_printers"
-            || command == "scan_startup" || command == "refresh_health"
+            || command == "scan_startup" || command == "refresh_health" || command == "collect_inventory"
             || command.starts_with("remove_startup:")
             || command.starts_with("msg:");
         if !valid {
@@ -4901,6 +4988,7 @@ impl ServerHandle {
             "fix_printers" => "fix_printers",
             "scan_startup" => "scan_startup",
             "refresh_health" => "refresh_health",
+            "collect_inventory" => "collect_inventory",
             s if s.starts_with("msg:") => s,
             _ => return Err("invalid command".into()),
         };
@@ -4945,6 +5033,7 @@ fn command_audit_action(command: &str) -> &'static str {
         "fix_printers" => "device_fix_printers",
         "scan_startup" => "device_scan_startup",
         "refresh_health" => "device_refresh_health",
+        "collect_inventory" => "device_collect_inventory",
         s if s.starts_with("remove_startup:") => "device_remove_startup",
         s if s.starts_with("msg:") => "device_broadcast_msg",
         _ => "device_throttle",

@@ -1,6 +1,6 @@
 [package]
 name = "it-elkhawga"
-version = "1.2.9"
+version = "1.3.0"
 description = "IT ELKHAWGA - Company device and internet control"
 authors = ["Ahmed Wahba"]
 edition = "2021"

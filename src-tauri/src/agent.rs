@@ -1964,6 +1964,7 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
     // Relay devices report alerts via dedicated `/api/v1/device/alert` BEFORE long-polling so
     // base64 screenshots/camera photos never stall or time out the 20s `/api/v1/device/poll` request.
     let hw = crate::common::get_cached_hardware_health(false);
+    let inv = crate::common::get_cached_hardware_inventory();
     let state = json!({
         "device_id": link.device_id,
         "hostname": hostname(),
@@ -1981,6 +1982,7 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
         "ram_total_gb": hw.ram_total_gb,
         "ram_used_pct": hw.ram_used_pct,
         "uptime_hours": hw.uptime_hours,
+        "hw_inventory": inv,
         "alert": if matches!(transport, Transport::Lan) {
             parse_pending_alert(&link.pending_alert)
         } else {
@@ -2286,6 +2288,15 @@ fn poll_once(http: &ureq::Agent, relay: &RelayClient, linked: &AtomicBool) {
                     hw.disk_free_gb, hw.disk_total_gb, hw.ram_used_pct, hw.ram_total_gb, hw.uptime_hours
                 );
                 let _ = write_client(&l);
+                Ok(())
+            } else if cmd == "collect_inventory" {
+                std::thread::spawn(|| {
+                    let (_spec, report) = crate::common::collect_hardware_inventory_now();
+                    log_action(&report);
+                    let mut l = read_client();
+                    l.pending_event = format!("svc:{}", report);
+                    let _ = write_client(&l);
+                });
                 Ok(())
             } else {
                 Ok(())
