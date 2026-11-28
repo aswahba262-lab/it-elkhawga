@@ -1,6 +1,7 @@
 (function () {
   const api = window.electronAPI;
   const $ = (id) => document.getElementById(id);
+
   let isBlocked = false;
   let selectedMode = 'whitelist';
   let devicesTimer = null;
@@ -10,12 +11,14 @@
   let currentAdminRole = '';
   window.currentAdminUser = '';
   window.currentAdminRole = '';
+
   const esc = (s) => {
     const d = document.createElement('div');
     d.textContent = s == null ? '' : String(s);
     return d.innerHTML;
   };
   const TRASH = '<svg class="icon" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg>';
+
   function toast(msg, type = 'success') {
     const t = $('toast');
     if (!t) return;
@@ -24,6 +27,7 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { t.className = 'toast'; }, 3000);
   }
+
   /* ---------- Auth & Session ---------- */
   function getTokenPayload(tok = authToken) {
     if (!tok) return null;
@@ -38,18 +42,22 @@
       return null;
     }
   }
+
   function isTokenValid(tok = authToken) {
     const p = getTokenPayload(tok);
     if (!p || !p.sub) return false;
     const now = Math.floor(Date.now() / 1000);
     return !p.exp || p.exp > now;
   }
+
   function hasSuperAdminAccess() {
     return String(currentAdminRole || '').toLowerCase() === 'super';
   }
+
   function canManageAdminUsers() {
     return hasSuperAdminAccess() && Boolean((currentAdminUser || '').trim());
   }
+
   function updateAdminUi() {
     const isSuper = hasSuperAdminAccess();
     const isViewer = String(currentAdminRole || '').toLowerCase() === 'viewer';
@@ -58,6 +66,7 @@
     });
     const saveAdminBtn = $('saveAdminBtn');
     if (saveAdminBtn) saveAdminBtn.disabled = !isSuper;
+
     const badge = $('currentAdminBadge');
     if (badge) {
       if (currentAdminUser) {
@@ -75,8 +84,10 @@
       $('unblockBtn').disabled = true;
     }
   }
+
   let latestClientVersion = '1.2.5';
   const SAVED_LOGIN_KEY = 'ibp_saved_admin_creds_v1';
+
   function compareSemver(a, b) {
     const pa = String(a || '0.0.0').trim().replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
     const pb = String(b || '0.0.0').trim().replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -87,6 +98,7 @@
     }
     return 0;
   }
+
   function loadRememberedLogin() {
     try {
       const raw = localStorage.getItem(SAVED_LOGIN_KEY);
@@ -96,6 +108,7 @@
     } catch (e) { }
     return null;
   }
+
   function persistRememberedLogin(username, password, remember) {
     try {
       if (remember && username) {
@@ -106,6 +119,7 @@
       }
     } catch (e) { }
   }
+
   function applyRememberedLoginFields() {
     const saved = loadRememberedLogin();
     const uEl = $('loginUser');
@@ -117,6 +131,7 @@
       if (rEl) rEl.checked = true;
     }
   }
+
   function syncSessionIdentity(username, role, token, remember) {
     authToken = token || '';
     currentAdminUser = username || '';
@@ -126,6 +141,7 @@
     if (api && api.setAuthToken) api.setAuthToken(authToken, remember);
     updateAdminUi();
   }
+
   function showLoginModal(errMsg = '') {
     const modal = $('loginModal');
     if (!modal) return;
@@ -144,6 +160,7 @@
       else if (p && !p.value) p.focus();
     }, 60);
   }
+
   function hideLoginModal() {
     const modal = $('loginModal');
     if (modal) modal.classList.remove('show');
@@ -154,6 +171,7 @@
       errEl.style.display = 'none';
     }
   }
+
   async function submitModalLogin() {
     const username = ($('loginUser') && $('loginUser').value || '').trim();
     const password = ($('loginPass') && $('loginPass').value) || '';
@@ -189,6 +207,8 @@
       }
     }
   }
+
+  // الفورم يستقبل Enter وزر "دخول" معاً عبر submit (بدون إرسال مزدوج).
   if ($('loginForm')) {
     $('loginForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -205,6 +225,7 @@
       p.focus();
     });
   }
+
   if ($('loginRemember')) {
     $('loginRemember').addEventListener('change', (e) => {
       if (!e.target.checked) {
@@ -212,6 +233,8 @@
       }
     });
   }
+
+  // لا نعرض عنوان IP الداخلي للسيرفر في شاشة الدخول قبل المصادقة حفاظاً على سرية الشبكة الداخلية.
   function updateAuthServerStatus() {
     const el = $('authServerStatus');
     if (!el) return;
@@ -221,6 +244,7 @@
     }
   }
   updateAuthServerStatus();
+
   if ($('logoutBtn')) {
     $('logoutBtn').addEventListener('click', () => {
       syncSessionIdentity('', '', '');
@@ -231,6 +255,7 @@
       toast('تم تسجيل الخروج');
     });
   }
+
   /* ---------- Navigation ---------- */
   document.querySelectorAll('.nav-item').forEach((item) => {
     item.addEventListener('click', () => {
@@ -257,6 +282,7 @@
       else { stopBiometricsPoll(); }
     });
   });
+
   /* ---------- Status ---------- */
   function renderStatus() {
     $('hero').classList.toggle('blocked', isBlocked);
@@ -270,11 +296,14 @@
     $('blockBtn').disabled = isViewer || isBlocked;
     $('unblockBtn').disabled = isViewer || !isBlocked;
   }
+
   async function loadStatus() {
     isBlocked = await api.getStatus();
     renderStatus();
   }
+
   api.onStatusUpdate((s) => { isBlocked = s; renderStatus(); });
+
   async function runAction(btn, busyText, fn, okMsg, failMsg) {
     const original = btn.innerHTML;
     btn.disabled = true;
@@ -289,12 +318,15 @@
     btn.innerHTML = original;
     await loadStatus();
   }
+
   $('blockBtn').addEventListener('click', () =>
     runAction($('blockBtn'), 'جاري القفل...', () => api.blockInternet(currentAdminUser, currentAdminRole), 'تم قفل الإنترنت', 'فشل القفل')
   );
+
   function doUnblock(pw) {
     runAction($('unblockBtn'), 'جاري الفتح...', () => api.unblockInternet(pw, currentAdminUser, currentAdminRole), 'تم فتح الإنترنت', 'فشل الفتح');
   }
+
   $('unblockBtn').addEventListener('click', async () => {
     const c = await api.getConfig();
     if (!c.has_password) { doUnblock(''); return; }
@@ -309,6 +341,7 @@
     doUnblock(pw);
   });
   $('passInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('passOk').click(); });
+
   /* ---------- Sites ---------- */
   function renderList(el, sites, removable, emptyText) {
     if (!sites.length) { el.innerHTML = '<div class="empty">' + emptyText + '</div>'; return; }
@@ -317,6 +350,7 @@
       (removable ? '<button class="icon-btn" data-remove="' + esc(s) + '" data-kind="' + removable + '" title="حذف">' + TRASH + '</button>' : '') +
       '</div>').join('');
   }
+
   async function loadSites() {
     const allowed = await api.getAllowedSites();
     const blocked = await api.getBlockedSites();
@@ -326,15 +360,18 @@
     $('kpiBlocked').textContent = blocked.length;
     renderPolicyBar(allowed.length, blocked.length);
   }
+
   /* ---------- مؤشرات الرئيسية (SVG بدون مكتبات) ---------- */
   const RING_LEN = 2 * Math.PI * 50;
   let policyCounts = { allowed: 0, blocked: 0 };
+
   function setRing(barId, pct) {
     const bar = $(barId);
     if (!bar) return;
     bar.style.strokeDasharray = RING_LEN.toFixed(1);
     bar.style.strokeDashoffset = (RING_LEN * (1 - Math.max(0, Math.min(1, pct)))).toFixed(1);
   }
+
   function renderDashRings(total, online, blocked) {
     if (!$('ringOnlineBar')) return;
     const onPct = total ? online / total : 0;
@@ -348,6 +385,7 @@
     $('ringBlockedCount').textContent = blocked;
     $('ringOpenCount').textContent = Math.max(0, total - blocked);
   }
+
   function renderPolicyBar(allowed, blocked) {
     if (allowed != null) policyCounts = { allowed, blocked };
     if (!$('policyAllowedBar')) return;
@@ -361,6 +399,7 @@
     $('policyModeLabel').textContent = 'الوضع النشط: ' + (selectedMode === 'whitelist' ? 'Whitelist (قائمة بيضاء)' : 'Blacklist (قائمة سوداء)');
   }
   renderDashRings(0, 0, 0);
+
   document.addEventListener('click', async (e) => {
     const rm = e.target.closest('[data-remove]');
     if (rm) {
@@ -376,6 +415,7 @@
       navigator.clipboard.writeText($(cp.dataset.copy).textContent);
       toast('تم النسخ');
     }
+
     const adminEdit = e.target.closest('[data-admin-edit]');
     if (adminEdit) {
       if (!canManageAdminUsers()) {
@@ -391,6 +431,7 @@
       toast('تم تحميل بيانات المدير');
       return;
     }
+
     const adminDel = e.target.closest('[data-admin-remove]');
     if (adminDel) {
       if (!canManageAdminUsers()) {
@@ -410,9 +451,11 @@
       } catch (err) { toast('حدث خطأ: ' + err.message, 'error'); }
     }
   });
+
   function cleanDomain(v) {
     return v.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   }
+
   const SITE_PRESETS = {
     allow_ms365: { kind: 'allowed', list: ['office.com', 'microsoftonline.com', 'live.com', 'outlook.com', 'sharepoint.com', 'teams.microsoft.com', 'microsoft.com'] },
     allow_google: { kind: 'allowed', list: ['google.com', 'mail.google.com', 'drive.google.com', 'docs.google.com', 'gstatic.com', 'googleapis.com', 'accounts.google.com'] },
@@ -422,6 +465,7 @@
     block_fileshare: { kind: 'blocked', list: ['wetransfer.com', 'mega.nz', 'mediafire.com', '4shared.com', 'sendspace.com', 'gofile.io'] },
     block_ai: { kind: 'blocked', list: ['chatgpt.com', 'openai.com', 'claude.ai', 'gemini.google.com', 'deepseek.com', 'perplexity.ai'] },
   };
+
   async function saveDownloadText(content, fileName, mimeType) {
     if (api.saveTextFile) {
       const r = await api.saveTextFile(content, fileName);
@@ -445,10 +489,12 @@
     toast('✓ جارٍ تنزيل التقرير');
     return true;
   }
+
   function csvCell(val) {
     const s = String(val == null ? '' : val).replace(/"/g, '""');
     return '"' + s + '"';
   }
+
   async function addTo(inputId, fn, kind) {
     const rawVal = $(inputId).value.trim();
     if (!rawVal) { toast('اكتب اسم الموقع', 'error'); return; }
@@ -476,6 +522,7 @@
       toast('تمت الإضافة');
     } catch (err) { toast('حدث خطأ: ' + err.message, 'error'); }
   }
+
   $('addSiteBtn').addEventListener('click', () => addTo('newSiteInput', (v) => api.addSite(v), 'allowed'));
   $('addBlockedBtn').addEventListener('click', () => addTo('newBlockedInput', (v) => api.addBlockedSite(v), 'blocked'));
   if ($('syncSitesNowBtn')) {
@@ -511,6 +558,7 @@
   });
   $('newSiteInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('addSiteBtn').click(); });
   $('newBlockedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('addBlockedBtn').click(); });
+
   /* ---------- Settings ---------- */
   function renderMode() {
     $('modeWhitelist').classList.toggle('selected', selectedMode === 'whitelist');
@@ -519,6 +567,7 @@
     if ($('dashModeCard')) $('dashModeCard').textContent = $('dashMode').textContent;
     renderPolicyBar();
   }
+
   async function loadConfig() {
     const c = await api.getConfig();
     selectedMode = c.mode || 'whitelist';
@@ -546,6 +595,7 @@
     loadBackupsList();
     loadErpBackupsStatus();
   }
+
   function renderServerDriveButtons(containerId, targetInputId, subfolderName, drives) {
     const bar = $(containerId);
     if (!bar) return;
@@ -561,6 +611,7 @@
         '💿 القرص <b class="mono" dir="ltr">' + esc(d.letter) + '</b> (متاح ' + freeGb + ' GB من ' + totGb + ' GB)</button>';
     }).join('');
   }
+
   async function loadBackupsList() {
     if (!api.getBackupsList || !$('backupsListBox')) return;
     const isLocalHost = Boolean(window.__TAURI__ && window.__TAURI__.core && location.hostname === 'localhost')
@@ -623,6 +674,7 @@
       }).join('');
     } catch (_) { }
   }
+
   if ($('toggleBackupPathBtn')) {
     $('toggleBackupPathBtn').addEventListener('click', () => {
       const box = $('backupStorageCard');
@@ -685,6 +737,7 @@
       toast('تم اختيار المسار: ' + inp.value + ' — اضغط «حفظ وتطبيق المسار» للتنفيذ');
     }
   });
+
   if ($('createBackupBtn')) {
     $('createBackupBtn').addEventListener('click', async () => {
       if (!api.createSystemBackup) return;
@@ -716,9 +769,11 @@
       if (!r || r.success === false) toast((r && r.error) || 'تعذر فتح المجلد', 'error');
     });
   }
+
   /* ---------- Automated Hourly ERP Website Backups (elkhawaga.uk) ---------- */
   let erpBackupPollTimer = null;
   let lastErpBackupRunning = false;
+
   async function loadErpBackupsStatus() {
     if (!api.getErpBackupsStatus || !$('erpBackupsListBox')) return;
     const isSuper = hasSuperAdminAccess();
@@ -732,6 +787,7 @@
     if ($('runErpBackupNowBtn')) $('runErpBackupNowBtn').style.display = isSuper ? '' : 'none';
     if ($('saveErpBackupConfigBtn')) $('saveErpBackupConfigBtn').style.display = isSuper ? '' : 'none';
     if ($('erpBackupEnabledToggle')) $('erpBackupEnabledToggle').disabled = !isSuper;
+
     try {
       const r = await api.getErpBackupsStatus();
       if (!r) return;
@@ -753,6 +809,7 @@
       if (Array.isArray(r.drives)) {
         renderServerDriveButtons('erpBackupServerDrivesBar', 'erpBackupDirInput', 'Elkhawaga-ERP-Backups', r.drives);
       }
+
       const cfg = r.config || {};
       if ($('erpBackupEnabledToggle') && document.activeElement !== $('erpBackupEnabledToggle')) {
         $('erpBackupEnabledToggle').checked = Boolean(cfg.enabled);
@@ -769,6 +826,7 @@
       if ($('erpBackupPassSavedBadge')) {
         $('erpBackupPassSavedBadge').style.display = cfg.has_password ? 'inline-flex' : 'none';
       }
+
       const st = r.status || {};
       const schedBadge = $('erpBackupScheduleBadge');
       if (schedBadge) {
@@ -784,6 +842,7 @@
           schedBadge.textContent = 'متوقف (يدوي فقط)';
         }
       }
+
       const banner = $('erpBackupLiveBanner');
       if (banner) {
         if (st.running) {
@@ -808,6 +867,7 @@
           banner.style.display = 'none';
         }
       }
+
       if (st.running) {
         lastErpBackupRunning = true;
         if (!erpBackupPollTimer) {
@@ -824,6 +884,7 @@
           erpBackupPollTimer = null;
         }
       }
+
       const list = Array.isArray(r.backups) ? r.backups : [];
       if (!list.length) {
         $('erpBackupsListBox').innerHTML = '<div class="empty">لم يتم سحب أي نسخة من الموقع بعد — أدخل اسم المستخدم وكلمة مرور أدمن الموقع بالأعلى ثم اضغط «⚡ سحب وفحص نسخة من الموقع الآن»</div>';
@@ -853,6 +914,7 @@
       }).join('');
     } catch (_) { }
   }
+
   if ($('erpBackupUserInput')) {
     $('erpBackupUserInput').addEventListener('input', () => {
       $('erpBackupUserInput').dataset.dirty = '1';
@@ -885,9 +947,11 @@
       }
     });
   }
+
   if ($('runErpBackupNowBtn')) {
     $('runErpBackupNowBtn').addEventListener('click', async () => {
       if (!api.runErpBackupNow) return;
+      // Auto-save username/password first if user typed them and clicked Run Now directly!
       const user = (($('erpBackupUserInput') && $('erpBackupUserInput').value) || '').trim();
       const pass = ($('erpBackupPassInput') && $('erpBackupPassInput').value) || '';
       if (user && (pass || ($('erpBackupUserInput') && $('erpBackupUserInput').dataset.dirty))) {
@@ -911,6 +975,7 @@
       }
     });
   }
+
   if ($('refreshErpBackupsBtn')) $('refreshErpBackupsBtn').addEventListener('click', loadErpBackupsStatus);
   if ($('openErpBackupsDirBtn')) {
     $('openErpBackupsDirBtn').addEventListener('click', async () => {
@@ -992,18 +1057,22 @@
       toast(err.message || 'تعذرت الاستعادة', 'error');
     }
   });
+
   $('modeWhitelist').addEventListener('click', () => { selectedMode = 'whitelist'; renderMode(); });
   $('modeBlacklist').addEventListener('click', () => { selectedMode = 'blacklist'; renderMode(); });
+
   $('saveModeBtn').addEventListener('click', async () => {
     const r = await api.setListMode(selectedMode);
     if (r.success) toast('تم حفظ الوضع. اضغط "قفل الإنترنت" ليسري'); else toast(r.error || 'فشل الحفظ', 'error');
   });
+
   $('autostartToggle').addEventListener('change', async (e) => {
     const want = e.target.checked;
     const r = await api.toggleAutostart(want);
     if (r.success) toast(want ? 'تم تفعيل التشغيل التلقائي' : 'تم إيقاف التشغيل التلقائي');
     else { toast(r.error || 'فشلت العملية', 'error'); e.target.checked = !want; }
   });
+
   $('savePassBtn').addEventListener('click', async () => {
     const cur = $('curPass').value, nw = $('newPass').value, cf = $('confPass').value;
     if (nw.length < 4) { toast('كلمة السر 4 أحرف على الأقل', 'error'); return; }
@@ -1012,6 +1081,7 @@
     if (r.success) { $('curPass').value = $('newPass').value = $('confPass').value = ''; toast('تم حفظ كلمة السر'); }
     else toast(r.error || 'فشل الحفظ', 'error');
   });
+
   if ($('fillSuspiciousBtn')) {
     $('fillSuspiciousBtn').addEventListener('click', () => {
       const defaults = ['wetransfer.com', 'mega.nz', 'mediafire.com', 'gofile.io', 'sendspace.com', '4shared.com', 'dropbox.com'];
@@ -1058,6 +1128,7 @@
       } catch (e) { toast(e.message || 'فشل الحفظ', 'error'); }
     });
   }
+
   let adminUpdateBusy = false;
   async function refreshAdminUpdateUi(manualToast) {
     if (!api.checkAdminUpdate) return;
@@ -1100,6 +1171,7 @@
       }
     } catch (_) { }
   }
+
   async function triggerAdminSelfUpdate() {
     if (!api.applyAdminUpdate) {
       location.reload();
@@ -1122,9 +1194,11 @@
       adminUpdateBusy = false;
     }
   }
+
   if ($('checkAdminUpdateBtn')) $('checkAdminUpdateBtn').addEventListener('click', () => refreshAdminUpdateUi(true));
   if ($('runAdminUpdateBtn')) $('runAdminUpdateBtn').addEventListener('click', triggerAdminSelfUpdate);
   if ($('adminUpdateTopBtn')) $('adminUpdateTopBtn').addEventListener('click', triggerAdminSelfUpdate);
+
   /* ---------- Admin users ---------- */
   async function loadAdminUsers() {
     if (!api.getAdminUsers) return;
@@ -1163,6 +1237,7 @@
       tbody.insertAdjacentHTML('beforeend', '<tr><td colspan="4"><div class="hint" style="margin:0;">فقط السوبر أدمن يمكنه إنشاء أو تعديل أو حذف حسابات المديرين.</div></td></tr>');
     }
   }
+
   function clearAdminForm() {
     $('adminUserName').value = '';
     $('adminUserPass').value = '';
@@ -1170,6 +1245,7 @@
     $('adminUserPass').placeholder = 'اتركها فارغة إذا لم ترد تغييرها';
     $('adminUserName').focus();
   }
+
   $('saveAdminBtn').addEventListener('click', async () => {
     if (!canManageAdminUsers()) {
       toast('فقط السوبر أدمن يمكنه إنشاء أو تعديل المديرين', 'error');
@@ -1190,8 +1266,10 @@
       }
     } catch (err) { toast('حدث خطأ: ' + err.message, 'error'); }
   });
+
   $('clearAdminFormBtn').addEventListener('click', clearAdminForm);
   $('refreshAdminsBtn').addEventListener('click', loadAdminUsers);
+
   $('adminLoginBtn').addEventListener('click', async () => {
     const username = $('adminLoginName').value.trim();
     const password = $('adminLoginPass').value;
@@ -1213,6 +1291,7 @@
       toast('حدث خطأ: ' + err.message, 'error');
     }
   });
+
   /* ---------- Logs ---------- */
   async function loadLogs() {
     $('logsBox').textContent = '...';
@@ -1221,6 +1300,7 @@
     $('logsBox').textContent = logs && logs.trim() ? logs : 'لا توجد عمليات مسجلة بعد.';
   }
   $('refreshLogsBtn').addEventListener('click', loadLogs);
+
   /* ---------- Devices ---------- */
   function ago(ts) {
     const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
@@ -1229,6 +1309,7 @@
     if (s < 3600) return 'منذ ' + Math.round(s / 60) + ' دقيقة';
     return 'منذ ' + Math.round(s / 3600) + ' ساعة';
   }
+
   const isTauriRuntime = Boolean(window.__TAURI__) || location.hostname === 'tauri.localhost' || (location.protocol !== 'http:' && location.protocol !== 'https:');
   const isAppleTouch = /iPad|iPhone|iPod/i.test(navigator.userAgent || '')
     || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
@@ -1252,6 +1333,7 @@
     }
   }
   let serverHttpBase = isTauriRuntime ? 'http://127.0.0.1:8787' : '';
+
   async function loadServerInfo() {
     if (!api.getServerInfo) return;
     const info = await api.getServerInfo();
@@ -1261,8 +1343,10 @@
     $('serverUrl').textContent = 'http://' + info.ip + ':' + info.port;
     $('serverToken').textContent = info.token;
   }
+
   /* ---------- Groups & Speed Helpers ---------- */
   let groupsCache = [];
+
   const SPEED_PRESETS = [
     [0, 'بدون حد'],
     [512, '512 Kbps'],
@@ -1274,6 +1358,7 @@
     [32768, '32 Mbps'],
     [51200, '50 Mbps']
   ];
+
   function sitesCell(sites, denied) {
     const list = Array.isArray(sites) ? sites.filter(Boolean) : [];
     const blocked = Array.isArray(denied) ? denied.filter(Boolean) : [];
@@ -1293,16 +1378,19 @@
     }
     return html;
   }
+
   function speedOptions(current) {
     const cur = Number(current || 0);
     return SPEED_PRESETS.map(function (p) {
       return '<option value="' + p[0] + '"' + (p[0] === cur ? ' selected' : '') + '>' + p[1] + '</option>';
     }).join('');
   }
+
   async function ensureGroupsCache() {
     if (groupsCache.length) return;
     try { const gr = await api.getRelayGroups(); groupsCache = (gr && gr.groups) || []; } catch (e) { }
   }
+
   function deviceRow(d, prefix) {
     const online = d.online;
     const usbBlocked = Boolean(d.usb_blocked);
@@ -1326,6 +1414,8 @@
         '<span class="mono" style="font-size:11px;color:#64748b;">' + (d.last_event_at ? ago(d.last_event_at) : '') + '</span>' +
         '</div>';
     }
+
+    // Hardware Health & Disk Space Alert Badge (Zero-CPU telemetry sampled every 5 mins)
     const diskFreeGb = Number(d.disk_free_gb || 0);
     const diskTotalGb = Number(d.disk_total_gb || 0);
     const ramTotalGb = Number(d.ram_total_gb || 0);
@@ -1353,6 +1443,8 @@
         '<span class="device-meta-pill mono" dir="ltr" style="' + rClr + 'font-weight:700;" title="استهلاك الذاكرة العشوائية RAM: ' + ramUsedPct + '% من إجمالي ' + ramTotalGb + ' GB' + (uptimeHours > 0 ? (' · مدة تشغيل الويندوز: ' + uptimeHours + ' ساعة') : '') + '">' +
         '🧠 RAM ' + ramUsedPct + '% (' + ramTotalGb + 'G)' + (uptimeHours >= 1 ? (' · ⏱ ' + Math.round(uptimeHours) + 'h') : '') + '</span>';
     }
+
+    // Branch Internet Stability & ISP Monitor Badge (Zero-CPU server-side tracking)
     const netDrops = Number(d.net_drops_today || 0);
     const netDownSecs = Number(d.net_downtime_secs_today || 0);
     const netFirstSeen = Number(d.net_first_seen_at || 0);
@@ -1437,6 +1529,7 @@
         '<button class="btn btn-ghost btn-sm" data-rdpass-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-current-rdpass="' + esc(d.rustdesk_password || '') + '">🔑 كلمة</button> '
         : '<a class="btn btn-ghost btn-sm" href="https://rustdesk.com" target="_blank" rel="noopener" style="text-decoration:none;">⬇ RustDesk</a> ') +
       '<button class="btn btn-ghost btn-sm btn-delete" data-delete-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🗑 حذف</button>';
+
     const verStr = String(d.app_version || '1.0.0').replace(/^v/i, '');
     const targetVer = String(d.latest_client_version || latestClientVersion || '1.2.3').replace(/^v/i, '');
     if (compareSemver(targetVer, latestClientVersion) > 0) latestClientVersion = targetVer;
@@ -1500,6 +1593,7 @@
       '</div>' +
       '</div>';
   }
+
   let lanTableHover = false;
   document.addEventListener('mouseover', (e) => {
     if (e.target.closest && e.target.closest('#view-devices .devices-card-container')) lanTableHover = true;
@@ -1507,6 +1601,7 @@
   document.addEventListener('mouseout', (e) => {
     if (e.target.closest && e.target.closest('#view-devices .devices-card-container')) lanTableHover = false;
   });
+
   function buildDevicesRenderKey(devices, prefix) {
     const grpKey = (groupsCache || []).map((g) => g.id + ':' + g.name).join(',');
     return prefix + '|' + grpKey + '|' + (devices || []).map((d) => [
@@ -1533,6 +1628,7 @@
       (d.denied || []).join(','),
     ].join('\x1f')).join('\n');
   }
+
   function refreshDeviceTimePills(containerId, devices) {
     const box = $(containerId);
     if (!box) return;
@@ -1548,6 +1644,7 @@
       }
     });
   }
+
   let lanDevicesBusy = false;
   let lastLanDevicesSnapshot = [];
   let lastLanRenderKey = '';
@@ -1580,11 +1677,13 @@
       lanDevicesBusy = false;
     }
   }
+
   /* ---------- بحث وفلترة الأجهزة (LAN و Relay) ---------- */
   const deviceFilters = {};
   const FILTER_PILLS = [
     ['all', 'الكل'], ['online', 'متصل'], ['offline', 'غير متصل'], ['blocked', 'مقفول'], ['open', 'مفتوح'], ['usb_locked', 'USB مقفول'], ['low_disk', 'قرص C ممتلئ'], ['unstable_net', 'خط متقطع'], ['outdated', 'يحتاج تحديث'],
   ];
+
   function mountDeviceToolbar(containerId) {
     const box = $(containerId);
     if (!box || $(containerId + 'Toolbar')) return;
@@ -1602,12 +1701,14 @@
       '</div>' +
       '<select class="input dev-group-filter" data-dev-group-filter><option value="">كل المجموعات</option></select>';
     box.parentNode.insertBefore(bar, box);
+
     const nomatch = document.createElement('div');
     nomatch.className = 'empty dev-nomatch';
     nomatch.id = containerId + 'NoMatch';
     nomatch.style.display = 'none';
     nomatch.textContent = 'لا توجد أجهزة مطابقة للبحث أو الفلتر الحالي';
     box.parentNode.insertBefore(nomatch, box.nextSibling);
+
     let t = null;
     bar.querySelector('[data-dev-search]').addEventListener('input', (e) => {
       clearTimeout(t);
@@ -1623,6 +1724,7 @@
       applyDeviceFilter(containerId);
     });
   }
+
   function applyDeviceFilter(containerId) {
     const box = $(containerId);
     const f = deviceFilters[containerId];
@@ -1668,8 +1770,10 @@
     const nm = $(containerId + 'NoMatch');
     if (nm) nm.style.display = cards.length && !visible ? 'block' : 'none';
   }
+
   mountDeviceToolbar('devicesBody');
   mountDeviceToolbar('relayDevicesBody');
+
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-dev-cmd]');
     if (!b) return;
@@ -1709,6 +1813,8 @@
       }
     } catch (err) { toast(err.message || 'فشل إرسال الأمر', 'error'); }
   });
+
+  // معالج الأوامر التفاعلية (إرسال رسالة منبثقة للموظف / تعطيل برنامج بدء تشغيل محدد)
   document.addEventListener('click', async (e) => {
     const pb = e.target.closest('[data-dev-prompt-cmd]');
     if (!pb) return;
@@ -1718,6 +1824,7 @@
     const isRelay = pb.dataset.transport === 'relay';
     const menu = pb.closest('details.power-menu');
     if (menu) menu.open = false;
+
     let fullCmd = '';
     let doneMsg = '';
     if (kind === 'msg') {
@@ -1733,6 +1840,7 @@
     } else {
       return;
     }
+
     try {
       const r = isRelay
         ? await api.sendRelayCommand(devId, fullCmd, currentAdminUser, currentAdminRole)
@@ -1747,6 +1855,7 @@
       toast(err.message || 'فشل إرسال الأمر', 'error');
     }
   });
+
   if ($('optimizeAllLanBtn')) {
     $('optimizeAllLanBtn').addEventListener('click', async () => {
       if (!confirm('تنظيف وتسريع جميع الأجهزة المتصلة على الشبكة المحلية (مسح Temp وPrefetch وكاش DNS)؟')) return;
@@ -1781,9 +1890,11 @@
       else { toast('📢 تم إرسال الرسالة الإدارية الجماعية لكل أجهزة الفروع'); setTimeout(loadRelayDevices, 1200); }
     });
   }
+
   /* ---------- بطاقة المواصفات الكاملة للجهاز (Hardware Inventory) + مراقب ثبات الإنترنت + تصدير Excel ---------- */
   let currentInvDeviceId = '';
   let currentInvTransport = 'relay';
+
   function findCachedDevice(devId, transportHint) {
     const relayHit = (lastRelayDevicesSnapshot || []).find((d) => d && d.device_id === devId);
     const lanHit = (lastLanDevicesSnapshot || []).find((d) => d && d.device_id === devId);
@@ -1793,12 +1904,14 @@
     if (lanHit) return { dev: lanHit, transport: 'lan' };
     return null;
   }
+
   function invCardItem(icon, label, value, mono) {
     return '<div style="padding:10px 12px;border-radius:10px;background:var(--surface-2, rgba(15,23,42,0.05));border:1px solid var(--border);display:flex;flex-direction:column;gap:4px;">' +
       '<span style="font-size:11.5px;color:var(--muted);font-weight:700;">' + icon + ' ' + esc(label) + '</span>' +
       '<strong class="' + (mono ? 'mono' : '') + '" dir="' + (mono ? 'ltr' : 'auto') + '" style="font-size:13px;word-break:break-word;text-align:' + (mono ? 'left' : 'right') + ';">' + esc(value || '—') + '</strong>' +
       '</div>';
   }
+
   function renderHardwareInventoryModal(devId, transportHint) {
     const found = findCachedDevice(devId, transportHint);
     if (!found || !found.dev) {
@@ -1812,6 +1925,7 @@
     const inv = (d.hw_inventory && typeof d.hw_inventory === 'object') ? d.hw_inventory : {};
     const gObj = (groupsCache || []).find((g) => g.id === d.group_id);
     const groupName = gObj ? gObj.name : 'افتراضي';
+
     if ($('hwInvTitle')) {
       $('hwInvTitle').textContent = '📋 بطاقة مواصفات الجهاز وثبات الإنترنت — ' + name;
     }
@@ -1821,6 +1935,7 @@
         : (d.online ? 'متصل الآن' : 'غير متصل');
       $('hwInvUpdatedBadge').className = 'badge ' + (inv.cpu_model ? 'green' : 'amber');
     }
+
     const netDrops = Number(d.net_drops_today || 0);
     const netDownSecs = Number(d.net_downtime_secs_today || 0);
     const netFirstSeen = Number(d.net_first_seen_at || 0);
@@ -1832,12 +1947,14 @@
     const netSummary = netDrops === 0
       ? '🟢 إنترنت مستقر (' + stabPct + '%) — 0 انقطاع اليوم'
       : ('🟠 انقطع ' + netDrops + ' مرات اليوم (إجمالي التوقف: ' + downMins + ' دقيقة · الاستقرار ' + stabPct + '%)');
+
     const diskStr = d.disk_total_gb > 0
       ? ('متاح ' + d.disk_free_gb + ' GB من ' + d.disk_total_gb + ' GB' + (inv.storage_summary ? (' — ' + inv.storage_summary) : ''))
       : (inv.storage_summary || 'اضغط تحديث لسحب تفاصيل الهارد');
     const ramStr = d.ram_total_gb > 0
       ? ((inv.ram_details || (d.ram_total_gb + ' GB')) + ' (المستهلك حالياً: ' + (d.ram_used_pct || 0) + '%)')
       : (inv.ram_details || '—');
+
     if ($('hwInvBody')) {
       $('hwInvBody').innerHTML = [
         invCardItem('🏢', 'اسم الفرع / الموظف (المجموعة)', name + ' (' + groupName + ')', false),
@@ -1853,11 +1970,14 @@
       ].join('');
     }
     if ($('hwInventoryModal')) $('hwInventoryModal').classList.add('show');
+
+    // إذا كان الجهاز متصلاً ولم تُسحب مواصفاته بعد، نرسل طلب السحب تلقائياً
     if (!inv.cpu_model && d.online) {
       const fn = currentInvTransport === 'relay' ? api.sendRelayCommand : api.sendDeviceCommand;
       fn(currentInvDeviceId, 'collect_inventory', currentAdminUser, currentAdminRole).catch(() => { });
     }
   }
+
   async function exportAllDevicesInventoryCsv() {
     await ensureGroupsCache();
     let lan = lastLanDevicesSnapshot || [];
@@ -1871,6 +1991,7 @@
         relay = Array.isArray(r) ? r : ((r && r.devices) || []);
       }
     } catch (_) { }
+
     const mergedMap = new Map();
     lan.forEach((d) => { if (d && d.device_id) mergedMap.set(d.device_id, Object.assign({}, d, { _src: 'LAN' })); });
     relay.forEach((d) => {
@@ -1885,11 +2006,13 @@
         mergedMap.set(d.device_id, Object.assign({}, d, { _src: 'Relay' }));
       }
     });
+
     const list = Array.from(mergedMap.values());
     if (!list.length) {
       toast('لا توجد أجهزة لتصدير جردها حالياً', 'error');
       return;
     }
+
     const headers = [
       'الفرع / اسم الجهاز',
       'المجموعة',
@@ -1923,6 +2046,7 @@
       'حالة الإنترنت',
       'حالة منافذ USB',
     ].map(csvCell).join(',');
+
     const rows = list.map((d) => {
       const inv = (d.hw_inventory && typeof d.hw_inventory === 'object') ? d.hw_inventory : {};
       const gObj = (groupsCache || []).find((g) => g.id === d.group_id);
@@ -1963,14 +2087,17 @@
         d.usb_blocked ? 'USB مقفول' : 'USB مفتوح',
       ].map(csvCell).join(',');
     });
+
     const dayStr = new Date().toISOString().slice(0, 10);
     await saveDownloadText('\uFEFF' + [headers].concat(rows).join('\r\n'), 'IT-ELKHAWGA-Hardware-Inventory-' + dayStr + '.csv', 'text/csv;charset=utf-8');
   }
+
   document.addEventListener('click', (e) => {
     const invBtn = e.target.closest('[data-open-inventory]');
     if (!invBtn) return;
     renderHardwareInventoryModal(invBtn.dataset.openInventory, invBtn.dataset.transport || '');
   });
+
   if ($('hwInvCloseBtn')) {
     $('hwInvCloseBtn').addEventListener('click', () => $('hwInventoryModal').classList.remove('show'));
   }
@@ -2004,10 +2131,14 @@
   ['exportLanInventoryCsvBtn', 'exportRelayInventoryCsvBtn', 'hwInvExportAllCsvBtn'].forEach((btnId) => {
     if ($(btnId)) $(btnId).addEventListener('click', exportAllDevicesInventoryCsv);
   });
+
+  // إغلاق قائمة الطاقة عند الضغط خارجها
   document.addEventListener('click', (e) => {
     document.querySelectorAll('details.power-menu[open]').forEach((m) => { if (!m.contains(e.target)) m.open = false; });
   });
+
   if ($('refreshLanBtn')) $('refreshLanBtn').addEventListener('click', loadDevices);
+
   $('blockAllBtn').addEventListener('click', async () => {
     const r = await api.sendDeviceCommand('*', 'block', currentAdminUser, currentAdminRole);
     if (r && r.success === false) toast(r.error || 'فشل إرسال الأمر', 'error');
@@ -2026,6 +2157,8 @@
       else toast('تم إرسال أمر التحديث الصامت لكل الأجهزة المتصلة');
     });
   }
+
+  // نفس الإجراءات الجماعية لأجهزة الـ Relay (خارج الشبكة المحلية)
   [['relayBlockAllBtn', 'block', 'قفل كل أجهزة الـ Relay؟', 'تم إرسال أمر القفل لكل أجهزة الـ Relay'],
   ['relayUnblockAllBtn', 'unblock', 'فتح الإنترنت لكل أجهزة الـ Relay؟', 'تم إرسال أمر الفتح لكل أجهزة الـ Relay'],
   ['relayUpdateAllBtn', 'update_client', 'إرسال وتثبيت أحدث نسخة من الكلاينت بصمت لكل أجهزة الـ Relay؟', 'تم إرسال أمر التحديث الصامت لكل أجهزة الـ Relay']]
@@ -2040,6 +2173,7 @@
         } catch (err) { toast(err.message || 'فشل إرسال الأمر', 'error'); }
       });
     });
+
   /* ---------- Relay ---------- */
   let cachedOssInfo = null;
   async function loadRustdeskOssStatus() {
@@ -2079,6 +2213,7 @@
       }
     } catch (_) { }
   }
+
   async function loadRelayConfig() {
     if (!api.getRelayConfig) return;
     try {
@@ -2100,6 +2235,7 @@
     } catch (e) { /* ignore */ }
     await loadRustdeskOssStatus();
   }
+
   if ($('applyLocalRdOssBtn')) {
     $('applyLocalRdOssBtn').addEventListener('click', async () => {
       if (!cachedOssInfo || !cachedOssInfo.public_key) await loadRustdeskOssStatus();
@@ -2128,6 +2264,7 @@
       }
     });
   }
+
   if ($('clearRdOssBtn')) {
     $('clearRdOssBtn').addEventListener('click', async () => {
       $('rdServerInput').value = '';
@@ -2148,6 +2285,7 @@
       }
     });
   }
+
   $('saveRelayBtn').addEventListener('click', async () => {
     const url = $('relayUrlInput').value.trim();
     const key = $('relayKeyInput').value.trim();
@@ -2165,6 +2303,7 @@
     if (r.success) { toast('تم حفظ إعدادات الـ Relay ومزامنتها'); await loadRelayConfig(); await loadRelayDevices(); }
     else toast(r.error || 'فشل الحفظ', 'error');
   });
+
   $('genPairBtn').addEventListener('click', async () => {
     const label = $('pairLabelInput').value.trim();
     try {
@@ -2175,6 +2314,7 @@
       toast('تم إنشاء رمز الربط');
     } catch (e) { toast(e.message || 'فشل إنشاء الرمز', 'error'); }
   });
+
   let relayTableHover = false;
   const isCoarseTouch = Boolean(window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches);
   document.addEventListener('mouseover', (e) => {
@@ -2185,6 +2325,7 @@
     if (isCoarseTouch) return;
     if (e.target.closest && e.target.closest('#view-relay .devices-card-container')) relayTableHover = false;
   });
+
   let relayDevicesBusy = false;
   let lastRelayDevicesSnapshot = [];
   let lastRelayRenderKey = '';
@@ -2223,6 +2364,7 @@
       relayDevicesBusy = false;
     }
   }
+
   document.addEventListener('change', async (e) => {
     const sel = e.target.closest('[data-dev-group]');
     if (!sel) return;
@@ -2235,6 +2377,7 @@
       } else toast((r && r.error) || 'فشل التعيين', 'error');
     } catch (err) { toast(err.message || 'فشل التعيين', 'error'); }
   });
+
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-relay-cmd]');
     if (!b) return;
@@ -2242,11 +2385,13 @@
     if (r && r.success) toast('تم إرسال الأمر للـ Relay');
     else toast((r && r.error) || 'فشل إرسال الأمر', 'error');
   });
+
   const SEV_COLOR = { low: '#64748b', medium: '#a16207', high: '#b91c1c', critical: '#7f1d1d' };
   const SEV_BG = { low: 'rgba(100,116,139,.12)', medium: 'rgba(199,154,43,.14)', high: 'rgba(220,38,38,.12)', critical: 'rgba(127,29,29,.18)' };
   const TYPE_LABEL = { tamper: 'تلاعب', exfil: 'سرقة بيانات / رفع ملفات', usb: 'USB', auth_fail: 'فشل مصادقة', bypass: 'تجاوز' };
   const alertShotCache = {};
   const alertCamCache = {};
+
   function parseAlertMeta(raw) {
     if (!raw) return null;
     if (typeof raw === 'object') return raw;
@@ -2255,7 +2400,9 @@
     }
     return null;
   }
+
   let lastLoadedAlerts = [];
+
   async function loadAlerts() {
     if (!api.getRelayAlerts) return;
     const type = $('alertFilter').value;
@@ -2275,6 +2422,7 @@
     lastLoadedAlerts = alerts;
     renderFilteredAlerts();
   }
+
   function renderFilteredAlerts() {
     const q = (($('alertSearchInput') && $('alertSearchInput').value) || '').trim().toLowerCase();
     const sevFilter = ($('alertSeverityFilter') && $('alertSeverityFilter').value) || '';
@@ -2284,6 +2432,7 @@
     if ($('alertsStatUnacked')) $('alertsStatUnacked').textContent = unackedTotal + ' غير مقرّة';
     if ($('alertsStatExfil')) $('alertsStatExfil').textContent = exfilCount + ' رفع ملفات';
     if ($('alertsStatTamper')) $('alertsStatTamper').textContent = tamperCount + ' تلاعب / مصادقة';
+
     const alerts = lastLoadedAlerts.filter((a) => {
       if (sevFilter && (a.severity || 'medium') !== sevFilter) return false;
       if (q) {
@@ -2303,6 +2452,7 @@
       }
       return true;
     });
+
     if (!alerts.length) {
       $('alertsList').innerHTML = '<div class="empty">لا توجد تنبيهات مطابقة.</div>';
       return;
@@ -2385,6 +2535,7 @@
         '</div>';
     }).join('');
   }
+
   document.addEventListener('click', async (e) => {
     const cam = e.target.closest('[data-alert-cam]');
     if (cam) {
@@ -2471,6 +2622,7 @@
       loadAudit();
     } catch (err) { toast(err.message || 'فشل', 'error'); }
   });
+
   $('refreshAlertsBtn').addEventListener('click', loadAlerts);
   $('alertFilter').addEventListener('change', loadAlerts);
   $('alertAckFilter').addEventListener('change', loadAlerts);
@@ -2518,6 +2670,7 @@
       await saveDownloadText([header].concat(rows).join('\r\n'), 'IT-ELKHAWGA-Alerts-' + d + '.csv', 'text/csv;charset=utf-8');
     });
   }
+
   async function loadAudit() {
     if (!api.getAuditLog) return;
     let entries = [];
@@ -2535,6 +2688,7 @@
     }).join('');
   }
   $('refreshAuditBtn').addEventListener('click', loadAudit);
+
   let screenTimer = null;
   let streamRenewTimer = null;
   let currentScreenDevice = null;
@@ -2573,6 +2727,7 @@
       if (e.target.id === 'ipadRustdeskModal') $('ipadRustdeskModal').classList.remove('show');
     });
   }
+
   function updateLiveToggleUi() {
     const btn = $('screenLiveToggleBtn');
     if (btn) {
@@ -2777,6 +2932,7 @@
       }
     });
   }
+
   function startRelayTimer() {
     stopRelayTimer();
     relayTimer = setInterval(() => {
@@ -2786,6 +2942,7 @@
   function stopRelayTimer() {
     if (relayTimer) { clearInterval(relayTimer); relayTimer = null; }
   }
+
   /* ---------- Dashboard KPI details ---------- */
   const KPI_TITLES = {
     users: 'المستخدمون (أجهزة Relay)',
@@ -2796,6 +2953,7 @@
     lan: 'أجهزة الشبكة المحلية',
     relay: 'أجهزة متصلة عبر Relay'
   };
+
   function describeCommandTypeAr(cmd) {
     const s = String(cmd || '').trim();
     if (s === 'update_client') return '⬆️ تحديث برنامج الكلاينت';
@@ -2820,6 +2978,7 @@
     if (s.startsWith('msg:')) return '📢 رسالة إدارية: ' + s.slice(4, 48);
     return s || 'أمر إداري';
   }
+
   async function cancelPendingOrders(targetDeviceId) {
     try {
       await api.sendRelayCommand(targetDeviceId, 'clear_pending', currentAdminUser, currentAdminRole);
@@ -2830,11 +2989,13 @@
       toast('تعذر إلغاء الأمر: ' + (e.message || e), 'error');
     }
   }
+
   async function openKpi(key) {
     $('kpiModalTitle').textContent = KPI_TITLES[key] || 'التفاصيل';
     const body = $('kpiModalBody');
     body.innerHTML = '<div class="empty">جارٍ التحميل...</div>';
     $('kpiModal').classList.add('show');
+
     let html = '';
     try {
       if (key === 'users' || key === 'relay' || key === 'engagement') {
@@ -2861,6 +3022,7 @@
           (Array.isArray(statsObj.pending_items) && statsObj.pending_items) ||
           [];
         if (!items.length) {
+          // Fallback: check devices with pending_command from getRelayDevices
           try {
             const devRes = await api.getRelayDevices();
             const devList = Array.isArray(devRes) ? devRes : ((devRes && devRes.devices) || []);
@@ -2878,11 +3040,13 @@
         }
         const n = items.length || (statsObj.orders ? Number(statsObj.orders.value || 0) : 0);
         const offlinePendingCount = items.filter((it) => !it.online).length;
+
         html =
           '<div class="list-item" style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.22);margin-bottom:10px;">' +
           '<span>إجمالي الطلبات والأوامر النشطة في الطابور</span>' +
           '<b style="font-size:15px;color:#60a5fa;">' + n + '</b>' +
           '</div>';
+
         if (items.length > 0) {
           html +=
             '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">' +
@@ -2941,6 +3105,7 @@
     }
     body.innerHTML = html || '<div class="empty">لا توجد تفاصيل</div>';
   }
+
   document.addEventListener('click', (e) => {
     const cancelBtn = e.target.closest('[data-cancel-pending]');
     if (cancelBtn) {
@@ -2965,6 +3130,7 @@
   $('kpiModal').addEventListener('click', (e) => {
     if (e.target.id === 'kpiModal') $('kpiModal').classList.remove('show');
   });
+
   /* ---------- Dashboard KPIs ---------- */
   function kpiNumber(n) {
     const v = Number(n || 0);
@@ -2991,11 +3157,14 @@
     if (stats.orders && $('kpiOrders')) { $('kpiOrders').textContent = kpiNumber(stats.orders.value); setBadge('kpiOrdersBadge', stats.orders.growth); }
     if (stats.engagement && $('kpiEngagement')) { $('kpiEngagement').textContent = kpiNumber(stats.engagement.value) + '%'; setBadge('kpiEngagementBadge', stats.engagement.growth); }
   }
+
   /* ---------- Groups ---------- */
   const collapsedGroups = new Set();
+
   function linesToArr(v) {
     return v.split('\n').map((x) => x.trim()).filter(Boolean);
   }
+
   function mergeGroupDevices(lanList, relayList) {
     const byId = new Map();
     (Array.isArray(lanList) ? lanList : []).forEach((d) => {
@@ -3014,6 +3183,7 @@
     });
     return Array.from(byId.values());
   }
+
   function groupCard(g, groupDevices, otherDevices) {
     const allowed = (g.allowed || []).join('\n');
     const blocked = (g.blocked || []).join('\n');
@@ -3097,6 +3267,7 @@
       '</div>' +
       '</div>';
   }
+
   async function loadGroups() {
     if (!api.getRelayGroups) return;
     let lan = [];
@@ -3132,6 +3303,7 @@
       : '<div class="empty">' + (groupsCache.length ? 'لا توجد مجموعات مطابقة للبحث.' : 'لا توجد مجموعات بعد. أنشئ مجموعة وابدأ بتعيين الأجهزة إليها.') + '</div>';
   }
   if ($('groupsSearchInput')) $('groupsSearchInput').addEventListener('input', loadGroups);
+
   $('createGroupBtn').addEventListener('click', async () => {
     const name = $('newGroupName').value.trim();
     if (!name) { toast('اكتب اسم المجموعة', 'error'); return; }
@@ -3147,6 +3319,7 @@
       toast('تم إنشاء المجموعة');
     } catch (e) { toast(e.message || 'فشل الإنشاء', 'error'); }
   });
+
   document.addEventListener('click', async (e) => {
     const togGrpDev = e.target.closest('[data-toggle-group-devices]');
     const grpHdr = !togGrpDev && !e.target.closest('input, select, button, label, a')
@@ -3441,6 +3614,7 @@
       return;
     }
   });
+
   document.querySelectorAll('#syncPolicyBtn, #syncPolicyBtn2').forEach((b) => {
     b.addEventListener('click', async () => {
       try {
@@ -3450,9 +3624,11 @@
       } catch (e) { toast(e.message || 'فشلت المزامنة', 'error'); }
     });
   });
+
   document.querySelectorAll('#refreshRelayBtn, #refreshRelayBtn2').forEach((b) => {
     b.addEventListener('click', loadRelayDevices);
   });
+
   function selectView(viewName) {
     const item = document.querySelector('.nav-item[data-view="' + viewName + '"]');
     if (item) item.click();
@@ -3465,6 +3641,7 @@
     const h = location.hash.replace('#', '');
     setTimeout(() => selectView(h), 150);
   }
+
   /* ---------- محاولات فتح مواقع محظورة ----------
    * كل جهاز (LAN أو Relay) يرسل مع كل poll قائمة `denied` بالمواقع التي رفضها البروكسي.
    * هنا نجمعها من كل الأجهزة، ونحفظ وقت أول رصد لكل (جهاز + موقع) في localStorage. */
@@ -3474,6 +3651,7 @@
   let baTimer = null;
   let baItems = {};
   try { baItems = JSON.parse(localStorage.getItem(BA_STORE_KEY) || '{}') || {}; } catch (e) { baItems = {}; }
+
   function baReadTs() { return Number(localStorage.getItem(BA_READ_KEY) || 0); }
   function baSave() {
     const keys = Object.keys(baItems);
@@ -3488,6 +3666,7 @@
     return today ? d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
       : d.toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
+
   function renderBlockedAttempts() {
     const unread = Object.values(baItems).filter((a) => a.first > baReadTs()).length;
     const badge = $('blockedAttemptsBadge');
@@ -3512,6 +3691,7 @@
       '</tr>').join('');
     $('blockedAttemptsEmpty').style.display = rows.length ? 'none' : 'block';
   }
+
   function baIngest(devices, source) {
     const now = Date.now();
     let changed = false;
@@ -3520,6 +3700,7 @@
       const id = d.device_id || d.hostname || d.ip || '?';
       const name = d.label || d.hostname || d.device_id || 'جهاز غير معروف';
       denied.forEach((host) => {
+        // المفتاح بدون نوع الاتصال: نفس الجهاز لو ظهر عبر LAN و Relay يتسجل مرة واحدة.
         const key = id + '|' + host;
         const cur = baItems[key];
         if (!cur) {
@@ -3535,8 +3716,12 @@
     });
     return changed;
   }
+
+  // آخر قائمة أجهزة مدمجة (LAN + Relay) — يستخدمها الشريط العلوي ومؤشرات الرئيسية.
   let liveDevices = [];
+
   function renderLiveStats() {
+    // نفس الجهاز قد يظهر عبر LAN و Relay؛ نعدّه مرة واحدة.
     const seen = {};
     liveDevices.forEach((d) => {
       const id = d.device_id || d.hostname || d.ip;
@@ -3551,6 +3736,7 @@
     if ($('tbBlocked')) $('tbBlocked').textContent = blocked;
     if (typeof renderDashRings === 'function') renderDashRings(list.length, online, blocked);
   }
+
   let baBusy = false;
   let baTickCount = 0;
   async function pollBlockedAttempts() {
@@ -3586,6 +3772,8 @@
       baBusy = false;
     }
   }
+
+  // زر التنبيهات في الشريط العلوي يعكس عدّاد التنبيهات في القائمة الجانبية.
   (function initTopbarAlerts() {
     const src = $('navAlertCount');
     const dst = $('tbAlerts');
@@ -3603,6 +3791,7 @@
       if (nav) nav.click();
     });
   })();
+
   function startBlockedAttempts() {
     stopBlockedAttempts();
     pollBlockedAttempts();
@@ -3613,6 +3802,7 @@
   function stopBlockedAttempts() {
     if (baTimer) { clearInterval(baTimer); baTimer = null; }
   }
+
   (function initBlockedAttemptsUi() {
     const btn = $('blockedAttemptsBtn');
     const panel = $('blockedAttemptsPanel');
@@ -3651,6 +3841,7 @@
     });
     renderBlockedAttempts();
   })();
+
   /* ---------- Server File Archive (Scalable Calendar, Gallery & Lightbox) ---------- */
   let archiveFilesCache = [];
   let archiveDailyIndex = [];
@@ -3663,6 +3854,7 @@
   let archLbIndex = -1;
   let archLbZoomed = false;
   let archSearchTimer = null;
+
   function formatArchiveBytes(n) {
     const b = Number(n || 0);
     if (!b) return '—';
@@ -3670,6 +3862,7 @@
     if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
     return b + ' B';
   }
+
   function classifyArchiveExt(fileName) {
     const lower = String(fileName || '').toLowerCase();
     const dot = lower.lastIndexOf('.');
@@ -3679,11 +3872,13 @@
     if (['zip', 'rar', '7z', 'tar', 'gz', 'iso'].includes(ext)) return 'archives';
     return 'other';
   }
+
   function getFileExtUpper(fileName) {
     const s = String(fileName || '').trim();
     const dot = s.lastIndexOf('.');
     return dot >= 0 ? s.slice(dot + 1).toUpperCase().slice(0, 6) : 'FILE';
   }
+
   function formatArchiveExactDate(ts) {
     if (!ts) return { date: '—', time: '' };
     const d = new Date(Number(ts));
@@ -3694,21 +3889,25 @@
     const time = d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
     return { date: yyyy + '/' + mm + '/' + dd, time };
   }
+
   function toLocalYmd(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
+
   function formatDayTitleAr(ymd) {
     const parts = String(ymd || '').split('-').map(Number);
     if (parts.length !== 3 || !parts[0]) return ymd;
     const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     return d.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   }
+
   function formatMonthTitleAr(ym) {
     const parts = String(ym || '').split('-').map(Number);
     if (parts.length < 2 || !parts[0]) return ym;
     const d = new Date(parts[0], parts[1] - 1, 1, 12, 0, 0);
     return d.toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
   }
+
   function buildArchiveFileUrl(fileId, inline) {
     const base = serverHttpBase + '/api/uploads/' + encodeURIComponent(fileId || '');
     const params = [];
@@ -3716,10 +3915,12 @@
     if (authToken) params.push('token=' + encodeURIComponent(authToken));
     return params.length ? (base + '?' + params.join('&')) : base;
   }
+
   function computeArchiveTimeBounds() {
     const preset = ($('archiveDateFilter') && $('archiveDateFilter').value) || '';
     const dFrom = (($('archiveDateFrom') && $('archiveDateFrom').value) || '').trim();
     const dTo = (($('archiveDateTo') && $('archiveDateTo').value) || '').trim();
+
     if (dFrom || dTo) {
       const startYmd = dFrom || dTo;
       const endYmd = dTo || dFrom;
@@ -3729,6 +3930,7 @@
       const toMs = ep.length === 3 ? new Date(ep[0], ep[1] - 1, ep[2], 23, 59, 59, 999).getTime() : 0;
       return { fromMs, toMs, singleDay: startYmd === endYmd ? startYmd : '' };
     }
+
     const now = new Date();
     if (preset === 'today' || preset === '1') {
       const s = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
@@ -3747,6 +3949,7 @@
     }
     return { fromMs: 0, toMs: 0, singleDay: '' };
   }
+
   function buildArchiveQueryObject(overridePageSize) {
     const bounds = computeArchiveTimeBounds();
     const pageSize = overridePageSize || (parseInt(($('archPageSizeSelect') && $('archPageSizeSelect').value) || '60', 10) || 60);
@@ -3762,6 +3965,7 @@
       tzOffsetMins: new Date().getTimezoneOffset(),
     };
   }
+
   function hasActiveArchiveFilters() {
     return Boolean(
       (($('archiveDateFilter') && $('archiveDateFilter').value) || '') ||
@@ -3773,6 +3977,7 @@
       ((($('archiveSearchInput') && $('archiveSearchInput').value) || '').trim())
     );
   }
+
   function syncArchiveViewTabsUi() {
     const tabsWrap = $('archiveViewTabs');
     if (tabsWrap) {
@@ -3786,6 +3991,7 @@
     if ($('archiveGalleryPane')) $('archiveGalleryPane').style.display = archiveViewMode === 'gallery' ? 'grid' : 'none';
     if ($('archiveTablePane')) $('archiveTablePane').style.display = archiveViewMode === 'table' ? 'block' : 'none';
   }
+
   function renderArchiveDaysPane() {
     const pane = $('archiveDaysPane');
     if (!pane) return;
@@ -3800,6 +4006,7 @@
       if (!byMonth[ym]) { byMonth[ym] = []; monthOrder.push(ym); }
       byMonth[ym].push(d);
     });
+
     pane.innerHTML = monthOrder.map((ym) => {
       const days = byMonth[ym];
       const mTotal = days.reduce((s, x) => s + Number(x.total || 0), 0);
@@ -3833,15 +4040,19 @@
         '</div></div>';
     }).join('');
   }
+
   function renderArchiveFiles() {
     const body = $('archiveTableBody');
     const gallery = $('archiveGalleryPane');
     const empty = $('archiveEmpty');
     if (!body || !empty || !gallery) return;
+
     syncArchiveViewTabsUi();
+
     const isLocalHost = Boolean(window.__TAURI__ && window.__TAURI__.core)
       || location.hostname === '127.0.0.1'
       || location.hostname === 'localhost';
+
     const sum = archiveSummary || {
       total_files: archiveFilesCache.length,
       total_bytes: 0,
@@ -3852,6 +4063,7 @@
       top_device: '—',
       top_device_count: 0,
     };
+
     if ($('dlpKpiTotal')) $('dlpKpiTotal').textContent = Number(sum.total_files || 0).toLocaleString('en-US');
     if ($('dlpKpiSize')) $('dlpKpiSize').textContent = formatArchiveBytes(sum.total_bytes);
     if ($('dlpKpiSensitive')) $('dlpKpiSensitive').textContent = Number(sum.sensitive_count || 0).toLocaleString('en-US');
@@ -3863,14 +4075,17 @@
       $('archiveStatsText').textContent =
         (sum.total_files || 0) + ' ملف (' + (sum.images_count || 0) + ' صورة · ' + (sum.whatsapp_count || 0) + ' واتساب · ' + formatArchiveBytes(sum.total_bytes) + ')';
     }
+
     if ($('archiveDeviceFilter') && document.activeElement !== $('archiveDeviceFilter')) {
       const curDev = $('archiveDeviceFilter').value || '';
       $('archiveDeviceFilter').innerHTML = '<option value="">كل الأجهزة (' + archiveDevicesList.length + ')</option>' +
         archiveDevicesList.map((d) => '<option value="' + esc(d.name) + '"' + (d.name === curDev ? ' selected' : '') + '>' + esc(d.name) + ' (' + d.count + ')</option>').join('');
     }
+
     if ($('archiveResetFiltersBtn')) {
       $('archiveResetFiltersBtn').style.display = hasActiveArchiveFilters() ? '' : 'none';
     }
+
     const bounds = computeArchiveTimeBounds();
     const dayBanner = $('archiveActiveDayBanner');
     if (dayBanner) {
@@ -3883,7 +4098,9 @@
         dayBanner.style.display = 'none';
       }
     }
+
     renderArchiveDaysPane();
+
     const pageSize = parseInt(($('archPageSizeSelect') && $('archPageSizeSelect').value) || '60', 10) || 60;
     const fromIdx = archiveTotalMatching ? ((archiveCurPage - 1) * pageSize + 1) : 0;
     const toIdx = Math.min(archiveTotalMatching, fromIdx + archiveFilesCache.length - 1);
@@ -3894,6 +4111,7 @@
           ? ('عرض ' + fromIdx + '–' + toIdx + ' من أصل ' + archiveTotalMatching.toLocaleString('en-US') + ' ملف مطابق')
           : '0 ملف مطابق');
     }
+
     const pagBar = $('archivePaginationBar');
     if (pagBar) {
       const showPag = archiveViewMode !== 'days' && archiveTotalMatching > 0;
@@ -3904,10 +4122,12 @@
       if ($('archPageNext')) $('archPageNext').disabled = archiveCurPage >= archiveTotalPages;
       if ($('archPageLast')) $('archPageLast').disabled = archiveCurPage >= archiveTotalPages;
     }
+
     if (archiveViewMode === 'days') {
       empty.style.display = 'none';
       return;
     }
+
     if (!archiveFilesCache.length) {
       body.innerHTML = '';
       gallery.innerHTML = '';
@@ -3915,6 +4135,8 @@
       return;
     }
     empty.style.display = 'none';
+
+    // Render Photo Gallery Grid
     gallery.innerHTML = archiveFilesCache.map((f, idx) => {
       const cat = classifyArchiveExt(f.file_name);
       const isImg = cat === 'images';
@@ -3953,6 +4175,8 @@
         '</div>' +
         '</div>';
     }).join('');
+
+    // Render Detailed Table
     body.innerHTML = archiveFilesCache.map((f, idx) => {
       const cat = classifyArchiveExt(f.file_name);
       const isImg = cat === 'images';
@@ -4000,6 +4224,7 @@
         '</tr>';
     }).join('');
   }
+
   function openArchiveLightbox(idx) {
     if (idx < 0 || idx >= archiveFilesCache.length) return;
     archLbIndex = idx;
@@ -4012,6 +4237,7 @@
     const ext = getFileExtUpper(f.file_name);
     const inlineUrl = buildArchiveFileUrl(f.file_id, true);
     const dlUrl = buildArchiveFileUrl(f.file_id, false);
+
     if ($('archLbTitle')) $('archLbTitle').textContent = f.file_name || 'ملف مؤرشف';
     if ($('archLbMeta')) {
       const parts = [
@@ -4036,6 +4262,7 @@
       dlBtn.dataset.downloadUpload = f.file_id || '';
       dlBtn.dataset.fileName = f.file_name || 'file';
     }
+
     const stage = $('archLbStage');
     if (stage) {
       if (cat === 'images') {
@@ -4055,6 +4282,7 @@
     modal.style.display = 'flex';
     modal.classList.add('show');
   }
+
   function closeArchiveLightbox() {
     const modal = $('archiveLightboxModal');
     if (!modal) return;
@@ -4063,6 +4291,7 @@
     if ($('archLbStage')) $('archLbStage').innerHTML = '';
     archLbIndex = -1;
   }
+
   function toggleArchiveLightboxZoom() {
     const img = $('archLbImg');
     if (!img) return;
@@ -4081,6 +4310,7 @@
       if ($('archLbZoomBtn')) $('archLbZoomBtn').textContent = '🔍 تكبير';
     }
   }
+
   function updateArchiveDiskBadge(freeBytes, totalBytes) {
     const badge = $('archiveDiskSpaceBadge');
     if (!badge) return;
@@ -4098,6 +4328,7 @@
     else if (free < 15 * 1024 * 1024 * 1024) badge.className = 'badge gold';
     else badge.className = 'badge green';
   }
+
   let archiveBusy = false;
   async function loadArchiveFiles(resetPage) {
     if (!api.getUploadedFiles || archiveBusy) return;
@@ -4112,6 +4343,7 @@
       archiveTotalMatching = (r && typeof r.total_matching === 'number') ? r.total_matching : archiveFilesCache.length;
       archiveTotalPages = (r && r.total_pages) ? r.total_pages : 1;
       archiveCurPage = (r && r.page) ? r.page : archiveCurPage;
+
       if (r && r.archive_root) {
         if ($('archiveRootPath')) $('archiveRootPath').textContent = r.archive_root;
         if ($('archiveDirInput') && document.activeElement !== $('archiveDirInput')) {
@@ -4135,6 +4367,7 @@
     }
     renderArchiveFiles();
   }
+
   async function fetchFilteredArchiveForExport() {
     try {
       const r = await api.getUploadedFiles(buildArchiveQueryObject(5000));
@@ -4143,6 +4376,7 @@
       return archiveFilesCache;
     }
   }
+
   if ($('toggleArchivePathBtn')) {
     $('toggleArchivePathBtn').addEventListener('click', () => {
       const card = $('archiveStorageCard');
@@ -4205,6 +4439,7 @@
       applyArchiveDirChange('');
     });
   }
+
   if ($('archiveViewTabs')) {
     $('archiveViewTabs').addEventListener('click', (e) => {
       const b = e.target.closest('[data-archive-view]');
@@ -4214,6 +4449,7 @@
       renderArchiveFiles();
     });
   }
+
   if ($('refreshArchiveBtn')) $('refreshArchiveBtn').addEventListener('click', () => loadArchiveFiles(false));
   if ($('archiveChannelFilter')) $('archiveChannelFilter').addEventListener('change', () => loadArchiveFiles(true));
   if ($('archiveDateFilter')) {
@@ -4282,6 +4518,7 @@
   if ($('archPagePrev')) $('archPagePrev').addEventListener('click', () => { if (archiveCurPage > 1) { archiveCurPage--; loadArchiveFiles(false); } });
   if ($('archPageNext')) $('archPageNext').addEventListener('click', () => { if (archiveCurPage < archiveTotalPages) { archiveCurPage++; loadArchiveFiles(false); } });
   if ($('archPageLast')) $('archPageLast').addEventListener('click', () => { if (archiveCurPage < archiveTotalPages) { archiveCurPage = archiveTotalPages; loadArchiveFiles(false); } });
+
   if ($('archLbClose')) $('archLbClose').addEventListener('click', closeArchiveLightbox);
   if ($('archLbPrev')) $('archLbPrev').addEventListener('click', () => { if (archLbIndex > 0) openArchiveLightbox(archLbIndex - 1); });
   if ($('archLbNext')) $('archLbNext').addEventListener('click', () => { if (archLbIndex < archiveFilesCache.length - 1) openArchiveLightbox(archLbIndex + 1); });
@@ -4299,6 +4536,7 @@
     else if (e.key === 'ArrowLeft' && archLbIndex < archiveFilesCache.length - 1) openArchiveLightbox(archLbIndex + 1);
     else if (e.key === 'ArrowRight' && archLbIndex > 0) openArchiveLightbox(archLbIndex - 1);
   });
+
   document.addEventListener('click', (e) => {
     const dayBtn = e.target.closest('[data-jump-archive-day]');
     if (dayBtn) {
@@ -4319,6 +4557,7 @@
       if (!isNaN(idx)) openArchiveLightbox(idx);
     }
   });
+
   if ($('exportDlpCsvBtn')) {
     $('exportDlpCsvBtn').addEventListener('click', async () => {
       const list = await fetchFilteredArchiveForExport();
@@ -4414,6 +4653,7 @@
       if (!r || r.success === false) toast((r && r.error) || 'تعذر فتح موقع الملف', 'error');
     } catch (err) { toast(err.message || 'تعذر فتح موقع الملف', 'error'); }
   });
+
   let connTimer = null;
   let connBusy = false;
   async function refreshServerConnectionPill(manualClick) {
@@ -4431,6 +4671,7 @@
       const isHost = Boolean(info && info.is_host_server);
       const lanOk = Boolean(info && Number(info.lan_port || info.port || 0) > 0);
       const pingMs = Number(info && info.relay_latency_ms) || rtt;
+
       if (relayOk) {
         pill.className = 'live-pill srv-conn ok';
         txt.textContent = isHost ? 'السيرفر الرئيسي متصل' : ('متصل بالسيرفر · ' + pingMs + 'ms');
@@ -4461,11 +4702,13 @@
   if ($('adminServerConnPill')) {
     $('adminServerConnPill').addEventListener('click', () => refreshServerConnectionPill(true));
   }
+
   /* ---------- WhatsApp Bot Center ---------- */
   let waBotPollTimer = null;
   let waBotDirty = false;
   let waBotLoadedOnce = false;
   let waBotLastState = 'disconnected';
+
   async function callWaBotApi(shimName, rpcCmd, rpcArgs) {
     if (api && typeof api[shimName] === 'function') {
       if (shimName === 'saveWaBotConfig') return api.saveWaBotConfig(rpcArgs && rpcArgs.config);
@@ -4487,6 +4730,7 @@
     if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
     return data.result;
   }
+
   function updateWaBotFeatureCountBadge() {
     const boxes = Array.from(document.querySelectorAll('input[data-wa-feat]'));
     const active = boxes.filter((b) => b.checked).length;
@@ -4496,6 +4740,7 @@
       badge.className = 'badge ' + (active > 0 ? 'green' : 'gray');
     }
   }
+
   function collectWaBotConfigFromUi() {
     const features = {};
     document.querySelectorAll('input[data-wa-feat]').forEach((el) => {
@@ -4510,6 +4755,7 @@
       features,
     };
   }
+
   function renderWaBotStatus(st, forceSyncForm) {
     if (!st || (!st.ok && !st.success)) return;
     const state = st.state || 'disconnected';
@@ -4524,6 +4770,7 @@
     const testBtn = $('waBotTestBtn');
     const pauseBtn = $('waBotPauseBtn');
     const logoutBtn = $('waBotLogoutBtn');
+
     if (navBadge) {
       if (state === 'connected') {
         navBadge.style.display = '';
@@ -4539,6 +4786,7 @@
         navBadge.style.display = 'none';
       }
     }
+
     if (badge) {
       if (state === 'connected') {
         badge.className = 'badge green';
@@ -4554,6 +4802,7 @@
         badge.textContent = st.has_saved_session ? '⏸ متوقف مؤقتاً (الجلسة محفوظة)' : '⚪ غير مرتبط';
       }
     }
+
     if (desc) {
       if (state === 'connected') {
         desc.innerHTML = '✅ تم ربط هاتف البوت بنجاح' +
@@ -4567,6 +4816,7 @@
         desc.innerHTML = 'اربط رقم شريحة البوت بمسح رمز <b>QR</b> مرة واحدة فقط، ثم شغّل أو أوقف كل خاصية على حدة بحرية كاملة.';
       }
     }
+
     if (qrBox && qrImg) {
       if (state === 'qr_ready' && st.qr_data_url) {
         qrImg.src = st.qr_data_url;
@@ -4575,6 +4825,7 @@
         qrBox.style.display = 'none';
       }
     }
+
     if (errBanner) {
       if (st.last_error) {
         errBanner.textContent = '⚠ ' + st.last_error;
@@ -4583,6 +4834,7 @@
         errBanner.style.display = 'none';
       }
     }
+
     if (connectBtn) {
       connectBtn.style.display = state === 'connected' ? 'none' : '';
       connectBtn.textContent = st.has_saved_session && state === 'disconnected'
@@ -4592,6 +4844,7 @@
     if (testBtn) testBtn.style.display = state === 'connected' ? '' : 'none';
     if (pauseBtn) pauseBtn.style.display = (state === 'connected' || state === 'connecting' || state === 'qr_ready') ? '' : 'none';
     if (logoutBtn) logoutBtn.style.display = (state === 'connected' || st.has_saved_session) ? '' : 'none';
+
     if ((forceSyncForm || !waBotLoadedOnce || !waBotDirty) && st.config) {
       waBotLoadedOnce = true;
       const cfg = st.config;
@@ -4607,6 +4860,7 @@
       if (forceSyncForm) waBotDirty = false;
       updateWaBotFeatureCountBadge();
     }
+
     const logsEl = $('waBotLogsBox');
     if (logsEl && Array.isArray(st.logs)) {
       logsEl.textContent = st.logs.length
@@ -4614,12 +4868,14 @@
         : 'لا توجد أحداث مسجلة بعد.';
     }
   }
+
   async function loadWaBotStatus(forceSyncForm) {
     try {
       const st = await callWaBotApi('getWaBotStatus', 'get_wa_bot_status', {});
       renderWaBotStatus(st, Boolean(forceSyncForm));
     } catch (_) { }
   }
+
   function startWaBotPoll() {
     stopWaBotPoll();
     waBotPollTimer = setInterval(() => {
@@ -4629,12 +4885,14 @@
       loadWaBotStatus(false);
     }, 2500);
   }
+
   function stopWaBotPoll() {
     if (waBotPollTimer) {
       clearInterval(waBotPollTimer);
       waBotPollTimer = null;
     }
   }
+
   async function saveWaBotSettings(showToastMsg = true) {
     const cfg = collectWaBotConfigFromUi();
     const res = await callWaBotApi('saveWaBotConfig', 'save_wa_bot_config', { config: cfg });
@@ -4647,6 +4905,7 @@
     if (showToastMsg) toast((res && res.error) || 'تعذر حفظ إعدادات البوت', 'error');
     return false;
   }
+
   (function initWaBotUi() {
     document.querySelectorAll('input[data-wa-feat], #waBotEnabledToggle, #waBotRecipientsInput, #waBotMaxMbInput, #waBotCustomAliasesInput').forEach((el) => {
       el.addEventListener('change', () => {
@@ -4657,6 +4916,7 @@
         el.addEventListener('input', () => { waBotDirty = true; });
       }
     });
+
     if ($('waBotSelectAllBtn')) {
       $('waBotSelectAllBtn').addEventListener('click', () => {
         document.querySelectorAll('input[data-wa-feat]').forEach((el) => { el.checked = true; });
@@ -4665,6 +4925,7 @@
         updateWaBotFeatureCountBadge();
       });
     }
+
     if ($('waBotClearAllBtn')) {
       $('waBotClearAllBtn').addEventListener('click', () => {
         document.querySelectorAll('input[data-wa-feat]').forEach((el) => { el.checked = false; });
@@ -4672,6 +4933,7 @@
         updateWaBotFeatureCountBadge();
       });
     }
+
     ['waBotSaveBtn', 'waBotSaveBtnBottom'].forEach((id) => {
       if ($(id)) {
         $(id).addEventListener('click', async () => {
@@ -4683,6 +4945,7 @@
         });
       }
     });
+
     if ($('waBotConnectBtn')) {
       $('waBotConnectBtn').addEventListener('click', async () => {
         const btn = $('waBotConnectBtn');
@@ -4709,6 +4972,7 @@
         }
       });
     }
+
     if ($('waBotPauseBtn')) {
       $('waBotPauseBtn').addEventListener('click', async () => {
         const res = await callWaBotApi('disconnectWaBot', 'disconnect_wa_bot', { logout: false });
@@ -4720,6 +4984,7 @@
         }
       });
     }
+
     if ($('waBotLogoutBtn')) {
       $('waBotLogoutBtn').addEventListener('click', async () => {
         if (!window.confirm('هل تريد فك ربط رقم الهاتف الحالي نهائياً ومسح الجلسة لربط رقم جديد؟')) return;
@@ -4732,6 +4997,7 @@
         }
       });
     }
+
     if ($('waBotTestBtn')) {
       $('waBotTestBtn').addEventListener('click', async () => {
         const btn = $('waBotTestBtn');
@@ -4755,10 +5021,12 @@
         }
       });
     }
+
     if ($('waBotRefreshBtn')) {
       $('waBotRefreshBtn').addEventListener('click', () => loadWaBotStatus(true));
     }
   })();
+
   /* ---------- Dahua Next-Generation Enterprise Video Player (MediaMTX WebRTC + fMP4/MSE Zero-Transcode + HLS Fallback) ---------- */
   let cctvDvrs = [];
   let cctvSettings = { super_only: false, auto_hide_empty: true, favorites: [] };
@@ -4802,6 +5070,7 @@
   let cctvHudIdleTimer = null;
   let cctvHudVisible = true;
   let cctvWallFsIdleTimer = null;
+
   function resolveCctvRelayOrigin() {
     if (location.port === '8790') return '';
     if (location.hostname === '127.0.0.1' || location.hostname === 'localhost' || isNativeTauriOrigin) {
@@ -4809,6 +5078,7 @@
     }
     return '';
   }
+
   function destroyAllActiveTilePlayers() {
     if (cctvActiveWallMuxSession) {
       try { if (typeof cctvActiveWallMuxSession.stop === 'function') cctvActiveWallMuxSession.stop(); } catch (_) { }
@@ -4819,6 +5089,7 @@
     }
     cctvActiveTilePlayers.clear();
   }
+
   function destroyHdActivePlayer() {
     if (cctvHdActivePlayer) {
       try { if (typeof cctvHdActivePlayer.stop === 'function') cctvHdActivePlayer.stop(); } catch (_) { }
@@ -4832,12 +5103,14 @@
       vid.style.display = 'none';
     }
   }
+
   function captureVideoElementDataUrl(videoEl, imgFallbackEl) {
     if (videoEl && videoEl.style.display !== 'none' && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
       try {
         const c = document.createElement('canvas');
         const rawW = videoEl.videoWidth;
         const rawH = videoEl.videoHeight;
+        // Correct Dahua anamorphic 1080N (960x1080) to true 1920x1080 16:9 in screenshots!
         c.width = (rawW === 960 && rawH === 1080) ? 1920 : rawW;
         c.height = rawH;
         const ctx = c.getContext('2d');
@@ -4850,6 +5123,7 @@
     }
     return '';
   }
+
   function setCctvHdHudVisible(visible) {
     cctvHudVisible = Boolean(visible);
     const topHud = $('cctvHdTopHud');
@@ -4877,6 +5151,7 @@
         : 'none';
     }
   }
+
   function wakeCctvHdHud() {
     const modal = $('cctvHdModal');
     if (!modal || !modal.classList.contains('show')) return;
@@ -4890,6 +5165,7 @@
       setCctvHdHudVisible(false);
     }, 2500);
   }
+
   function setCctvWallFsHudVisible(visible) {
     const isFs = Boolean(document.fullscreenElement && document.fullscreenElement.id === 'cctvTheaterStage');
     const topCard = $('cctvTopControlCard');
@@ -4919,6 +5195,7 @@
       }
     });
   }
+
   function wakeCctvWallFsHud() {
     const isFs = Boolean(document.fullscreenElement && document.fullscreenElement.id === 'cctvTheaterStage');
     if (!isFs) return;
@@ -4929,6 +5206,8 @@
       if (stillFs) setCctvWallFsHudVisible(false);
     }, 2500);
   }
+
+  // Live Camera Audio state (`0% CPU` & `0 B/s` when muted)
   let cctvAudioTarget = null; // { dvrId, channel, label }
   let cctvAudioEpoch = 0;
   let cctvAudioCtx = null;
@@ -4937,11 +5216,15 @@
   let cctvAudioNextTime = 0;
   let cctvAudioLastAdtsTail = null; // { bytes: Uint8Array, count: number }
   const cctvAudioScanAttempted = new Set();
+
+  // True whenever running inside the installed Tauri Desktop Admin app (`http://tauri.localhost` or `tauri://`)
+  // so camera frames & clip downloads route through Rust -> Cloud Relay HTTPS instead of relative `/api/cctv/...`!
   const isNativeTauriOrigin = Boolean(
     window.__TAURI__ &&
     window.__TAURI__.core &&
     (location.hostname === 'tauri.localhost' || (location.protocol !== 'http:' && location.protocol !== 'https:'))
   );
+
   async function callCctvApi(shimName, rpcCmd, rpcArgs) {
     if (api && typeof api[shimName] === 'function') {
       if (shimName === 'cctvSaveDvr') return api.cctvSaveDvr(rpcArgs && rpcArgs.dvr);
@@ -4968,10 +5251,12 @@
     if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
     return data.result;
   }
+
   function isChannelFav(dvrId, channel) {
     const favs = Array.isArray(cctvSettings.favorites) ? cctvSettings.favorites : [];
     return favs.some((f) => f.dvr_id === dvrId && Number(f.channel) === Number(channel));
   }
+
   async function toggleChannelFav(dvrId, channel) {
     const cur = Array.isArray(cctvSettings.favorites) ? cctvSettings.favorites.slice() : [];
     const idx = cur.findIndex((f) => f.dvr_id === dvrId && Number(f.channel) === Number(channel));
@@ -4992,6 +5277,7 @@
       renderCctvWall();
     }
   }
+
   function applyCctvRoleVisibility() {
     const isSuper = hasSuperAdminAccess();
     const isViewer = String(currentAdminRole || '').toLowerCase() === 'viewer';
@@ -5016,6 +5302,7 @@
       manageBtn.style.display = isViewer ? 'none' : '';
     }
   }
+
   function buildCctvFrameUrl(dvrId, channel, hd) {
     const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
     const qs = new URLSearchParams({
@@ -5027,10 +5314,14 @@
     if (tok) qs.set('token', tok);
     return '/api/cctv/frame?' + qs.toString();
   }
+
+  // Smart Auto-Skip & Auto-Restore state for No-Signal / Video-Loss CCTV Channels
+  // Zero-Reload Architecture: never calls renderCctvWall() while streams are running so active cameras stay 100% steady!
   const cctvAutoSkippedChannels = new Map(); // `${dvrId}:${channel}` -> { dvrId, channel, branchName, camLabel, reason, at }
   let cctvSignalMonitorTimer = null;
   let cctvSignalProbeBusy = false;
   let cctvRenderedPageTiles = []; // Exact snapshot of pageTiles currently mounted in #cctvWallGrid DOM
+
   function hideSkippedTileInPlace(dvrId, channel) {
     const targetKey = String(dvrId || '') + ':' + Number(channel || 1);
     document.querySelectorAll('#cctvWallGrid .cctv-tile').forEach((tileEl) => {
@@ -5039,13 +5330,17 @@
       }
     });
   }
+
   let cctvNoSignalRelayoutTimer = null;
+
   function markCctvChannelNoSignal(dvrId, channel, reason) {
     if (cctvSettings.auto_hide_empty === false) return false;
     const dvr = cctvDvrs.find((d) => d.id === dvrId);
     if (!dvr) return false;
     const ch = Number(channel || 1);
     const totalCh = Math.max(1, Number(dvr.channels_count || 8));
+
+    // Never hide all channels of a DVR if the whole branch router is offline
     let currentlySkippedForDvr = 0;
     for (let i = 1; i <= totalCh; i++) {
       if (i === ch) continue;
@@ -5054,13 +5349,15 @@
     if (currentlySkippedForDvr >= totalCh - 1 && totalCh > 1) {
       return false;
     }
+
     const key = dvr.id + ':' + ch;
-    if (cctvFrameVault.has(key)) {
-      return false;
-    }
+    if (cctvFrameVault.has(key)) return false;
     const customTitle = (dvr.channel_names && dvr.channel_names[String(ch)]) || '';
     const camLabel = customTitle ? ('كاميرا ' + ch + ' · ' + customTitle) : ('كاميرا ' + ch);
+
+    // Hide the tile in-place via CSS display:none so working cameras on the wall are NEVER reloaded or interrupted!
     hideSkippedTileInPlace(dvr.id, ch);
+
     cctvAutoSkippedChannels.set(key, {
       dvrId: dvr.id,
       channel: ch,
@@ -5071,6 +5368,7 @@
     });
     if (!Array.isArray(dvr.dead_channels)) dvr.dead_channels = [];
     if (!dvr.dead_channels.includes(ch)) dvr.dead_channels.push(ch);
+
     renderCctvHealthBar();
     renderCctvBranchPillsBar();
     renderCctvVmsTreeSidebar();
@@ -5079,12 +5377,11 @@
       cctvNoSignalRelayoutTimer = null;
       const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
       const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
-      if (camOpen && !hdOpen) {
-        renderCctvWall();
-      }
+      if (camOpen && !hdOpen) renderCctvWall();
     }, 750);
     return true;
   }
+
   async function probeSkippedCctvChannelsNow(manualNotify) {
     if (cctvSignalProbeBusy) return;
     if (!cctvDvrs.length) return;
@@ -5101,22 +5398,27 @@
       }
     }
     const skippedArr = Array.from(skippedMap.values());
+    // When there are no skipped channels, do 0 network requests so live streaming is never touched!
     if (!skippedArr.length) {
       if (manualNotify) toast('✓ جميع الكاميرات المعروضة تعمل ولا توجد قنوات متخطاة');
       return;
     }
+
     cctvSignalProbeBusy = true;
     try {
       if (manualNotify) {
         toast('🔄 جاري فحص الكاميرات المتخطاة (' + skippedArr.length + ')...');
       }
+
       const res = await callCctvApi('cctvAction', 'cctv_action', {
         action: 'probe_channels_signal',
         payload: { skipped: skippedArr },
       });
       if (!res || !res.ok) return;
+
       let restoredAny = false;
       const restoredLabels = [];
+
       if (Array.isArray(res.restored) && res.restored.length > 0) {
         for (const r of res.restored) {
           const dvrId = String(r.dvr_id || '');
@@ -5137,6 +5439,7 @@
           restoredLabels.push(bName + ' (' + cLbl + ')');
         }
       }
+
       renderCctvHealthBar();
       if (restoredLabels.length > 0) {
         toast('🎥 عادت الصورة وتم إرجاع: ' + restoredLabels.join(' ، '));
@@ -5153,6 +5456,7 @@
       cctvSignalProbeBusy = false;
     }
   }
+
   function ensureCctvAutoSignalLoop() {
     if (cctvSignalMonitorTimer) return;
     cctvSignalMonitorTimer = setInterval(() => {
@@ -5161,6 +5465,7 @@
       probeSkippedCctvChannelsNow(false);
     }, 60_000);
   }
+
   function isChannelSkipped(dvr, ch) {
     const manualHidden = Array.isArray(dvr.hidden_channels) && dvr.hidden_channels.includes(Number(ch));
     if (manualHidden) return true;
@@ -5171,10 +5476,13 @@
     }
     return false;
   }
+
+  // Enterprise VMS 100-300+ Camera Management State (Smart Zones, Instant Search, Branch Tree & Fleet Matrix)
   let cctvActiveZone = 'all'; // 'all' | 'vip' | 'cashier' | 'entrance' | 'warehouse' | 'audio'
   let cctvQuickSearchQuery = '';
   let cctvTreeSidebarOpen = localStorage.getItem('ibp_cctv_tree_open') !== '0';
   const cctvTreeExpandedBranches = new Set();
+
   function dvrHasAnyZoneNamedChannel(dvr, regex) {
     const names = (dvr && dvr.channel_names) || {};
     for (const val of Object.values(names)) {
@@ -5182,6 +5490,7 @@
     }
     return false;
   }
+
   function matchesCctvSmartZone(dvr, ch, customTitle, zone) {
     const z = String(zone || 'all');
     if (z === 'all') return true;
@@ -5206,6 +5515,7 @@
     }
     return true;
   }
+
   function matchesCctvQuickSearch(dvr, ch, customTitle, camLabel, query) {
     const q = String(query || '').trim().toLowerCase();
     if (!q) return true;
@@ -5217,16 +5527,19 @@
     ).toLowerCase();
     return hay.includes(q);
   }
+
   function getVisibleCctvTiles() {
     const enabledDvrs = cctvDvrs.filter((d) => d.enabled !== false);
     if (!enabledDvrs.length) return { allTiles: [], pageTiles: [], totalPages: 1 };
     const perPage = cctvGridCols * cctvGridCols;
+
     const filterTileByZoneAndSearch = (t) => {
       const customTitle = (t.dvr && t.dvr.channel_names && t.dvr.channel_names[String(t.channel)]) || '';
       if (!matchesCctvSmartZone(t.dvr, t.channel, customTitle, cctvActiveZone)) return false;
       if (!matchesCctvQuickSearch(t.dvr, t.channel, customTitle, t.camLabel, cctvQuickSearchQuery)) return false;
       return true;
     };
+
     if (cctvSelectedBranch === 'vip' || cctvActiveZone === 'vip') {
       const favs = Array.isArray(cctvSettings.favorites) ? cctvSettings.favorites : [];
       const tiles = [];
@@ -5252,6 +5565,7 @@
       const start = cctvChannelPage * perPage;
       return { allTiles: tiles, pageTiles: tiles.slice(start, start + perPage), totalPages };
     }
+
     if (cctvSelectedBranch === 'all') {
       const tiles = [];
       let maxCh = 1;
@@ -5288,6 +5602,7 @@
       const start = cctvChannelPage * perPage;
       return { allTiles: tiles, pageTiles: tiles.slice(start, start + perPage), totalPages };
     }
+
     const dvr = enabledDvrs.find((d) => d.id === cctvSelectedBranch) || enabledDvrs[0];
     if (!dvr) return { allTiles: [], pageTiles: [], totalPages: 1 };
     const totalCh = Math.max(1, Number(dvr.channels_count || 8));
@@ -5321,6 +5636,7 @@
     const start = cctvChannelPage * perPage;
     return { allTiles: tiles, pageTiles: tiles.slice(start, start + perPage), totalPages };
   }
+
   function renderCctvVmsTreeSidebar() {
     const enabledDvrs = cctvDvrs.filter((d) => d.enabled !== false);
     let totalAllChannels = 0;
@@ -5332,10 +5648,12 @@
         if (!isChannelSkipped(d, c)) totalActiveChannels++;
       }
     });
+
     const summaryBadge = $('cctvFleetSummaryBadge');
     if (summaryBadge) {
       summaryBadge.textContent = '🏢 ' + enabledDvrs.length + ' فرع · 🎥 ' + totalActiveChannels + '/' + totalAllChannels + ' كاميرا نشطة';
     }
+
     const sidebar = $('cctvVmsTreeSidebar');
     const toggleBtn = $('cctvTreeToggleBtn');
     const isFs = Boolean(document.fullscreenElement);
@@ -5348,19 +5666,24 @@
         : 'linear-gradient(135deg,#1e293b,#0f172a)';
       toggleBtn.style.color = cctvTreeSidebarOpen ? '#ffffff' : '#38bdf8';
     }
+
     const listEl = $('cctvVmsTreeList');
     if (!listEl) return;
     if (!enabledDvrs.length) {
       listEl.innerHTML = '<div class="empty" style="padding:12px;font-size:12px;">لا توجد فروع مضافة بعد</div>';
       return;
     }
+
+    // Auto-expand selected branch or first branch if none expanded
     if (cctvSelectedBranch !== 'all' && cctvSelectedBranch !== 'vip') {
       cctvTreeExpandedBranches.add(cctvSelectedBranch);
     } else if (cctvTreeExpandedBranches.size === 0 && enabledDvrs[0]) {
       cctvTreeExpandedBranches.add(enabledDvrs[0].id);
     }
+
     const q = String(cctvQuickSearchQuery || '').trim().toLowerCase();
     const htmlParts = [];
+
     enabledDvrs.forEach((d) => {
       const totalCh = Math.max(1, Number(d.channels_count || 8));
       let activeChCount = 0;
@@ -5389,11 +5712,13 @@
           '</div>'
         );
       }
+
       if (q && chRows.length === 0) return;
       const isExpanded = Boolean(q) || cctvTreeExpandedBranches.has(d.id);
       const isSelectedBranch = cctvSelectedBranch === d.id;
       const bdr = isSelectedBranch ? '1px solid #38bdf8' : '1px solid var(--border)';
       const bg = isSelectedBranch ? 'rgba(56,189,248,0.10)' : 'var(--surface-2)';
+
       htmlParts.push(
         '<div style="border-radius:9px;border:' + bdr + ';background:' + bg + ';overflow:hidden;">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding:7px 9px;cursor:pointer;">' +
@@ -5410,10 +5735,12 @@
         '</div>'
       );
     });
+
     listEl.innerHTML = htmlParts.length
       ? htmlParts.join('')
       : '<div class="empty" style="padding:14px;font-size:12px;">لا توجد كاميرات تطابق البحث</div>';
   }
+
   function renderCctvFleetMatrixPanel() {
     const body = $('cctvFleetMatrixBody');
     if (!body) return;
@@ -5458,6 +5785,7 @@
         '</tr>'
       );
     }).join('');
+
     body.innerHTML =
       '<table style="width:100%;border-collapse:collapse;text-align:right;">' +
       '<thead>' +
@@ -5473,6 +5801,7 @@
       '<tbody>' + rowsHtml + '</tbody>' +
       '</table>';
   }
+
   function stopCctvAutoTour() {
     if (cctvAutoTourTimer) {
       clearInterval(cctvAutoTourTimer);
@@ -5484,6 +5813,7 @@
       btn.textContent = '🔄 دوران';
     }
   }
+
   function toggleCctvAutoTour() {
     if (cctvAutoTourTimer) {
       stopCctvAutoTour();
@@ -5515,6 +5845,7 @@
       }
     }, 12000);
   }
+
   function stopCctvWall() {
     cctvStreamEpoch += 1;
     destroyAllActiveTilePlayers();
@@ -5524,10 +5855,12 @@
     closeCctvHdModal();
     callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => { });
   }
+
   function hasChannelAudio(dvr, channel) {
     if (!dvr || !Array.isArray(dvr.audio_channels)) return false;
     return dvr.audio_channels.includes(Number(channel));
   }
+
   function isAudioPlayingFor(dvrId, channel) {
     return Boolean(
       cctvAudioTarget &&
@@ -5535,6 +5868,7 @@
       Number(cctvAudioTarget.channel) === Number(channel)
     );
   }
+
   function ensureCctvAudioContext() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
@@ -5549,6 +5883,7 @@
     if (cctvAudioCtx.state === 'suspended') {
       cctvAudioCtx.resume().catch(() => { });
     }
+    // Unlock iPadOS / iOS Safari audio output inside user gesture
     try {
       const silent = cctvAudioCtx.createBuffer(1, 1, 22050);
       const sNode = cctvAudioCtx.createBufferSource();
@@ -5558,6 +5893,7 @@
     } catch (_) { }
     return cctvAudioCtx;
   }
+
   function setCctvAudioVolumePercent(pct) {
     const clamped = Math.max(20, Math.min(250, Number(pct || 135) || 135));
     cctvAudioVolume = clamped / 100;
@@ -5573,6 +5909,7 @@
       $('cctvHdVolumeSlider').value = String(clamped);
     }
   }
+
   function sliceTailAdtsFrames(u8, maxFrames) {
     const slices = [];
     let pos = 0;
@@ -5596,6 +5933,7 @@
     picked.forEach((s) => { out.set(s, off); off += s.length; });
     return { bytes: out, count: picked.length };
   }
+
   async function scheduleCctvAudioChunk(chunk, boundEpoch) {
     if (!chunk || !chunk.data_b64 || !cctvAudioCtx || !cctvAudioGain) return;
     if (boundEpoch !== cctvAudioEpoch || !cctvAudioTarget) return;
@@ -5603,6 +5941,7 @@
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     if (!u8.length) return;
+
     if (chunk.format === 'aac') {
       const prevTail = cctvAudioLastAdtsTail;
       cctvAudioLastAdtsTail = sliceTailAdtsFrames(u8, 2);
@@ -5638,6 +5977,8 @@
       } catch (_) { }
       return;
     }
+
+    // 16-bit Little-Endian PCM (`pcm16`, e.g. decoded G.711A / G.711Mu @ 8000 Hz)
     const sampleCount = Math.floor(u8.length / 2);
     if (sampleCount <= 0) return;
     const sr = Math.max(8000, Number(chunk.sample_rate || 8000) || 8000);
@@ -5659,6 +6000,7 @@
     src.start(cctvAudioNextTime);
     cctvAudioNextTime += audioBuf.duration;
   }
+
   function syncCctvAudioButtonsUi() {
     const topBar = $('cctvActiveAudioBar');
     const topLbl = $('cctvActiveAudioLabel');
@@ -5668,6 +6010,7 @@
         topLbl.textContent = '🎙️ ' + (cctvAudioTarget.label || ('كاميرا ' + cctvAudioTarget.channel));
       }
     }
+
     const computed = getVisibleCctvTiles();
     const pageTiles = cctvRenderedPageTiles.length ? cctvRenderedPageTiles : (computed.pageTiles || []);
     document.querySelectorAll('[data-cctv-audio]').forEach((btn) => {
@@ -5697,6 +6040,7 @@
         btn.style.opacity = scannedNoMic ? '0.52' : '0.88';
       }
     });
+
     const hdBtn = $('cctvHdAudioBtn');
     const hdVol = $('cctvHdVolumeSlider');
     if (hdBtn && cctvHdTarget && cctvHdTarget.item) {
@@ -5719,6 +6063,7 @@
       }
     }
   }
+
   function stopCctvAudio(notifyBackend) {
     const prev = cctvAudioTarget;
     cctvAudioEpoch += 1;
@@ -5726,6 +6071,7 @@
     cctvAudioNextTime = 0;
     cctvAudioLastAdtsTail = null;
     if (cctvAudioCtx && cctvAudioCtx.state === 'running') {
+      // Reset scheduled nodes cleanly by recreating gain node
       try {
         if (cctvAudioGain) cctvAudioGain.disconnect();
         cctvAudioGain = cctvAudioCtx.createGain();
@@ -5741,6 +6087,7 @@
       }).catch(() => { });
     }
   }
+
   async function toggleCctvAudio(dvr, channel, label) {
     if (!dvr) return;
     const ch = Number(channel || 1) || 1;
@@ -5749,18 +6096,21 @@
       toast('🔇 تم كتم صوت الكاميرا');
       return;
     }
+
     try {
       ensureCctvAudioContext();
     } catch (e) {
       toast(e.message || 'تعذر تهيئة الصوت', 'error');
       return;
     }
+
     if (cctvAudioTarget && cctvAudioTarget.dvrId !== dvr.id) {
       callCctvApi('cctvAction', 'cctv_action', {
         action: 'stop_audio',
         payload: { dvr_id: cctvAudioTarget.dvrId },
       }).catch(() => { });
     }
+
     cctvAudioEpoch += 1;
     const myAudioEpoch = cctvAudioEpoch;
     cctvAudioTarget = {
@@ -5772,6 +6122,7 @@
     cctvAudioLastAdtsTail = null;
     syncCctvAudioButtonsUi();
     toast('🔊 جاري تشغيل الصوت المباشر: ' + cctvAudioTarget.label);
+
     let lastSeq = 0;
     const pollLoop = async () => {
       if (myAudioEpoch !== cctvAudioEpoch || !cctvAudioTarget) return;
@@ -5821,6 +6172,7 @@
     };
     pollLoop();
   }
+
   function renderCctvHealthBar() {
     const bar = $('cctvHealthSummaryBar');
     if (!bar) return;
@@ -5845,6 +6197,7 @@
       }
       return '<span class="badge blue">🏢 ' + esc(d.name) + (h.device_model ? (' · ' + esc(h.device_model)) : '') + '</span>';
     });
+
     if (cctvSettings.auto_hide_empty !== false) {
       const skippedKeys = new Set();
       const skippedNames = [];
@@ -5873,9 +6226,11 @@
         );
       }
     }
+
     bar.innerHTML = badges.join('');
     bar.style.display = 'flex';
   }
+
   function renderCctvBranchPillsBar() {
     const bar = $('cctvBranchPillsBar');
     if (!bar) return;
@@ -5888,6 +6243,7 @@
         if (!isChannelSkipped(d, c)) totalActiveAll++;
       }
     });
+
     const pills = [];
     const isAll = cctvSelectedBranch === 'all';
     pills.push(
@@ -5918,6 +6274,7 @@
     });
     bar.innerHTML = pills.join('');
   }
+
   function syncCctvBranchAndPageSelectors() {
     const sel = $('cctvBranchSelect');
     if (sel) {
@@ -5943,13 +6300,16 @@
         sel.value = 'all';
       }
     }
+
     renderCctvBranchPillsBar();
     syncCctvSmartPlaybackDropdowns();
     syncCctvNamingBranchDropdown();
+
     const navCnt = $('navCctvCount');
     if (navCnt) navCnt.textContent = String(cctvDvrs.length || 0);
     renderCctvHealthBar();
   }
+
   function renderCctvSavedList() {
     const box = $('cctvSavedList');
     if (!box) return;
@@ -5984,6 +6344,11 @@
       );
     }).join('') + '</div>';
   }
+
+  // ==========================================================================
+  // Dahua Next-Generation Enterprise Video Stream Session Manager
+  // (WebRTC WHEP + Direct Zero-Transcode fMP4/MSE + Low-Latency HLS + Legacy Fallback)
+  // ==========================================================================
   function startNextGenVideoStreamSession({
     dvrId,
     channel,
@@ -6014,6 +6379,7 @@
     let streamCodecLabel = '';
     let firstFrameElapsedMs = 0;
     const sessionStartAt = Date.now();
+
     const setStatusOverlay = (mode, text, subText) => {
       if (cancelled) return;
       if (statusDotEl) {
@@ -6037,6 +6403,7 @@
         '<div style="font-weight:800;font-size:12.5px;color:' + clr + ';">' + esc(text || '') + '</div>' +
         (subText ? '<div style="font-size:11px;color:#94a3b8;">' + esc(subText) + '</div>' : '');
     };
+
     const cleanupMediaResources = () => {
       if (telemetryTimer) {
         clearInterval(telemetryTimer);
@@ -6062,6 +6429,7 @@
       mediaSource = null;
       sourceBuffer = null;
     };
+
     const scheduleReconnect = (reason) => {
       if (cancelled) return;
       cleanupMediaResources();
@@ -6077,6 +6445,7 @@
         if (!cancelled) startAttempt();
       }, delay);
     };
+
     const startTelemetryLoop = () => {
       if (telemetryTimer) clearInterval(telemetryTimer);
       lastMeasureAt = Date.now();
@@ -6088,6 +6457,10 @@
         const kbps = bytesCounter > 0 ? Math.max(48, Math.round((bytesCounter * 8) / (dtSec * 1000))) : (hd ? 420 : 140);
         bytesCounter = 0;
         lastMeasureAt = nowMs;
+
+        // Smooth steady playback at 1.0x natural speed without cyclic hard-seeks or buffer underruns:
+        // Only hard-seek if the tab was backgrounded and lag exceeded 10 seconds; otherwise use a gentle 1.04x
+        // playbackRate nudge when lag drifts above threshold so motion stays 100% smooth and natural.
         if (videoEl.buffered && videoEl.buffered.length > 0) {
           const bufEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
           const lagSec = Math.max(0, bufEnd - videoEl.currentTime);
@@ -6103,11 +6476,13 @@
             try { videoEl.playbackRate = 1.0; } catch (_) { }
           }
         }
+
         let latencyMs = 220;
         if (videoEl.buffered && videoEl.buffered.length > 0) {
           const lag = Math.max(0.08, videoEl.buffered.end(videoEl.buffered.length - 1) - videoEl.currentTime);
           latencyMs = Math.round(lag * 1000);
         }
+
         if (fpsBadgeEl) {
           fpsBadgeEl.textContent =
             streamProtocolLabel +
@@ -6123,8 +6498,12 @@
         if (timeBadgeEl) {
           timeBadgeEl.textContent = 'LIVE ' + new Date().toLocaleTimeString('en-GB', { hour12: false });
         }
+        // NOTE: Do NOT call captureVideoElementDataUrl(videoEl) every second in multi-camera grids!
+        // Synchronous canvas drawImage + JPEG toDataURL on 4–9 concurrent videos freezes the main UI thread.
+        // Instead, snapshots are captured on-demand right when enlarging a camera in openCctvHdModal!
       }, 1150);
     };
+
     const markVideoPlaying = (protoLabel, codecLbl) => {
       if (cancelled) return;
       retryAttempt = 0;
@@ -6146,11 +6525,14 @@
         onReady({ protocol: protoLabel, codec: codecLbl, ttffMs: firstFrameElapsedMs });
       }
     };
+
+    // 1. WebRTC WHEP Ultra-Low-Latency Attempt (via MediaMTX Gateway)
     const tryWebRtcWhep = async () => {
       if (typeof RTCPeerConnection === 'undefined') throw new Error('WebRTC unsupported');
       cleanupMediaResources();
       pc = new RTCPeerConnection({ iceServers: [] });
       pc.addTransceiver('video', { direction: 'recvonly' });
+
       const trackReadyPromise = new Promise((resolve, reject) => {
         const tId = setTimeout(() => reject(new Error('WebRTC track timeout')), 4200);
         pc.ontrack = (ev) => {
@@ -6169,8 +6551,11 @@
           }
         };
       });
+
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+
+      // Wait briefly for local host ICE candidate
       await new Promise((r) => {
         if (!pc || pc.iceGatheringState === 'complete') return r();
         const tm = setTimeout(r, 450);
@@ -6181,6 +6566,7 @@
           }
         };
       });
+
       const localSdp = (pc && pc.localDescription && pc.localDescription.sdp) || offer.sdp;
       const res = await callCctvApi('cctvAction', 'cctv_action', {
         action: 'webrtc_whep',
@@ -6192,6 +6578,8 @@
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: res.answer_sdp });
       await trackReadyPromise;
+
+      // Wait for first decoded video frame dimensions
       await new Promise((resolve, reject) => {
         if (!videoEl) return reject(new Error('no video element'));
         if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) return resolve();
@@ -6203,12 +6591,16 @@
         };
         videoEl.addEventListener('loadeddata', onLoaded);
       });
+
       markVideoPlaying('WebRTC', 'H.264 0-Copy');
     };
+
+    // 2. Direct Zero-Transcode fMP4 over MSE (Supports both H.264 AND H.265/HEVC at 0% Server CPU!)
     const tryFmp4MseStream = async (remuxMode = 'copy') => {
       if (typeof MediaSource === 'undefined') throw new Error('MSE unsupported');
       cleanupMediaResources();
       abortCtrl = new AbortController();
+
       const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
       const baseOrigin = resolveCctvRelayOrigin();
       const qs = new URLSearchParams({
@@ -6220,29 +6612,37 @@
       });
       if (tok) qs.set('token', tok);
       const mseUrl = `${baseOrigin}/api/cctv/mse?${qs.toString()}`;
+
       const fetchTimer = setTimeout(() => {
         if (abortCtrl) {
           try { abortCtrl.abort(); } catch (_) { }
         }
       }, 9500);
+
       const resp = await fetch(mseUrl, {
         method: 'GET',
         headers: tok ? { Authorization: 'Bearer ' + tok } : {},
         signal: abortCtrl.signal,
       });
       clearTimeout(fetchTimer);
+
       if (!resp.ok || !resp.body) {
         if (resp.headers && resp.headers.get('X-Cctv-No-Signal') === '1') {
           markCctvChannelNoSignal(dvrId, channel, 'لا توجد صورة في هذه الكاميرا حالياً');
         }
         throw new Error('MSE HTTP ' + resp.status);
       }
+
       const detectedCodec = resp.headers.get('X-Video-Codec') || 'H.264';
       const detectedMime = resp.headers.get('X-Codec-Mime') || 'video/mp4; codecs="avc1.640020"';
       const serverTtff = Number(resp.headers.get('X-First-Frame-Ms') || 0);
       if (serverTtff > 0 && !firstFrameElapsedMs) {
         firstFrameElapsedMs = serverTtff;
       }
+
+      // Check if browser's Hardware GPU decoder supports this codec:
+      // Dahua IP cameras & XVRs using Smart H.265+ (hev1) freeze Chromium's MSE SourceBuffer in -c:v copy mode,
+      // so automatically switch H.265 / hev1 streams to on-demand H.264 ultrafast zero-latency mode!
       if (
         remuxMode === 'copy' &&
         (!MediaSource.isTypeSupported(detectedMime) ||
@@ -6254,9 +6654,11 @@
         try { abortCtrl.abort(); } catch (_) { }
         return tryFmp4MseStream('h264');
       }
+
       mediaSource = new MediaSource();
       msUrl = URL.createObjectURL(mediaSource);
       videoEl.src = msUrl;
+
       await new Promise((resolve, reject) => {
         const tm = setTimeout(() => reject(new Error('MediaSource sourceopen timeout')), 3000);
         mediaSource.addEventListener('sourceopen', () => {
@@ -6264,16 +6666,20 @@
           resolve();
         }, { once: true });
       });
+
       if (cancelled) return;
       sourceBuffer = mediaSource.addSourceBuffer(detectedMime);
       sourceBuffer.mode = 'segments';
+
       const pendingChunks = [];
       let appending = false;
       let startedPlayback = false;
+
       const pumpSourceBuffer = () => {
         if (cancelled || !sourceBuffer || !mediaSource || mediaSource.readyState !== 'open') return;
         if (appending || sourceBuffer.updating || !pendingChunks.length) return;
         appending = true;
+        // Coalesce all queued chunks into a single Uint8Array so SourceBuffer updates 5x-10x fewer times per second!
         let nextChunk;
         if (pendingChunks.length === 1) {
           nextChunk = pendingChunks.shift();
@@ -6292,6 +6698,7 @@
           sourceBuffer.appendBuffer(nextChunk);
         } catch (err) {
           appending = false;
+          // Evict old buffer if QuotaExceededError
           try {
             if (videoEl && videoEl.currentTime > 4 && !sourceBuffer.updating) {
               sourceBuffer.remove(0, videoEl.currentTime - 2);
@@ -6299,6 +6706,7 @@
           } catch (_) { }
         }
       };
+
       sourceBuffer.addEventListener('updateend', () => {
         appending = false;
         if (!startedPlayback && videoEl && videoEl.readyState >= 2) {
@@ -6309,6 +6717,7 @@
             detectedCodec
           );
         }
+        // Trim buffered history older than 18 seconds once every ~14s so RAM stays 100% flat without thrashing SourceBuffer
         try {
           if (
             sourceBuffer &&
@@ -6326,6 +6735,7 @@
         } catch (_) { }
         pumpSourceBuffer();
       });
+
       videoEl.addEventListener('loadeddata', () => {
         if (!startedPlayback) {
           startedPlayback = true;
@@ -6336,6 +6746,7 @@
           );
         }
       }, { once: true });
+
       const reader = resp.body.getReader();
       (async () => {
         try {
@@ -6361,20 +6772,25 @@
         }
       })();
     };
+
+    // 3. Low-Latency HLS Fallback (via MediaMTX Gateway)
     const tryHlsFallback = async () => {
       cleanupMediaResources();
       const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
       const baseOrigin = resolveCctvRelayOrigin();
       const streamKind = hd ? 'main' : 'sub';
       const hlsUrl = `${baseOrigin}/api/cctv/hls/${encodeURIComponent(dvrId)}/${channel}/${streamKind}/index.m3u8` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+
       if (videoEl && videoEl.canPlayType('application/vnd.apple.mpegurl')) {
         videoEl.src = hlsUrl;
         await videoEl.play();
         markVideoPlaying('HLS', 'Low-Latency');
         return;
       }
+      // If native HLS is not supported on desktop Chromium, fall back to MSE H.264 compatibility stream
       await tryFmp4MseStream('h264');
     };
+
     const startAttempt = async () => {
       if (cancelled) return;
       if (retryAttempt === 0) {
@@ -6387,7 +6803,11 @@
           setStatusOverlay('loading', '⚡ جاري فتح البث الحي المباشر...', hd ? 'Main Stream HD' : 'Sub Stream SD');
         }
       }
+
       try {
+        // Always use Universal H.264 Baseline fMP4/MSE Cinema Stream (`tryFmp4MseStream('h264')`):
+        // Server transcodes Dahua Analog H.264, Dahua XVR H.265 (maadi), and Imou IP Smart H.265+ into
+        // atomic IDR-keyframe-aligned `avc1.42e01f` fMP4 fragments for 100% hardware-accelerated <video> playback!
         await tryFmp4MseStream('h264');
         return;
       } catch (err) {
@@ -6396,12 +6816,14 @@
         }
       }
     };
+
     const initialDelayMs = Math.max(0, Number(staggerMs || 0));
     if (initialDelayMs > 0) {
       retryTimer = setTimeout(startAttempt, initialDelayMs);
     } else {
       startAttempt();
     }
+
     return {
       stop: () => {
         cancelled = true;
@@ -6416,11 +6838,18 @@
       videoEl,
     };
   }
+
+  // ==========================================================================
+  // Single-Socket Multiplexed Multi-Camera fMP4/MSE Engine (/api/cctv/mse-mux)
+  // Streams 4, 6, 9, 16, or 36 cameras over ONE single HTTP connection so the browser
+  // NEVER hits the 6-connection-per-origin HTTP/1.1 limit!
+  // ==========================================================================
   function startMultiplexedWallMseSession(pageTiles, shouldUseHdFn, boundEpoch) {
     let cancelled = false;
     let abortCtrl = null;
     let telemetryTimer = null;
     const slotStates = [];
+
     pageTiles.forEach((tileInfo, idx) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
       const wantHd = Boolean(shouldUseHdFn(tileKey));
@@ -6430,6 +6859,7 @@
       const dotEl = $('cctvTile_' + idx + '_dot');
       const fpsEl = $('cctvTile_' + idx + '_fps');
       const timeEl = $('cctvTile_' + idx + '_time');
+
       const cached = cctvFrameVault.get(tileKey);
       if (cached && cached.src && imgEl) {
         imgEl.src = cached.src;
@@ -6437,6 +6867,7 @@
         imgEl.style.display = 'block';
         if (msgEl) msgEl.style.display = 'none';
       }
+
       const st = {
         idx,
         tileInfo,
@@ -6464,6 +6895,7 @@
         failed: false,
       };
       slotStates.push(st);
+
       cctvActiveTilePlayers.set(tileKey, {
         stop: () => {
           if (st.fallbackPlayer && typeof st.fallbackPlayer.stop === 'function') {
@@ -6488,6 +6920,7 @@
         videoEl: vidEl,
       });
     });
+
     const pumpSlot = (st) => {
       if (cancelled || st.failed || !st.sourceBuffer || !st.mediaSource || st.mediaSource.readyState !== 'open') return;
       if (st.appending || st.sourceBuffer.updating || !st.pendingChunks.length) return;
@@ -6517,11 +6950,15 @@
         } catch (__) { }
       }
     };
+
     const initSlotMediaSource = (st, meta) => {
       if (cancelled || st.failed || !st.videoEl || typeof MediaSource === 'undefined') return;
       st.codec = (meta && meta.codec) || 'H.264';
       st.mime = (meta && meta.mime) || 'video/mp4; codecs="avc1.640020"';
       st.ttffMs = Number((meta && meta.ttffMs) || 160);
+
+      // If browser lacks native hardware decoder for this codec (e.g. HEVC without GPU extension),
+      // spin up dedicated H.264 compatibility stream for this single slot
       if (!MediaSource.isTypeSupported(st.mime)) {
         st.failed = true;
         st.pendingChunks.length = 0;
@@ -6540,16 +6977,19 @@
         });
         return;
       }
+
       const ms = new MediaSource();
       st.mediaSource = ms;
       st.msUrl = URL.createObjectURL(ms);
       st.videoEl.src = st.msUrl;
+
       ms.addEventListener('sourceopen', () => {
         if (cancelled || st.failed || ms.readyState !== 'open') return;
         try {
           const sb = ms.addSourceBuffer(st.mime);
           sb.mode = 'segments';
           st.sourceBuffer = sb;
+
           const markSlotPlaying = () => {
             if (st.startedPlayback || cancelled) return;
             st.startedPlayback = true;
@@ -6563,6 +7003,7 @@
             }
             st.videoEl.play().catch(() => { });
           };
+
           sb.addEventListener('updateend', () => {
             st.appending = false;
             if (!st.startedPlayback && st.videoEl && st.videoEl.readyState >= 1) {
@@ -6579,6 +7020,7 @@
             } catch (_) { }
             pumpSlot(st);
           });
+
           st.videoEl.addEventListener('loadeddata', markSlotPlaying, { once: true });
           pumpSlot(st);
         } catch (_) {
@@ -6586,6 +7028,8 @@
         }
       }, { once: true });
     };
+
+    // Single lightweight telemetry timer for all visible tiles combined (zero canvas readbacks!)
     let lastMeasureAt = Date.now();
     telemetryTimer = setInterval(() => {
       if (cancelled || boundEpoch !== cctvStreamEpoch) return;
@@ -6593,11 +7037,13 @@
       const dtSec = Math.max(0.25, (nowMs - lastMeasureAt) / 1000);
       lastMeasureAt = nowMs;
       const timeTxt = 'LIVE ' + new Date().toLocaleTimeString('en-GB', { hour12: false });
+
       for (let i = 0; i < slotStates.length; i++) {
         const st = slotStates[i];
         if (!st.startedPlayback || !st.videoEl) continue;
         const kbps = st.bytesCounter > 0 ? Math.max(40, Math.round((st.bytesCounter * 8) / (dtSec * 1000))) : (st.hd ? 420 : 135);
         st.bytesCounter = 0;
+
         if (st.videoEl.buffered && st.videoEl.buffered.length > 0) {
           const bufEnd = st.videoEl.buffered.end(st.videoEl.buffered.length - 1);
           const lagSec = Math.max(0, bufEnd - st.videoEl.currentTime);
@@ -6621,6 +7067,7 @@
         }
       }
     }, 1250);
+
     (async () => {
       abortCtrl = new AbortController();
       const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
@@ -6632,6 +7079,7 @@
         mode: 'h264',
       }));
       const muxUrl = `${baseOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+
       try {
         const resp = await fetch(muxUrl, {
           method: 'POST',
@@ -6645,13 +7093,16 @@
         if (!resp.ok || !resp.body) {
           throw new Error('MSE-MUX HTTP ' + resp.status);
         }
+
         const reader = resp.body.getReader();
         const textDec = new TextDecoder('utf-8');
         let acc = new Uint8Array(0);
+
         while (!cancelled && boundEpoch === cctvStreamEpoch) {
           const { done, value } = await reader.read();
           if (done || cancelled) break;
           if (!value || !value.byteLength) continue;
+
           if (acc.byteLength === 0) {
             acc = value;
           } else {
@@ -6660,6 +7111,7 @@
             merged.set(value, acc.byteLength);
             acc = merged;
           }
+
           let off = 0;
           while (off + 6 <= acc.byteLength) {
             const slotIdx = acc[off];
@@ -6670,15 +7122,20 @@
               ((acc[off + 4] << 8) >>> 0) +
               (acc[off + 5] >>> 0);
             if (off + 6 + len > acc.byteLength) break;
+
             const payload = acc.slice(off + 6, off + 6 + len);
             off += 6 + len;
+
             const st = slotStates[slotIdx];
             if (!st || st.failed) continue;
+
             if (pktType === 1) {
+              // META JSON
               let meta = {};
               try { meta = JSON.parse(textDec.decode(payload)); } catch (_) { }
               initSlotMediaSource(st, meta);
             } else if (pktType === 2) {
+              // fMP4 INIT or CHUNK
               st.bytesCounter += payload.byteLength;
               st.pendingChunks.push(payload);
               if (st.pendingChunks.length > 36) {
@@ -6686,6 +7143,7 @@
               }
               pumpSlot(st);
             } else if (pktType === 3) {
+              // ERROR JSON -> if channel has no signal, auto-skip it and compact grid
               let errObj = {};
               try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) { }
               st.failed = true;
@@ -6707,12 +7165,14 @@
               }
             }
           }
+
           if (off > 0) {
             acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);
           }
         }
       } catch (e) {
         if (cancelled || boundEpoch !== cctvStreamEpoch) return;
+        // Fallback to individual staggered sessions if mux endpoint isn't reachable
         slotStates.forEach((st, idx) => {
           if (st.startedPlayback || st.fallbackPlayer) return;
           st.fallbackPlayer = startNextGenVideoStreamSession({
@@ -6731,6 +7191,7 @@
         });
       }
     })();
+
     return {
       stop: () => {
         cancelled = true;
@@ -6745,12 +7206,15 @@
       },
     };
   }
+
   function renderCctvWall() {
     cctvStreamEpoch += 1;
     const myEpoch = cctvStreamEpoch;
     destroyAllActiveTilePlayers();
     const wall = $('cctvWallGrid');
     if (!wall) return;
+
+    // Highlight active grid button (1, 4, 9, 16, 25, 36), active SD/HD quality button, and active Smart Zone button
     document.querySelectorAll('[data-cctv-grid]').forEach((b) => {
       const g = Number(b.getAttribute('data-cctv-grid') || 2);
       b.className = 'btn btn-sm ' + (g === cctvGridCols ? 'btn-primary' : 'btn-ghost');
@@ -6769,12 +7233,14 @@
     if ($('cctvFleetMatrixPanel') && $('cctvFleetMatrixPanel').style.display !== 'none') {
       renderCctvFleetMatrixPanel();
     }
+
     applyCctvRoleVisibility();
     if (cctvSettings.super_only && !hasSuperAdminAccess()) {
       wall.style.gridTemplateColumns = '1fr';
       wall.innerHTML = '<div class="card" style="text-align:center;padding:42px;"><div style="font-size:34px;margin-bottom:8px;">🔒</div><div style="font-weight:800;font-size:16px;">تم حصر مشاهدة كاميرات الفروع والمخازن بحساب السوبر أدمن فقط</div></div>';
       return;
     }
+
     if (!cctvDvrs.length) {
       wall.style.gridTemplateColumns = '1fr';
       wall.innerHTML =
@@ -6798,17 +7264,20 @@
       if ($('cctvActiveStatsBadge')) $('cctvActiveStatsBadge').textContent = '';
       return;
     }
+
     const computed = getVisibleCctvTiles();
     const pageTiles = computed.pageTiles || [];
     const allTiles = computed.allTiles || [];
     const totalPages = computed.totalPages || 1;
     const perPage = cctvGridCols * cctvGridCols;
     cctvRenderedPageTiles = pageTiles.slice();
+
     if (!pageTiles.length) {
       wall.style.gridTemplateColumns = '1fr';
       wall.innerHTML = '<div class="card" style="text-align:center;padding:32px;"><div class="hint">لا توجد كاميرات معروضة في هذا الفلتر حالياً (يمكنك إلغاء «🙈 إخفاء الفارغ» لإظهار جميع القنوات).</div></div>';
       return;
     }
+
     const pageWrap = $('cctvPageWrap');
     const pageSel = $('cctvPageSelect');
     if (pageWrap && pageSel) {
@@ -6826,32 +7295,39 @@
         pageWrap.style.display = 'none';
       }
     }
+
     const rowsCount = Math.max(1, Math.ceil(pageTiles.length / cctvGridCols));
     const isFs = Boolean(document.fullscreenElement);
     wall.style.gridTemplateColumns = 'repeat(' + cctvGridCols + ', minmax(0, 1fr))';
     wall.style.gridTemplateRows = 'repeat(' + rowsCount + ', minmax(0, 1fr))';
     wall.style.height = isFs ? 'calc(100vh - 64px)' : 'calc(100vh - 195px)';
     wall.style.minHeight = isFs ? 'calc(100vh - 64px)' : '460px';
+
     const shouldUseHdForTile = (tileKey) => {
       const ov = cctvTileStreamOverride.get(tileKey);
       if (ov === 'hd') return true;
       if (ov === 'sd') return false;
       if (cctvStreamQualityMode === 'main') return true;
       if (cctvStreamQualityMode === 'sub') return false;
+      // In 'auto' mode: use fast Sub Stream SD in multi-camera grids so any number of small cameras stream smoothly,
+      // and Main Stream HD when viewing 1x1 single camera (or when enlarged, which automatically forces HD!).
       if (pageTiles.length >= 2) {
         if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
         return false;
       }
       return true;
     };
+
     const engineBadgeTxt = cctvEngineMode === 'legacy'
       ? 'Legacy MJPEG'
       : (cctvEngineMode === 'webrtc' ? 'WebRTC WHEP' : (cctvEngineMode === 'hls' ? 'HLS' : 'Next-Gen WebRTC/MSE 0-Copy'));
+
     const qualitySummaryLabel = cctvStreamQualityMode === 'main'
       ? 'Main Stream HD'
       : (cctvStreamQualityMode === 'sub'
         ? 'Sub Stream SD'
         : ((cctvGridCols === 1 || pageTiles.length === 1) ? 'Auto · Main HD' : 'Auto · Multi-Cam Sub'));
+
     if ($('cctvActiveStatsBadge')) {
       $('cctvActiveStatsBadge').textContent =
         (cctvLivePlaying ? '● LIVE' : '⏸ متوقف') +
@@ -6859,7 +7335,9 @@
         ' · ' + engineBadgeTxt +
         ' · ' + qualitySummaryLabel;
     }
+
     const fitCss = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
+
     wall.innerHTML = pageTiles.map((t, idx) => {
       const tileId = 'cctvTile_' + idx;
       const tileKey = t.dvrId + ':' + t.channel;
@@ -6914,6 +7392,7 @@
         '</div>'
       );
     }).join('');
+
     pageTiles.forEach((tileInfo, idx) => {
       const tileEl = $('cctvTile_' + idx);
       const vidEl = $('cctvTile_' + idx + '_vid');
@@ -6932,6 +7411,8 @@
           if (imgEl) imgEl.style.transform = tf;
         };
         applyTileZoom();
+
+        // Drag & Drop Camera Swapping across the Multi-View Grid
         tileEl.addEventListener('dragstart', (ev) => {
           const st = cctvTileZoomState.get(tk);
           if (st && st.scale > 1.01) {
@@ -6972,6 +7453,8 @@
             toast('🔄 تم تبديل مكان الكاميرا — اضغط «💾 حفظ Layout» لتثبيت هذا الترتيب');
           }
         });
+
+        // Direct in-tile mouse-wheel digital zoom (1x -> 4.5x)
         tileEl.addEventListener('wheel', (ev) => {
           ev.preventDefault();
           const st = cctvTileZoomState.get(tk) || { scale: 1, x: 0, y: 0 };
@@ -6981,6 +7464,7 @@
           cctvTileZoomState.set(tk, st);
           applyTileZoom();
         }, { passive: false });
+
         tileEl.addEventListener('pointerdown', (ev) => {
           if (ev.target.closest('button')) return;
           const st = cctvTileZoomState.get(tk);
@@ -7000,6 +7484,7 @@
           }
         });
         tileEl.addEventListener('pointerup', () => { tileDrag = false; });
+
         tileEl.addEventListener('click', (ev) => {
           if (ev.target.closest('button')) return;
           const st = cctvTileZoomState.get(tk);
@@ -7010,7 +7495,11 @@
         });
       }
     });
+
     if (!cctvLivePlaying) return;
+
+    // Fast Initial Frame Prefetch (<0.25s): paints an immediate live frame on any uncached tile
+    // while go2rtc connects the continuous 16-25 FPS hardware <video> fMP4 stream!
     (async () => {
       try {
         const res = await callCctvApi('cctvAction', 'cctv_action', {
@@ -7049,8 +7538,13 @@
             markCctvChannelNoSignal(t.dvrId, t.channel, f.error);
           }
         });
-      } catch (_) { }
+      } catch (_) {}
     })();
+
+    // True Modern Cinema Hardware <video> Streaming Player (Powered by go2rtc v1.9.15):
+    // - Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16, 5x5=25): Single-Socket Multiplexed HTML5 <video> fMP4/MSE (`startMultiplexedWallMseSession`)
+    //   streams real 16-25 FPS H.264 video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
+    // - Single-Camera 1x1 Grid: Direct HTML5 <video> fMP4/MSE (`startNextGenVideoStreamSession`)!
     if (pageTiles.length >= 2) {
       const muxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
       if (muxSession) {
@@ -7058,6 +7552,7 @@
         return;
       }
     }
+
     pageTiles.forEach((tileInfo, idx) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
       const wantHd = shouldUseHdForTile(tileKey);
@@ -7068,6 +7563,7 @@
       const fpsEl = $('cctvTile_' + idx + '_fps');
       const timeEl = $('cctvTile_' + idx + '_time');
       if (!vidEl) return;
+
       const player = startNextGenVideoStreamSession({
         dvrId: tileInfo.dvrId,
         channel: tileInfo.channel,
@@ -7089,6 +7585,10 @@
       cctvActiveTilePlayers.set(tileKey, player);
     });
   }
+
+  // Unified Single-Request Batch Streaming Engine (poll_wall_frames) + 3-Second Smooth Jitter Buffer:
+  // When cctvBufferMode === 'smooth3s', every RTSP frame decoded on the server is delivered in sequence (f.batch)
+  // into a per-tile ring queue and played out at a rock-steady cadence so micro-stutters disappear completely!
   function startUnifiedWallStreamLoop(pageTiles, shouldUseHdFn, boundEpoch) {
     if (!Array.isArray(pageTiles) || !pageTiles.length) return;
     const sinceMap = new Map();    // tileKey -> lastAt timestamp
@@ -7098,6 +7598,7 @@
     const paceMs = isLargeGrid
       ? (pageTiles.length > 16 ? 210 : 145)
       : (cctvBufferMode === 'smooth3s' ? 160 : (cctvGridCols === 1 ? 80 : 105));
+
     const renderFrameToTile = (tileInfo, idx, b64Str, frameAt, mime, transport, isHd, bufSecText) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
       const imgEl = $('cctvTile_' + idx + '_img');
@@ -7107,6 +7608,7 @@
       const qEl = $('cctvTile_' + idx + '_qbadge');
       const fpsEl = $('cctvTile_' + idx + '_fps');
       if (!imgEl || !b64Str) return;
+
       const dUrl = 'data:' + (mime || 'image/jpeg') + ';base64,' + b64Str;
       const byteApprox = Math.round((b64Str.length * 3) / 4);
       let trk = cctvTileFpsTracker.get(tileKey);
@@ -7136,10 +7638,12 @@
       imgEl.style.display = 'block';
       if (msgEl) msgEl.style.display = 'none';
       if (dotEl) dotEl.style.background = '#10b981';
+
       const activeRec = cctvActiveRecorders.get(tileKey);
       if (activeRec && activeRec.ctx && activeRec.canvas) {
         try { activeRec.ctx.drawImage(imgEl, 0, 0, activeRec.canvas.width, activeRec.canvas.height); } catch (_) { }
       }
+
       const isRtsp = String(transport || '').includes('rtsp');
       if (fpsEl) {
         fpsEl.textContent = (bufSecText ? (bufSecText + ' · ') : '') + trk.fps + ' FPS · ' + trk.kbps + ' kbps';
@@ -7152,6 +7656,8 @@
         timeEl.textContent = (isRtsp ? 'RTSP ' : 'LIVE ') + new Date(Number(frameAt || Date.now())).toLocaleTimeString('en-GB', { hour12: false });
       }
     };
+
+    // Dedicated smooth 66ms playout ticker for the 3-second buffer mode
     const playoutTick = () => {
       if (boundEpoch !== cctvStreamEpoch) return;
       const camViewOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
@@ -7161,6 +7667,7 @@
           const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
           const q = playoutQueues.get(tileKey);
           if (!q || !q.frames.length) return;
+          // Target ~2.5-3.0s cushion (~32-40 frames at 15fps). Start playing once cushion reaches 16 frames (or immediately if HTTP fallback)
           const isRtsp = String(q.transport || '').includes('rtsp');
           if (!q.ready) {
             if (!isRtsp || q.frames.length >= 16 || (Date.now() - q.createdAt >= 2800)) {
@@ -7173,6 +7680,7 @@
             }
           }
           const nextFrame = q.frames.shift();
+          // If buffer grew > 44 frames (>3s), drop 1 extra old frame to stay locked at ~3s delay
           if (q.frames.length > 44) q.frames.shift();
           const bufSec = (q.frames.length / 14).toFixed(1) + 's';
           renderFrameToTile(tileInfo, idx, nextFrame.b64, nextFrame.at, q.mime, q.transport, q.hd, '🌊 ' + bufSec);
@@ -7181,6 +7689,7 @@
       setTimeout(playoutTick, 68);
     };
     playoutTick();
+
     const tickWall = async () => {
       if (boundEpoch !== cctvStreamEpoch) return;
       const camViewOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
@@ -7190,6 +7699,7 @@
         setTimeout(tickWall, 450);
         return;
       }
+
       const useBuffered = cctvBufferMode === 'smooth3s';
       const reqItems = pageTiles.map((t) => {
         const key = t.dvrId + ':' + t.channel;
@@ -7203,6 +7713,7 @@
           since_seq: sinceSeqMap.get(key) || 0,
         };
       });
+
       try {
         const res = await callCctvApi('cctvAction', 'cctv_action', {
           action: 'poll_wall_frames',
@@ -7210,6 +7721,7 @@
         });
         if (boundEpoch !== cctvStreamEpoch) return;
         const frames = (res && res.frames) || {};
+
         pageTiles.forEach((tileInfo, idx) => {
           const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
           const f = frames[tileKey];
@@ -7218,14 +7730,17 @@
           const msgEl = $('cctvTile_' + idx + '_msg');
           const dotEl = $('cctvTile_' + idx + '_dot');
           if (!imgEl) return;
+
           if (f.ok) {
             if (f.latest_seq) sinceSeqMap.set(tileKey, Number(f.latest_seq));
             if (f.at) sinceMap.set(tileKey, Number(f.at));
+
             if (useBuffered && Array.isArray(f.batch) && f.batch.length > 0) {
               let q = playoutQueues.get(tileKey);
               if (!q) {
                 q = { ready: false, createdAt: Date.now(), frames: [], mime: f.mime || 'image/jpeg', transport: f.transport || 'router', hd: Boolean(f.hd) };
                 playoutQueues.set(tileKey, q);
+                // Paint the very first frame immediately at 0ms so the user sees the camera right away while 3s buffer fills!
                 const firstFr = f.batch[0];
                 renderFrameToTile(tileInfo, idx, firstFr.b64, firstFr.at, q.mime, q.transport, q.hd, '🌊 بفرنج...');
               }
@@ -7262,12 +7777,15 @@
           }
         });
       } catch (_) { }
+
       if (boundEpoch === cctvStreamEpoch) {
         setTimeout(tickWall, paceMs);
       }
     };
+
     tickWall();
   }
+
   function applyHdZoomTransform() {
     const img = $('cctvHdImg');
     const vid = $('cctvHdVideo');
@@ -7289,14 +7807,20 @@
     }
     if (rst) rst.textContent = cctvZoomScale.toFixed(1).replace(/\.0$/, '') + 'x';
   }
+
   let cctvHdOpenedAt = 0;
+
   function openCctvHdModal(tilesList, index, forceHdOverride) {
     if (!Array.isArray(tilesList) || !tilesList.length) return;
     const safeIdx = ((index % tilesList.length) + tilesList.length) % tilesList.length;
     const item = tilesList[safeIdx];
     const wasAudioActive = Boolean(cctvAudioTarget);
+    // Automatically open in High-Definition Main Stream HD (`wantHd = true` by default when enlarged: "وعند التكبير يبقي HD")!
+    // Simultaneously preserves the instant 0ms frame/stream from the small tile while go2rtc locks onto 1080p Main Stream HD,
+    // and automatically falls back to Sub Stream SD if a legacy channel does not support subtype=0.
     const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : true;
     cctvHdOpenedAt = Date.now();
+    // Capture a fresh 0ms thumbnail on-demand from the clicked tile right before stopping background players!
     const clickedKey = item.dvrId + ':' + item.channel;
     const activeTilePlayer = cctvActiveTilePlayers.get(clickedKey);
     if (activeTilePlayer && activeTilePlayer.videoEl && activeTilePlayer.videoEl.readyState >= 2) {
@@ -7312,7 +7836,9 @@
       }
     }
     destroyHdActivePlayer();
+    // Pause frontend tile polling while modal is open, but keep server RTSP stream warm so enlarging has 0ms freeze!
     destroyAllActiveTilePlayers();
+
     cctvHdTarget = { tilesList, index: safeIdx, item, hd: wantHd };
     cctvHdEpoch += 1;
     const myHdEpoch = cctvHdEpoch;
@@ -7321,6 +7847,7 @@
     cctvPanX = 0;
     cctvPanY = 0;
     applyHdZoomTransform();
+
     if (wasAudioActive && !isAudioPlayingFor(item.dvrId, item.channel)) {
       if (!item.dvr.audio_scanned || hasChannelAudio(item.dvr, item.channel)) {
         toggleCctvAudio(item.dvr, item.channel, item.branchName + ' · ' + item.camLabel);
@@ -7328,6 +7855,7 @@
         stopCctvAudio(true);
       }
     }
+
     const modal = $('cctvHdModal');
     const title = $('cctvHdTitle');
     const sub = $('cctvHdSub');
@@ -7339,10 +7867,12 @@
     const streamSwitchBtn = $('cctvHdStreamSwitchBtn');
     const starBtn = $('cctvHdStarBtn');
     if (!modal || !img) return;
+
     if (streamSwitchBtn) {
       streamSwitchBtn.textContent = wantHd ? '✨ HD 1080p نشط (اضغط لـ SD)' : '⚡ SD سريع نشط (اضغط لـ HD 1080p)';
       streamSwitchBtn.style.color = wantHd ? '#10b981' : '#38bdf8';
     }
+
     if (title) title.textContent = '🎥 ' + item.branchName + ' — ' + item.camLabel;
     if (sub) {
       sub.textContent =
@@ -7375,6 +7905,7 @@
     syncCctvAudioButtonsUi();
     setCctvHdHudVisible(true);
     wakeCctvHdHud();
+
     let hdSinceAt = 0;
     let hdSinceSeq = 0;
     let hdFrameCounter = 0;
@@ -7387,6 +7918,7 @@
     let hdTransport = 'rtsp_router';
     let hdFallbackStarted = false;
     let hdMseVideoReady = false;
+
     const paintHdFrame = (b64Str, frameAt, bufLabel) => {
       if (!b64Str || hdMseVideoReady) return;
       const dUrl = 'data:' + hdMime + ';base64,' + b64Str;
@@ -7398,6 +7930,7 @@
         hdFrameCounter = 0;
         hdFpsWinStart = nowT;
       }
+      // Also keep cctvFrameVault updated so returning to the grid has the latest frame!
       cctvFrameVault.set(tileKey, { src: dUrl, at: frameAt || nowT, transport: hdTransport, hd: wantHd, fps: hdMeasuredFps });
       if (vid) vid.style.display = 'none';
       img.src = dUrl;
@@ -7409,6 +7942,7 @@
         badge.textContent = (bufLabel ? (bufLabel + ' · ') : '') + (isRtsp ? '● LIVE RTSP ⚡ ' : '● LIVE ') + hdMeasuredFps + ' FPS · ' + new Date(Number(frameAt || nowT)).toLocaleTimeString('en-GB', { hour12: false });
       }
     };
+
     const tickHdPlayout = () => {
       if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
       if (!modal.classList.contains('show')) return;
@@ -7431,6 +7965,7 @@
       }
       setTimeout(tickHdPlayout, 66);
     };
+
     const loopHd = async () => {
       if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
       if (!modal.classList.contains('show')) return;
@@ -7454,6 +7989,7 @@
           hdTransport = f.transport || hdTransport;
           if (f.latest_seq) hdSinceSeq = Number(f.latest_seq);
           if (f.at) hdSinceAt = Number(f.at);
+
           if (useBuffered && Array.isArray(f.batch) && f.batch.length > 0) {
             if (!cctvHdLastDataUrl) {
               paintHdFrame(f.batch[0].b64, f.batch[0].at, '🌊 بفرنج...');
@@ -7477,6 +8013,7 @@
         setTimeout(loopHd, 600);
       }
     };
+
     const startHdSnapshotLoop = () => {
       if (hdFallbackStarted || hdMseVideoReady || myHdEpoch !== cctvHdEpoch) return;
       hdFallbackStarted = true;
@@ -7486,6 +8023,10 @@
       tickHdPlayout();
       loopHd();
     };
+
+    // True Modern Cinema Hardware <video> Player in Enlarged View (Powered by go2rtc v1.9.15):
+    // Automatically connects `<video id="cctvHdVideo">` in Full HD Main Stream (`wantHd = true` on enlarge).
+    // If a specific legacy channel does not provide Main Stream (`subtype=0`) within 5.5s, seamlessly falls back to `SD` so it never stays black!
     if (vid) {
       let hdFallbackTimer = null;
       if (wantHd) {
@@ -7534,8 +8075,10 @@
       });
       return;
     }
+
     startHdSnapshotLoop();
   }
+
   function closeCctvHdModal() {
     const wasOpen = Boolean($('cctvHdModal') && $('cctvHdModal').classList.contains('show'));
     cctvHdEpoch += 1;
@@ -7554,40 +8097,50 @@
     }
     if (modal) modal.classList.remove('show');
     syncCctvAudioButtonsUi();
+    // Resume multi-camera wall streams when closing the enlarged camera modal
     if (wasOpen && $('view-cameras') && $('view-cameras').classList.contains('active')) {
       renderCctvWall();
     }
   }
+
   function toLocalDatetimeInputVal(dt) {
     const pad = (n) => String(n).padStart(2, '0');
     return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) + 'T' + pad(dt.getHours()) + ':' + pad(dt.getMinutes());
   }
+
   function toDahuaDateTimeStr(inputVal) {
     const s = String(inputVal || '').trim().replace('T', ' ');
     if (!s) return '';
     return s.length === 16 ? (s + ':00') : s;
   }
+
   let cctvActiveSubTab = 'live';
   let cctvSmartPbFoundItems = [];
   let cctvSmartPbCurrentClip = null;
+
   function toDateInputVal(dt) {
     const pad = (n) => String(n).padStart(2, '0');
     return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate());
   }
+
   function toTimeInputVal(dt) {
     const pad = (n) => String(n).padStart(2, '0');
     return pad(dt.getHours()) + ':' + pad(dt.getMinutes());
   }
+
   function switchCctvMainSubTab(tabName) {
     const nextTab = (tabName === 'playback' || tabName === 'manage') ? tabName : 'live';
     cctvActiveSubTab = nextTab;
+
     document.querySelectorAll('[data-cctv-subtab]').forEach((btn) => {
       const t = btn.getAttribute('data-cctv-subtab');
       btn.className = 'btn btn-sm ' + (t === nextTab ? 'btn-primary' : 'btn-ghost');
     });
+
     if ($('cctvSubTabLive')) $('cctvSubTabLive').style.display = nextTab === 'live' ? 'flex' : 'none';
     if ($('cctvSubTabPlayback')) $('cctvSubTabPlayback').style.display = nextTab === 'playback' ? 'flex' : 'none';
     if ($('cctvSubTabManage')) $('cctvSubTabManage').style.display = nextTab === 'manage' ? 'flex' : 'none';
+
     if (nextTab === 'live') {
       const pbVid = $('cctvSmartPbVideo');
       if (pbVid) {
@@ -7595,6 +8148,7 @@
       }
       renderCctvWall();
     } else if (nextTab === 'playback') {
+      // Pause background live wall streams so 100% of DVR bandwidth goes to video playback!
       cctvStreamEpoch += 1;
       destroyAllActiveTilePlayers();
       callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => { });
@@ -7612,6 +8166,7 @@
       refreshCctvBridgeDevicesDropdown();
     }
   }
+
   function syncCctvSmartPlaybackDropdowns(prefDvrId, prefChannel) {
     const bSel = $('cctvSmartPbBranch');
     const cSel = $('cctvSmartPbChannel');
@@ -7625,6 +8180,7 @@
     bSel.innerHTML = cctvDvrs.map((d) => '<option value="' + esc(d.id) + '">🏢 ' + esc(d.name) + ' (' + (d.channels_count || 8) + ' كاميرات)</option>').join('');
     const chosenDvr = cctvDvrs.find((d) => d.id === curBranch) || cctvDvrs[0];
     bSel.value = chosenDvr.id;
+
     const fillPbChannels = (dvrObj, selCh) => {
       const cnt = Math.max(1, Number((dvrObj && dvrObj.channels_count) || 8));
       const opts = [];
@@ -7643,6 +8199,7 @@
       }
     };
     fillPbChannels(chosenDvr, prefChannel || cSel.value || 1);
+
     if ($('cctvSmartPbDate') && !$('cctvSmartPbDate').value) {
       const now = new Date();
       $('cctvSmartPbDate').value = toDateInputVal(now);
@@ -7651,15 +8208,18 @@
       if ($('cctvSmartPbToTime')) $('cctvSmartPbToTime').value = toTimeInputVal(now);
     }
   }
+
   function applySmartPbPreset(presetKey) {
     const now = new Date();
     const dateEl = $('cctvSmartPbDate');
     const fromEl = $('cctvSmartPbFromTime');
     const toEl = $('cctvSmartPbToTime');
     if (!dateEl || !fromEl || !toEl) return;
+
     document.querySelectorAll('[data-pb-preset]').forEach((b) => {
       b.className = 'btn btn-sm ' + (b.getAttribute('data-pb-preset') === presetKey ? 'btn-primary' : 'btn-ghost');
     });
+
     if (presetKey === '15m') {
       const st = new Date(now.getTime() - 15 * 60 * 1000);
       dateEl.value = toDateInputVal(st);
@@ -7686,11 +8246,13 @@
     }
     runSmartTimelinePlaybackSearch();
   }
+
   function parseDahuaTimeSecondsOfDay(dtStr) {
     const m = String(dtStr || '').match(/(\d{2}):(\d{2})(?::(\d{2}))?/);
     if (!m) return 0;
     return (Number(m[1]) * 3600) + (Number(m[2]) * 60) + Number(m[3] || 0);
   }
+
   function renderSmartTimelineBar(items, dvrId, ch, dateStr) {
     const bar = $('cctvSmartPbTimelineBar');
     if (!bar) return;
@@ -7699,6 +8261,7 @@
       const pct = ((h / 24) * 100).toFixed(2);
       hourGridHtml.push('<div style="position:absolute;top:0;bottom:0;left:' + pct + '%;width:1px;background:rgba(148,163,184,0.16);pointer-events:none;"></div>');
     }
+
     const blocksHtml = (items || []).map((it, idx) => {
       const stSec = Math.max(0, Math.min(86399, parseDahuaTimeSecondsOfDay(it.start_time)));
       let etSec = Math.max(stSec + 60, Math.min(86400, parseDahuaTimeSecondsOfDay(it.end_time)));
@@ -7713,7 +8276,9 @@
         'title="🟩 مقطع مسجل: ' + esc(it.start_time) + ' ⬅ ' + esc(it.end_time) + ' (اضغط للتشغيل فوراً)"></div>'
       );
     }).join('');
+
     bar.innerHTML = hourGridHtml.join('') + blocksHtml;
+
     bar.onclick = (ev) => {
       const segEl = ev.target.closest('[data-smart-pb-seg-idx]');
       if (segEl) {
@@ -7724,6 +8289,7 @@
           return;
         }
       }
+      // Clicked anywhere on the 24h ruler -> calculate exact HH:MM:SS and play a 60s clip from that timestamp!
       const rect = bar.getBoundingClientRect();
       if (!rect.width) return;
       const ratio = Math.max(0, Math.min(0.999, (ev.clientX - rect.left) / rect.width));
@@ -7740,12 +8306,15 @@
       playSmartTimelineClip(dvrId, ch, `${day} ${hh}:${mm}:${ss}`, `${day} ${ehh}:${emm}:${ess}`, -1);
     };
   }
+
   function playSmartTimelineClip(dvrId, ch, startTimeStr, endTimeStr, activeIdx) {
     if (!dvrId || !startTimeStr) return;
     const dvr = cctvDvrs.find((d) => d.id === dvrId);
     const branchName = (dvr && dvr.name) || dvrId;
     const customName = (dvr && dvr.channel_names && dvr.channel_names[String(ch)]) || '';
     const camTitle = 'كاميرا ' + ch + (customName ? (' · ' + customName) : '');
+
+    // Cap single streamed segment to 60 seconds so it transcodes & starts playing in 2-3 seconds
     const stDate = new Date(String(startTimeStr).replace(' ', 'T'));
     const etDate = new Date(String(endTimeStr || startTimeStr).replace(' ', 'T'));
     let safeEt = endTimeStr;
@@ -7753,13 +8322,16 @@
       const capped = new Date(stDate.getTime() + 60000);
       safeEt = toDahuaDateTimeStr(toLocalDatetimeInputVal(capped));
     }
+
     const clipUrl = buildCctvClipUrl(dvrId, ch, startTimeStr, safeEt) + '&_t=' + Date.now();
     cctvSmartPbCurrentClip = { dvrId, ch, startTime: startTimeStr, endTime: safeEt, url: clipUrl, branchName, camTitle };
+
     const vid = $('cctvSmartPbVideo');
     const empty = $('cctvSmartPbEmptyState');
     const titleEl = $('cctvSmartPbPlayerTitle');
     const badgeEl = $('cctvSmartPbPlayerBadge');
     const dlBtn = $('cctvSmartPbDownloadBtn');
+
     if (titleEl) {
       titleEl.textContent = '🎬 ' + branchName + ' · ' + camTitle + ' (' + startTimeStr + ')';
     }
@@ -7770,11 +8342,13 @@
     if (dlBtn) {
       dlBtn.disabled = false;
     }
+
     document.querySelectorAll('[data-smart-pb-row]').forEach((el) => {
       const rowIdx = Number(el.getAttribute('data-smart-pb-row'));
       el.style.borderColor = rowIdx === activeIdx ? '#38bdf8' : 'var(--border)';
       el.style.background = rowIdx === activeIdx ? 'rgba(56,189,248,0.12)' : 'var(--surface-2)';
     });
+
     if (vid) {
       if (empty) {
         empty.style.display = 'block';
@@ -7788,6 +8362,7 @@
       try { vid.pause(); } catch (_) { }
       vid.src = clipUrl;
       vid.load();
+
       vid.onloadeddata = () => {
         if (empty) empty.style.display = 'none';
         vid.style.display = 'block';
@@ -7797,6 +8372,7 @@
         }
         vid.play().catch(() => { });
       };
+
       vid.onerror = () => {
         if (badgeEl) {
           badgeEl.className = 'badge red';
@@ -7812,6 +8388,7 @@
       };
     }
   }
+
   async function runSmartTimelinePlaybackSearch() {
     const bSel = $('cctvSmartPbBranch');
     const cSel = $('cctvSmartPbChannel');
@@ -7822,6 +8399,7 @@
     const listBox = $('cctvSmartPbSegmentsList');
     const statusBadge = $('cctvSmartPbTimelineStatus');
     const countBadge = $('cctvSmartPbCountBadge');
+
     if (!bSel || !cSel || !listBox) return;
     const dvrId = bSel.value;
     const ch = Number(cSel.value || 1);
@@ -7830,10 +8408,12 @@
     const toTime = ((toEl && toEl.value) || '23:59').slice(0, 5) + ':59';
     const st = `${dayStr} ${fromTime}`;
     const et = `${dayStr} ${toTime}`;
+
     if (!dvrId) {
       toast('اختر الفرع أولاً', 'error');
       return;
     }
+
     const orig = btn ? btn.innerHTML : '';
     if (btn) {
       btn.disabled = true;
@@ -7844,15 +8424,17 @@
       statusBadge.textContent = '⏳ جاري قراءة جدول التسجيلات من هارد الـ DVR...';
     }
     listBox.innerHTML = '<div class="hint" style="padding:18px;text-align:center;">⏳ جاري الاستعلام من هارد الـ DVR في الفرع...</div>';
+
     try {
       const res = await callCctvApi('cctvAction', 'cctv_action', {
         action: 'search_recordings',
-        payload: { dvr_id: c.dvrId, channel: Number(c.ch || 1), start_time: c.startTime, end_time: c.endTime },
+        payload: { dvr_id: dvrId, channel: ch, start_time: st, end_time: et },
       });
       if (res && res.ok && Array.isArray(res.items)) {
         cctvSmartPbFoundItems = res.items;
         renderSmartTimelineBar(res.items, dvrId, ch, dayStr);
         if (countBadge) countBadge.textContent = res.items.length + ' مقطع';
+
         if (!res.items.length) {
           if (statusBadge) {
             statusBadge.className = 'badge amber';
@@ -7900,6 +8482,7 @@
       }
     }
   }
+
   function syncCctvNamingBranchDropdown(prefDvrId) {
     const sel = $('cctvNamingBranchSelect');
     if (!sel) return;
@@ -7912,6 +8495,7 @@
     const chosen = cctvDvrs.find((d) => d.id === cur) || cctvDvrs[0];
     sel.value = chosen.id;
   }
+
   function renderCctvBulkNamingTable(prefDvrId) {
     const wrap = $('cctvBulkNamingTableWrap');
     const sel = $('cctvNamingBranchSelect');
@@ -7926,6 +8510,7 @@
     const names = dvr.channel_names || {};
     const hiddenSet = new Set(Array.isArray(dvr.hidden_channels) ? dvr.hidden_channels.map(Number) : []);
     const deadSet = new Set(Array.isArray(dvr.dead_channels) ? dvr.dead_channels.map(Number) : []);
+
     const rows = [];
     for (let ch = 1; ch <= cnt; ch++) {
       const curTitle = names[String(ch)] || '';
@@ -7937,6 +8522,7 @@
         : (isDead
           ? '<span class="badge amber">📵 بلا إشارة حالياً</span>'
           : '<span class="badge green">🟢 نشطة' + (hasMic ? ' · 🎙️ بصوت' : '') + '</span>');
+
       rows.push(
         '<tr style="border-bottom:1px solid var(--border);font-size:12.5px;">' +
         '<td style="padding:7px 10px;font-weight:800;white-space:nowrap;">🎥 كاميرا ' + ch + '</td>' +
@@ -7962,6 +8548,7 @@
         '</tr>'
       );
     }
+
     wrap.innerHTML =
       '<table style="width:100%;border-collapse:collapse;text-align:right;">' +
       '<thead>' +
@@ -7976,6 +8563,7 @@
       '<tbody>' + rows.join('') + '</tbody>' +
       '</table>';
   }
+
   async function saveCctvBulkChannelNames() {
     const sel = $('cctvNamingBranchSelect');
     const btn = $('cctvSaveBulkNamesBtn');
@@ -7983,6 +8571,7 @@
     const dvrId = sel.value;
     const channelNames = {};
     const hiddenChannels = [];
+
     document.querySelectorAll('[data-bulk-cam-name]').forEach((inp) => {
       const ch = Number(inp.getAttribute('data-bulk-cam-name') || 0);
       if (ch >= 1) {
@@ -7995,6 +8584,7 @@
         hiddenChannels.push(ch);
       }
     });
+
     const orig = btn ? btn.innerHTML : '';
     if (btn) {
       btn.disabled = true;
@@ -8028,15 +8618,18 @@
       }
     }
   }
+
   function openCctvPlaybackModal(prefDvrId, prefChannel) {
     if (!cctvDvrs.length) {
       toast('أضف جهاز DVR أولاً لاسترجاع التسجيلات', 'error');
       return;
     }
+    // Redirect to the new in-page Smart 24h Timeline Playback Studio tab!
     syncCctvSmartPlaybackDropdowns(prefDvrId, prefChannel || 1);
     switchCctvMainSubTab('playback');
     runSmartTimelinePlaybackSearch();
   }
+
   function buildCctvClipUrl(dvrId, channel, startTime, endTime) {
     const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
     const qs = new URLSearchParams({
@@ -8048,6 +8641,7 @@
     if (tok) qs.set('token', tok);
     return '/api/cctv/clip?' + qs.toString();
   }
+
   async function downloadCctvSnapshotUrl(srcUrl, fileName) {
     if (!srcUrl) {
       toast('انتظر ظهور صورة الكاميرا أولاً', 'error');
@@ -8075,6 +8669,7 @@
       toast('تعذر حفظ اللقطة: ' + (e.message || e), 'error');
     }
   }
+
   async function refreshCctvBridgeDevicesDropdown(selectedId) {
     const sel = $('cctvBridgeDeviceSelect');
     if (!sel) return;
@@ -8099,12 +8694,14 @@
     if (curVal) sel.value = curVal;
     checkSelectedBridgeDeviceVersion();
   }
+
   function isClientVerReadyForCctv(verStr) {
     const p = String(verStr || '0.0.0').trim().replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
     if ((p[0] || 0) !== 1) return (p[0] || 0) > 1;
     if ((p[1] || 0) !== 1) return (p[1] || 0) > 1;
     return (p[2] || 0) >= 0;
   }
+
   function checkSelectedBridgeDeviceVersion() {
     const box = $('cctvBridgeUpgradeBox');
     const txt = $('cctvBridgeUpgradeText');
@@ -8127,6 +8724,7 @@
     }
     box.style.display = 'flex';
   }
+
   function syncCctvModeRowsUi(modeVal) {
     const mode = modeVal || (($('cctvModeSelect') && $('cctvModeSelect').value) || 'router');
     if ($('cctvRouterRow')) $('cctvRouterRow').style.display = mode === 'router' ? '' : 'none';
@@ -8143,6 +8741,7 @@
         : 'يعمل برنامج <b>IT ELKHAWGA Client v1.1.0</b> على جهاز الفرع كجسر محلي آمن لجلب البث وفحص الهارد واسترجاع المقاطع لحظة الطلب فقط دون الحاجة لـ Static IP.';
     }
   }
+
   function resetCctvForm() {
     cctvDetectedChannelNames = null;
     if ($('cctvEditIdInput')) $('cctvEditIdInput').value = '';
@@ -8166,6 +8765,7 @@
     if ($('cctvTestResultBanner')) $('cctvTestResultBanner').style.display = 'none';
     if ($('cctvScanResultsBox')) $('cctvScanResultsBox').style.display = 'none';
   }
+
   function collectCctvFormPayload() {
     const rawMode = ($('cctvModeSelect') && $('cctvModeSelect').value) || 'router';
     const mode = rawMode === 'router' ? 'router' : (rawMode === 'direct' ? 'direct' : 'bridge');
@@ -8190,6 +8790,7 @@
     }
     return out;
   }
+
   async function loadCctvDvrs(reRenderWall) {
     try {
       const res = await callCctvApi('cctvListDvrs', 'cctv_list_dvrs', {});
@@ -8207,10 +8808,12 @@
       }
     } catch (_) { }
   }
+
   async function openCamerasView() {
     await loadCctvDvrs(false);
     renderCctvWall();
     ensureCctvAutoSignalLoop();
+    // Auto-discover microphone-enabled channels once in the background so `🎙️` badges appear automatically
     for (const d of cctvDvrs) {
       if (d && d.enabled !== false && !d.audio_scanned && !cctvAudioScanAttempted.has(d.id)) {
         cctvAudioScanAttempted.add(d.id);
@@ -8230,6 +8833,7 @@
       }
     }
   }
+
   (function initCctvUi() {
     if ($('cctvBranchSelect')) {
       $('cctvBranchSelect').addEventListener('change', (e) => {
@@ -8257,6 +8861,7 @@
         renderCctvWall();
       });
     });
+
     if ($('cctvEngineModeSelect')) {
       $('cctvEngineModeSelect').value = cctvEngineMode;
       $('cctvEngineModeSelect').addEventListener('change', (e) => {
@@ -8273,6 +8878,7 @@
         toast(lbls[cctvEngineMode] || lbls.nextgen);
       });
     }
+
     if ($('cctvSaveLayoutBtn')) {
       $('cctvSaveLayoutBtn').addEventListener('click', () => {
         const computed = getVisibleCctvTiles();
@@ -8289,6 +8895,7 @@
         toast('💾 تم حفظ تخطيط وترتيب الكاميرات بنجاح (Layout Saved)');
       });
     }
+
     if ($('cctvResetLayoutBtn')) {
       $('cctvResetLayoutBtn').addEventListener('click', () => {
         cctvCustomLayoutOrder = [];
@@ -8297,6 +8904,7 @@
         toast('↺ تمت استعادة الترتيب الافتراضي للكاميرات');
       });
     }
+
     if ($('cctvStreamQualitySelect')) {
       $('cctvStreamQualitySelect').value = cctvStreamQualityMode;
       $('cctvStreamQualitySelect').addEventListener('change', (e) => {
@@ -8311,6 +8919,7 @@
         toast(msg);
       });
     }
+
     if ($('cctvBufferModeSelect')) {
       $('cctvBufferModeSelect').value = cctvBufferMode;
       $('cctvBufferModeSelect').addEventListener('change', (e) => {
@@ -8322,6 +8931,7 @@
           : '⚡ تم تفعيل وضع البث اللحظي منخفض التأخير (<0.4s)');
       });
     }
+
     const syncAspectFitButtons = () => {
       const fitCss = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
       const lbl = cctvAspectFitMode === 'contain' ? '📐 Fit to Screen' : '🖼️ Fill Screen';
@@ -8334,6 +8944,7 @@
       if ($('cctvHdVideo')) $('cctvHdVideo').style.objectFit = fitCss;
     };
     syncAspectFitButtons();
+
     const toggleAspectFitMode = () => {
       cctvAspectFitMode = cctvAspectFitMode === 'contain' ? 'fill' : 'contain';
       localStorage.setItem('ibp_cctv_aspect_fit', cctvAspectFitMode);
@@ -8342,6 +8953,7 @@
         ? '📐 تم تفعيل Fit to Screen (المحافظة على الأبعاد الأصلية بدون تمدد)'
         : '🖼️ تم تفعيل Fill Screen (ملء شاشة المشغل بالكامل 100% بدون حواف)');
     };
+
     if ($('cctvHdStreamSwitchBtn')) {
       $('cctvHdStreamSwitchBtn').addEventListener('click', () => {
         if (!cctvHdTarget) return;
@@ -8350,6 +8962,7 @@
         toast(nextHd ? '✨ تم التحويل إلى البث الرئيسي Main Stream HD' : '⚡ تم التحويل إلى البث الفرعي Sub Stream SD');
       });
     }
+
     if ($('cctvHdPipBtn')) {
       $('cctvHdPipBtn').addEventListener('click', async () => {
         const vid = $('cctvHdVideo');
@@ -8371,9 +8984,11 @@
         }
       });
     }
+
     if ($('cctvHdCloseBtnTop')) {
       $('cctvHdCloseBtnTop').addEventListener('click', closeCctvHdModal);
     }
+
     const toggleHdTrueFullscreen = async () => {
       const stage = $('cctvTheaterStage') || $('cctvHdModalCard') || $('cctvHdModal');
       if (!stage) return;
@@ -8387,16 +9002,22 @@
         toast('تعذر تفعيل ملء الشاشة: ' + (err.message || err), 'error');
       }
     };
+
     if ($('cctvHdTrueFullscreenBtn')) {
       $('cctvHdTrueFullscreenBtn').addEventListener('click', toggleHdTrueFullscreen);
     }
     if ($('cctvHdViewport')) {
       $('cctvHdViewport').addEventListener('dblclick', (ev) => {
         if (ev.target.closest('button') || ev.target.closest('#cctvPtzPad')) return;
+        // Ignore the 2nd click of the user's double-click that just opened the modal (<650ms ago)!
         if (Date.now() - cctvHdOpenedAt < 650) return;
+        // Just like Dahua SmartPSS: double-clicking the enlarged camera returns cleanly to the multi-camera grid!
         closeCctvHdModal();
       });
     }
+
+    // Auto-hide HUD controls after 2.5s of mouse/touch inactivity in Enlarged Camera & Fullscreen Wall,
+    // and immediately restore them on any mouse movement, wheel scroll, key press, or touch!
     const hdModalEl = $('cctvHdModal');
     if (hdModalEl) {
       ['mousemove', 'pointermove', 'mousedown', 'pointerdown', 'wheel', 'touchstart', 'touchmove'].forEach((evtName) => {
@@ -8417,12 +9038,14 @@
       wakeCctvHdHud();
       wakeCctvWallFsHud();
     }, { passive: true });
+
     if ($('cctvAspectFitBtn')) {
       $('cctvAspectFitBtn').addEventListener('click', toggleAspectFitMode);
     }
     if ($('cctvHdFitToggleBtn')) {
       $('cctvHdFitToggleBtn').addEventListener('click', toggleAspectFitMode);
     }
+
     if ($('cctvFullscreenWallBtn')) {
       $('cctvFullscreenWallBtn').addEventListener('click', async () => {
         const stage = $('cctvTheaterStage') || $('view-cameras');
@@ -8438,6 +9061,7 @@
         }
       });
     }
+
     document.addEventListener('fullscreenchange', () => {
       const isFs = Boolean(document.fullscreenElement);
       const stage = $('cctvTheaterStage');
@@ -8465,6 +9089,7 @@
         renderCctvWall();
       }
     });
+
     if ($('cctvAutoHideSwitch')) {
       $('cctvAutoHideSwitch').addEventListener('change', async (e) => {
         const val = Boolean(e.target.checked);
@@ -8477,6 +9102,8 @@
         }).catch(() => { });
       });
     }
+
+    // Enterprise VMS Controls: Tree Sidebar, Smart Functional Zones, Instant Search, Paging & Fleet Matrix
     if ($('cctvTreeToggleBtn')) {
       $('cctvTreeToggleBtn').addEventListener('click', () => {
         cctvTreeSidebarOpen = !cctvTreeSidebarOpen;
@@ -8564,15 +9191,18 @@
         if ($('cctvCheckHealthBtn')) $('cctvCheckHealthBtn').click();
       });
     }
+
     if ($('cctvAutoTourBtn')) {
       $('cctvAutoTourBtn').addEventListener('click', toggleCctvAutoTour);
     }
+
     if ($('cctvOpenPlaybackBtn')) {
       $('cctvOpenPlaybackBtn').addEventListener('click', () => {
         const prefId = (cctvSelectedBranch !== 'all' && cctvSelectedBranch !== 'vip') ? cctvSelectedBranch : '';
         openCctvPlaybackModal(prefId, 1);
       });
     }
+
     if ($('cctvCheckHealthBtn')) {
       $('cctvCheckHealthBtn').addEventListener('click', async () => {
         const btn = $('cctvCheckHealthBtn');
@@ -8596,6 +9226,7 @@
         }
       });
     }
+
     if ($('cctvPlayPauseBtn')) {
       $('cctvPlayPauseBtn').addEventListener('click', () => {
         cctvLivePlaying = !cctvLivePlaying;
@@ -8606,6 +9237,7 @@
         renderCctvWall();
       });
     }
+
     if ($('cctvMuteTopBtn')) {
       $('cctvMuteTopBtn').addEventListener('click', () => {
         stopCctvAudio(true);
@@ -8625,6 +9257,7 @@
         toggleCctvAudio(it.dvr, it.channel, it.branchName + ' · ' + it.camLabel);
       });
     }
+
     if ($('cctvOpenLogsBtn')) {
       $('cctvOpenLogsBtn').addEventListener('click', async () => {
         try {
@@ -8650,6 +9283,7 @@
         }
       });
     }
+
     if ($('cctvRefreshNowBtn')) {
       $('cctvRefreshNowBtn').addEventListener('click', () => {
         cctvLivePlaying = true;
@@ -8660,6 +9294,7 @@
         loadCctvDvrs(true);
       });
     }
+
     if ($('cctvSuperOnlySwitch')) {
       $('cctvSuperOnlySwitch').addEventListener('change', async (e) => {
         const val = Boolean(e.target.checked);
@@ -8673,6 +9308,7 @@
         }
       });
     }
+
     if ($('cctvManageToggleBtn')) {
       $('cctvManageToggleBtn').addEventListener('click', () => {
         const pnl = $('cctvManagePanel');
@@ -8806,6 +9442,7 @@
     if ($('cctvResetFormBtn')) {
       $('cctvResetFormBtn').addEventListener('click', resetCctvForm);
     }
+
     if ($('cctvAutoScanBtn')) {
       $('cctvAutoScanBtn').addEventListener('click', async () => {
         const btn = $('cctvAutoScanBtn');
@@ -8850,6 +9487,7 @@
         }
       });
     }
+
     if ($('cctvTestBtn')) {
       $('cctvTestBtn').addEventListener('click', async () => {
         const btn = $('cctvTestBtn');
@@ -8898,6 +9536,7 @@
         }
       });
     }
+
     if ($('cctvSaveBtn')) {
       $('cctvSaveBtn').addEventListener('click', async () => {
         const btn = $('cctvSaveBtn');
@@ -8926,6 +9565,7 @@
         }
       });
     }
+
     document.addEventListener('click', async (e) => {
       const pickBtn = e.target.closest('[data-pick-dvr-ip]');
       if (pickBtn) {
@@ -8934,12 +9574,14 @@
         toast('✓ تم تعبئة عنوان IP والمنفذ تلقائياً');
         return;
       }
+
       const subTabBtn = e.target.closest('[data-cctv-subtab]');
       if (subTabBtn) {
         const t = subTabBtn.getAttribute('data-cctv-subtab') || 'live';
         switchCctvMainSubTab(t);
         return;
       }
+
       const qModeBtn = e.target.closest('[data-cctv-qmode]');
       if (qModeBtn) {
         const nextQ = qModeBtn.getAttribute('data-cctv-qmode') === 'main' ? 'main' : 'sub';
@@ -8953,6 +9595,7 @@
           : '⚡ تم تفعيل العرض السريع السلس (Sub Stream SD) للشبكة — وعند تكبير أي كاميرا تتحول تلقائياً إلى HD 1080p');
         return;
       }
+
       const branchPillBtn = e.target.closest('[data-cctv-branch-pill]');
       if (branchPillBtn) {
         const bId = branchPillBtn.getAttribute('data-cctv-branch-pill') || 'all';
@@ -8963,11 +9606,13 @@
         renderCctvWall();
         return;
       }
+
       const pbPresetBtn = e.target.closest('[data-pb-preset]');
       if (pbPresetBtn) {
         applySmartPbPreset(pbPresetBtn.getAttribute('data-pb-preset') || '1h');
         return;
       }
+
       const pbPlayBtn = e.target.closest('[data-smart-pb-play]');
       if (pbPlayBtn) {
         const idx = Number(pbPlayBtn.getAttribute('data-smart-pb-play') || 0);
@@ -8979,6 +9624,7 @@
         }
         return;
       }
+
       const pbSpeedBtn = e.target.closest('[data-pb-speed]');
       if (pbSpeedBtn) {
         const spd = Number(pbSpeedBtn.getAttribute('data-pb-speed') || 1) || 1;
@@ -8992,6 +9638,7 @@
         toast('⏩ سرعة تشغيل التسجيل: ' + spd + 'x');
         return;
       }
+
       const bulkTagBtn = e.target.closest('[data-bulk-tag-ch]');
       if (bulkTagBtn) {
         const ch = bulkTagBtn.getAttribute('data-bulk-tag-ch');
@@ -9005,6 +9652,7 @@
         }
         return;
       }
+
       const watchBtn = e.target.closest('[data-cctv-watch]');
       if (watchBtn) {
         cctvSelectedBranch = watchBtn.getAttribute('data-cctv-watch') || 'all';
@@ -9014,6 +9662,7 @@
         renderCctvWall();
         return;
       }
+
       const zoneBtn = e.target.closest('[data-cctv-zone]');
       if (zoneBtn) {
         const z = zoneBtn.getAttribute('data-cctv-zone') || 'all';
@@ -9028,6 +9677,7 @@
         renderCctvWall();
         return;
       }
+
       const treeBranchEl = e.target.closest('[data-tree-branch]');
       if (treeBranchEl) {
         const bId = treeBranchEl.getAttribute('data-tree-branch');
@@ -9038,6 +9688,7 @@
         }
         return;
       }
+
       const treeWatchBtn = e.target.closest('[data-tree-watch]');
       if (treeWatchBtn) {
         const bId = treeWatchBtn.getAttribute('data-tree-watch') || 'all';
@@ -9049,6 +9700,7 @@
         else renderCctvWall();
         return;
       }
+
       const treeCamOpen = e.target.closest('[data-tree-cam-open]');
       if (treeCamOpen) {
         const raw = treeCamOpen.getAttribute('data-tree-cam-open') || '';
@@ -9075,6 +9727,7 @@
         }
         return;
       }
+
       const treeCamFav = e.target.closest('[data-tree-cam-fav]');
       if (treeCamFav) {
         e.stopPropagation();
@@ -9085,6 +9738,7 @@
         }
         return;
       }
+
       const treeCamTag = e.target.closest('[data-tree-cam-tag]');
       if (treeCamTag) {
         e.stopPropagation();
@@ -9115,6 +9769,7 @@
         }
         return;
       }
+
       const pullBtn = e.target.closest('[data-cctv-pullnames]');
       if (pullBtn) {
         const id = pullBtn.getAttribute('data-cctv-pullnames');
@@ -9139,6 +9794,7 @@
         }
         return;
       }
+
       const unhideBtn = e.target.closest('[data-cctv-unhideall]');
       if (unhideBtn) {
         const id = unhideBtn.getAttribute('data-cctv-unhideall');
@@ -9155,6 +9811,7 @@
         }
         return;
       }
+
       const editBtn = e.target.closest('[data-cctv-edit]');
       if (editBtn) {
         const id = editBtn.getAttribute('data-cctv-edit');
@@ -9189,6 +9846,7 @@
         checkSelectedBridgeDeviceVersion();
         return;
       }
+
       const delBtn = e.target.closest('[data-cctv-del]');
       if (delBtn) {
         const id = delBtn.getAttribute('data-cctv-del');
@@ -9205,6 +9863,7 @@
         }
         return;
       }
+
       const toggleQBtn = e.target.closest('[data-cctv-toggle-q]');
       if (toggleQBtn) {
         e.stopPropagation();
@@ -9223,6 +9882,7 @@
         }
         return;
       }
+
       const recBtn = e.target.closest('[data-cctv-rec]');
       if (recBtn) {
         e.stopPropagation();
@@ -9295,6 +9955,7 @@
         }
         return;
       }
+
       const pipBtn = e.target.closest('[data-cctv-pip]');
       if (pipBtn) {
         e.stopPropagation();
@@ -9316,6 +9977,7 @@
         }
         return;
       }
+
       const audBtn = e.target.closest('[data-cctv-audio]');
       if (audBtn) {
         e.stopPropagation();
@@ -9327,6 +9989,7 @@
         }
         return;
       }
+
       const favBtn = e.target.closest('[data-cctv-fav]');
       if (favBtn) {
         e.stopPropagation();
@@ -9336,6 +9999,7 @@
         if (tile) await toggleChannelFav(tile.dvrId, tile.channel);
         return;
       }
+
       const hdBtn = e.target.closest('[data-cctv-hd]');
       if (hdBtn) {
         e.stopPropagation();
@@ -9348,6 +10012,7 @@
         openCctvHdModal(allList, exactIdx !== -1 ? exactIdx : (cctvChannelPage * perPage + tileIdx));
         return;
       }
+
       const snapBtn = e.target.closest('[data-cctv-snap]');
       if (snapBtn) {
         e.stopPropagation();
@@ -9361,6 +10026,7 @@
         await downloadCctvSnapshotUrl(snapUrl, fname);
         return;
       }
+
       const ptzBtn = e.target.closest('[data-ptz-code]');
       if (ptzBtn && cctvHdTarget && cctvHdTarget.item) {
         const code = ptzBtn.getAttribute('data-ptz-code');
@@ -9373,12 +10039,14 @@
         }
         return;
       }
+
       const clipDlBtn = e.target.closest('[data-pb-clip]');
       if (clipDlBtn) {
         const dvrId = clipDlBtn.getAttribute('data-pb-dvr');
         const ch = clipDlBtn.getAttribute('data-pb-ch');
         const st = clipDlBtn.getAttribute('data-pb-st');
         const et = clipDlBtn.getAttribute('data-pb-et');
+        // Cap clip window to 60 seconds from start so download finishes in seconds with zero branch lag
         const stDate = new Date(st.replace(' ', 'T'));
         const etDate = new Date(et.replace(' ', 'T'));
         let safeEt = et;
@@ -9403,6 +10071,8 @@
         return;
       }
     });
+
+    // HD Digital Zoom & Pan bindings
     if ($('cctvHdZoomInBtn')) {
       $('cctvHdZoomInBtn').addEventListener('click', () => {
         cctvZoomScale = Math.min(5, cctvZoomScale + 0.5);
@@ -9448,6 +10118,7 @@
         }
       });
     }
+
     if ($('cctvHdStarBtn')) {
       $('cctvHdStarBtn').addEventListener('click', async () => {
         if (!cctvHdTarget || !cctvHdTarget.item) return;
@@ -9507,6 +10178,7 @@
         if (it) openCctvPlaybackModal(it.dvrId, it.channel);
       });
     }
+
     if ($('cctvHdCloseBtn')) $('cctvHdCloseBtn').addEventListener('click', closeCctvHdModal);
     if ($('cctvHdModal')) {
       $('cctvHdModal').addEventListener('click', (e) => {
@@ -9531,12 +10203,16 @@
         downloadCctvSnapshotUrl(snapUrl, fname);
       });
     }
+
+    // Keyboard shortcuts for Enterprise CCTV Player:
+    // F = Fullscreen, M = Mute/Unmute, S = Screenshot, P = Picture-in-Picture, ArrowLeft/Right = Prev/Next Camera, Escape = Close
     window.addEventListener('keydown', (ev) => {
       const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ev.target && ev.target.isContentEditable)) return;
       const hdOpen = Boolean($('cctvHdModal') && $('cctvHdModal').classList.contains('show'));
       const camViewOpen = Boolean($('view-cameras') && $('view-cameras').classList.contains('active'));
       if (!hdOpen && !camViewOpen) return;
+
       const key = String(ev.key || '').toLowerCase();
       if (ev.key === 'Escape' && hdOpen) {
         ev.preventDefault();
@@ -9583,6 +10259,8 @@
         }
       }
     });
+
+    // In-Page Smart 24h Timeline Playback Studio & Bulk Camera Naming Table bindings
     if ($('cctvSmartPbBranch')) {
       $('cctvSmartPbBranch').addEventListener('change', (e) => {
         syncCctvSmartPlaybackDropdowns(e.target.value, 1);
@@ -9612,7 +10290,7 @@
         if (isNativeTauriOrigin) {
           const dlRes = await callCctvApi('cctvAction', 'cctv_action', {
             action: 'download_clip_local',
-            payload: { dvr_id: dvrId, channel: ch, start_time: st, end_time: et },
+            payload: { dvr_id: c.dvrId, channel: Number(c.ch || 1), start_time: c.startTime, end_time: c.endTime },
           });
           if (dlRes && (dlRes.ok || dlRes.success)) {
             toast('✅ تم حفظ مقطع الفيديو في التنزيلات وفتح المجلد');
@@ -9625,6 +10303,7 @@
       });
     }
   })();
+
   /* ==========================================================================
      Biometrics & Attendance Center (ZKTeco Port 4370 + Hikvision ISAPI)
      ========================================================================== */
@@ -9632,6 +10311,7 @@
   let bioLogs = [];
   let bioSummary = { total_devices: 0, online_devices: 0, offline_devices: 0, total_logs: 0, today_logs: 0 };
   let bioPollTimer = null;
+
   async function callBiometricsApi(action, payload) {
     const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
     const baseOrigin = resolveCctvRelayOrigin();
@@ -9665,6 +10345,7 @@
     if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
     return data.result;
   }
+
   function showBioBanner(msg, isError) {
     const el = $('bioActionStatusBanner');
     if (!el) return;
@@ -9678,12 +10359,14 @@
     el.style.color = isError ? '#ef4444' : '#10b981';
     el.textContent = msg;
   }
+
   function updateBiometricsKpis() {
     const total = Number(bioSummary.total_devices || bioDevices.length || 0);
     const online = Number(bioSummary.online_devices != null ? bioSummary.online_devices : bioDevices.filter((d) => d.online).length);
     const offline = Math.max(0, total - online);
     const totalLogs = Number(bioSummary.total_logs != null ? bioSummary.total_logs : bioLogs.length);
     const todayLogs = Number(bioSummary.today_logs || 0);
+
     if ($('bioKpiTotalDevices')) $('bioKpiTotalDevices').textContent = String(total);
     if ($('bioKpiOnlineDevices')) $('bioKpiOnlineDevices').textContent = String(online);
     if ($('bioKpiOfflineDevices')) $('bioKpiOfflineDevices').textContent = String(offline);
@@ -9695,6 +10378,7 @@
       $('navBiometricsCount').style.color = offline > 0 ? '#ef4444' : '';
     }
   }
+
   function syncBioLogDeviceFilter() {
     const sel = $('bioLogDeviceFilter');
     if (!sel) return;
@@ -9705,6 +10389,7 @@
       sel.value = prev;
     }
   }
+
   function renderBiometricsDevices() {
     const grid = $('bioDevicesGrid');
     if (!grid) return;
@@ -9769,6 +10454,7 @@
       );
     }).join('');
   }
+
   function formatBioPunchType(t) {
     const s = String(t || '');
     if (s === 'check_in') return '<span class="badge green">🟢 حضور</span>';
@@ -9779,6 +10465,7 @@
     if (s === 'overtime_out') return '<span class="badge violet">إضافي انصراف</span>';
     return '<span class="badge blue">' + esc(s || 'بصمة') + '</span>';
   }
+
   function formatBioVerifyMode(m) {
     const s = String(m || '');
     if (s === 'fingerprint') return '👆 بصمة إصبع';
@@ -9787,11 +10474,13 @@
     if (s === 'password') return '🔢 كود سري';
     return esc(s || '👆 بصمة');
   }
+
   function renderBiometricsLogs() {
     const tbody = $('bioLogsTableBody');
     if (!tbody) return;
     const devFilter = ($('bioLogDeviceFilter') && $('bioLogDeviceFilter').value) || '';
     const q = (($('bioLogSearchInput') && $('bioLogSearchInput').value) || '').trim().toLowerCase();
+
     const filtered = bioLogs.filter((r) => {
       if (devFilter && r.device_id !== devFilter) return false;
       if (q) {
@@ -9800,10 +10489,12 @@
       }
       return true;
     });
+
     if (!filtered.length) {
       tbody.innerHTML = '<tr><td colspan="8" class="empty">لا توجد حركات بصمة مطابقة للبحث الحالي</td></tr>';
       return;
     }
+
     tbody.innerHTML = filtered.slice(0, 350).map((r) => {
       const vBadge = r.vendor === 'hikvision'
         ? '<span class="badge blue mono">Hikvision</span>'
@@ -9822,6 +10513,7 @@
       );
     }).join('');
   }
+
   async function loadBiometricsOverview(silent) {
     try {
       const devId = ($('bioLogDeviceFilter') && $('bioLogDeviceFilter').value) || '';
@@ -9840,6 +10532,7 @@
       if (!silent) toast('تعذر تحميل بيانات أجهزة البصمة: ' + (e.message || e), 'error');
     }
   }
+
   function openBiometricsView() {
     loadBiometricsOverview(false);
     if (bioPollTimer) clearInterval(bioPollTimer);
@@ -9849,12 +10542,14 @@
       }
     }, 15000);
   }
+
   function stopBiometricsPoll() {
     if (bioPollTimer) {
       clearInterval(bioPollTimer);
       bioPollTimer = null;
     }
   }
+
   function syncBioVendorFormFields() {
     const vendor = ($('bioVendorSelect') && $('bioVendorSelect').value) || 'zk';
     const isHik = vendor === 'hikvision';
@@ -9870,6 +10565,7 @@
       if (!isHik && (curPort === 80 || !curPort)) $('bioPortInput').value = '4370';
     }
   }
+
   function resetBioForm() {
     if ($('bioEditIdInput')) $('bioEditIdInput').value = '';
     if ($('bioNameInput')) $('bioNameInput').value = '';
@@ -9884,6 +10580,7 @@
     if ($('bioTestResultBanner')) $('bioTestResultBanner').style.display = 'none';
     syncBioVendorFormFields();
   }
+
   (function bindBiometricsEvents() {
     if ($('bioVendorSelect')) {
       $('bioVendorSelect').addEventListener('change', syncBioVendorFormFields);
@@ -9908,6 +10605,7 @@
     if ($('bioResetFormBtn')) {
       $('bioResetFormBtn').addEventListener('click', resetBioForm);
     }
+
     if ($('bioTestConnBtn')) {
       $('bioTestConnBtn').addEventListener('click', async () => {
         const btn = $('bioTestConnBtn');
@@ -9968,6 +10666,7 @@
         }
       });
     }
+
     if ($('bioSaveDeviceBtn')) {
       $('bioSaveDeviceBtn').addEventListener('click', async () => {
         const btn = $('bioSaveDeviceBtn');
@@ -10015,6 +10714,7 @@
         }
       });
     }
+
     if ($('bioProbeAllBtn')) {
       $('bioProbeAllBtn').addEventListener('click', async () => {
         const btn = $('bioProbeAllBtn');
@@ -10043,6 +10743,7 @@
         }
       });
     }
+
     if ($('bioPullAllBtn')) {
       $('bioPullAllBtn').addEventListener('click', async () => {
         const btn = $('bioPullAllBtn');
@@ -10075,6 +10776,7 @@
         }
       });
     }
+
     if ($('bioAutoScanLanBtn')) {
       $('bioAutoScanLanBtn').addEventListener('click', async () => {
         const btn = $('bioAutoScanLanBtn');
@@ -10107,6 +10809,7 @@
         }
       });
     }
+
     if ($('bioExportCsvBtn')) {
       $('bioExportCsvBtn').addEventListener('click', async () => {
         const devId = ($('bioLogDeviceFilter') && $('bioLogDeviceFilter').value) || '';
@@ -10141,6 +10844,7 @@
         await saveDownloadText(rows.join('\r\n'), 'Biometrics_Attendance_' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv;charset=utf-8');
       });
     }
+
     if ($('bioLogDeviceFilter')) {
       $('bioLogDeviceFilter').addEventListener('change', () => loadBiometricsOverview(true));
     }
@@ -10150,6 +10854,7 @@
     if ($('bioRefreshLogsBtn')) {
       $('bioRefreshLogsBtn').addEventListener('click', () => loadBiometricsOverview(false));
     }
+
     document.addEventListener('click', async (e) => {
       const pullBtn = e.target.closest('[data-bio-pull]');
       if (pullBtn) {
@@ -10188,6 +10893,7 @@
         }
         return;
       }
+
       const probeBtn = e.target.closest('[data-bio-probe]');
       if (probeBtn) {
         const id = probeBtn.getAttribute('data-bio-probe');
@@ -10216,6 +10922,7 @@
         }
         return;
       }
+
       const editBtn = e.target.closest('[data-bio-edit]');
       if (editBtn) {
         const id = editBtn.getAttribute('data-bio-edit');
@@ -10239,6 +10946,7 @@
         if ($('bioNameInput')) $('bioNameInput').focus();
         return;
       }
+
       const delBtn = e.target.closest('[data-bio-del]');
       if (delBtn) {
         const id = delBtn.getAttribute('data-bio-del');
@@ -10262,6 +10970,7 @@
       }
     });
   })();
+
   /* ---------- Init ---------- */
   let visibilityHookBound = false;
   async function bootDashboardData() {
@@ -10270,6 +10979,7 @@
     connTimer = setInterval(() => {
       if (!document.hidden) refreshServerConnectionPill(false);
     }, 8000);
+
     await Promise.all([
       loadStatus(),
       loadSites(),
@@ -10278,10 +10988,12 @@
       loadDevices(),
       loadRelayConfig(),
     ]);
+
     if (devicesTimer) clearInterval(devicesTimer);
     devicesTimer = setInterval(() => {
       if (!document.hidden) loadDevices();
     }, 4000);
+
     Promise.all([
       loadRelayDevices(),
       loadKpis(),
@@ -10290,11 +11002,13 @@
       loadCctvDvrs(false),
       loadBiometricsOverview(true),
     ]).catch(() => {});
+
     startBlockedAttempts();
     refreshAdminUpdateUi(false);
     setInterval(() => {
       if (!document.hidden) refreshAdminUpdateUi(false);
     }, 60000);
+
     if (!visibilityHookBound) {
       visibilityHookBound = true;
       document.addEventListener('visibilitychange', () => {
@@ -10306,6 +11020,7 @@
       });
     }
   }
+
   (async () => {
     if (isTokenValid(authToken)) {
       const payload = getTokenPayload(authToken);
