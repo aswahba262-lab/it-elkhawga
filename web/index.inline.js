@@ -7749,9 +7749,8 @@
       }
     }
     destroyHdActivePlayer();
-    // Pause background wall streams while modal is open so 100% of bandwidth & GPU focus on the enlarged camera!
+    // Pause frontend tile polling while modal is open, but keep server RTSP stream warm so enlarging has 0ms freeze!
     destroyAllActiveTilePlayers();
-    callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => {});
 
     cctvHdTarget = { tilesList, index: safeIdx, item, hd: wantHd };
     cctvHdEpoch += 1;
