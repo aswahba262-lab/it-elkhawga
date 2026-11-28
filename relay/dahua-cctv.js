@@ -4226,9 +4226,6 @@ export function createDahuaCctvManager({ db }) {
       });
       try {
         res.write(hub.initBuf);
-        if (hub.latestFragment) {
-          res.write(hub.latestFragment);
-        }
       } catch (_) { }
     }
 
@@ -4415,9 +4412,6 @@ export function createDahuaCctvManager({ db }) {
         if (hub.initBuf) {
           sendMetaOnce();
           writeMuxPacket(slotIdx, 2, hub.initBuf);
-          if (hub.latestFragment) {
-            writeMuxPacket(slotIdx, 2, hub.latestFragment);
-          }
         }
       })
     );

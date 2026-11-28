@@ -5352,10 +5352,14 @@
 
     const key = dvr.id + ':' + ch;
     if (cctvFrameVault.has(key)) return false;
+    // Never mark a channel as no-signal if it has already delivered a valid frame in this session!
+    if (cctvFrameVault.has(key)) {
+      return false;
+    }
+
     const customTitle = (dvr.channel_names && dvr.channel_names[String(ch)]) || '';
     const camLabel = customTitle ? ('كاميرا ' + ch + ' · ' + customTitle) : ('كاميرا ' + ch);
 
-    // Hide the tile in-place via CSS display:none so working cameras on the wall are NEVER reloaded or interrupted!
     hideSkippedTileInPlace(dvr.id, ch);
 
     cctvAutoSkippedChannels.set(key, {
@@ -5378,6 +5382,20 @@
       const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
       const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
       if (camOpen && !hdOpen) renderCctvWall();
+    }, 750);
+    renderCctvBranchPillsBar();
+    renderCctvVmsTreeSidebar();
+
+    // Debounce a single clean grid compaction (750ms after the last empty channel is detected)
+    // so the grid never stays with empty holes and pulls the next active cameras smoothly!
+    if (cctvNoSignalRelayoutTimer) clearTimeout(cctvNoSignalRelayoutTimer);
+    cctvNoSignalRelayoutTimer = setTimeout(() => {
+      cctvNoSignalRelayoutTimer = null;
+      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
+      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
+      if (camOpen && !hdOpen) {
+        renderCctvWall();
+      }
     }, 750);
     return true;
   }
@@ -7138,23 +7156,32 @@
               // fMP4 INIT or CHUNK
               st.bytesCounter += payload.byteLength;
               st.pendingChunks.push(payload);
-              if (st.pendingChunks.length > 36) {
-                st.pendingChunks.splice(0, st.pendingChunks.length - 18);
-              }
               pumpSlot(st);
             } else if (pktType === 3) {
-              // ERROR JSON -> if channel has no signal, auto-skip it and compact grid
+              // ERROR JSON -> reconnect this slot's own <video> element or handle confirmed no_signal
               let errObj = {};
               try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) { }
               st.failed = true;
-              if (errObj && (errObj.code === 'bridge_fallback' || errObj.code === 'stream_closed') && !st.startedPlayback) {
-                startUnifiedWallStreamLoop([st.tileInfo], shouldUseHdFn, boundEpoch);
-                continue;
-              }
               if (errObj && errObj.code === 'no_signal' && !st.startedPlayback) {
                 if (markCctvChannelNoSignal(st.dvrId, st.channel, errObj.error || 'لا توجد صورة في هذه الكاميرا حالياً')) {
                   continue;
                 }
+              }
+              if (!st.startedPlayback && !st.fallbackPlayer && boundEpoch === cctvStreamEpoch) {
+                st.fallbackPlayer = startNextGenVideoStreamSession({
+                  dvrId: st.dvrId,
+                  channel: st.channel,
+                  hd: st.hd,
+                  staggerMs: 500 + (st.idx % 4) * 180,
+                  videoEl: st.videoEl,
+                  imgFallbackEl: st.imgFallbackEl,
+                  statusOverlayEl: st.statusOverlayEl,
+                  statusDotEl: st.statusDotEl,
+                  fpsBadgeEl: st.fpsBadgeEl,
+                  timeBadgeEl: st.timeBadgeEl,
+                  codecBadgeEl: null,
+                });
+                continue;
               }
               if (st.statusDotEl) st.statusDotEl.style.background = '#ef4444';
               if (st.statusOverlayEl && !st.startedPlayback) {
@@ -7367,10 +7394,10 @@
       const minH = cctvGridCols >= 5 ? '95px' : (cctvGridCols === 4 ? '125px' : '170px');
       return (
         '<div class="cctv-tile" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);user-select:none;contain:layout paint style;" title="اسحب وأفلت لتبديل مكان الكاميرا · عجلة الماوس: Zoom · ضغطة أو Double Click: تكبير Main Stream HD">' +
-        '<video id="' + tileId + '_vid" muted playsinline autoplay style="width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
-        '<img id="' + tileId + '_img" alt="cam" draggable="false" src="' + (hasCached ? cachedFrame.src : '') + '" data-last-src="' + (hasCached ? cachedFrame.src : '') + '" style="width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
-        '<div id="' + tileId + '_msg" style="position:absolute;inset:0;background:rgba(2,6,23,0.72);color:#94a3b8;font-size:12.5px;padding:16px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;">⚡ جاري فتح البث الحي المباشر...</div>' +
-        '<div class="cctv-tile-hud" style="position:absolute;top:0;right:0;left:0;padding:6px 10px;background:linear-gradient(180deg,rgba(2,6,23,0.9),rgba(2,6,23,0));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;transition:opacity 0.32s ease;">' +
+        '<video id="' + tileId + '_vid" data-tile-key="' + esc(tileKey) + '" muted playsinline autoplay style="position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
+        '<img id="' + tileId + '_img" data-tile-key="' + esc(tileKey) + '" alt="cam" draggable="false" src="' + (hasCached ? cachedFrame.src : '') + '" data-last-src="' + (hasCached ? cachedFrame.src : '') + '" style="position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
+        '<div id="' + tileId + '_msg" style="position:absolute;inset:0;z-index:3;background:rgba(2,6,23,0.72);color:#94a3b8;font-size:12.5px;padding:16px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;">⚡ جاري فتح البث الحي المباشر...</div>' +
+        '<div class="cctv-tile-hud" style="position:absolute;top:0;right:0;left:0;z-index:4;padding:6px 10px;background:linear-gradient(180deg,rgba(2,6,23,0.9),rgba(2,6,23,0));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;transition:opacity 0.32s ease;">' +
         '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
         '<span id="' + tileId + '_dot" style="width:8px;height:8px;border-radius:50%;background:' + (hasCached ? '#10b981' : '#f59e0b') + ';box-shadow:0 0 8px ' + (hasCached ? '#10b981' : '#f59e0b') + ';flex-shrink:0;"></span>' +
         '<span style="color:#f8fafc;font-weight:800;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(0,0,0,0.95);">' + esc(t.branchName) + ' · ' + esc(t.camLabel) + (hasMic ? ' <span title="كاميرا بصوت" style="color:#34d399;">🎙️</span>' : '') + '</span>' +
@@ -7381,7 +7408,7 @@
         '<span id="' + tileId + '_time" class="mono" style="color:#e2e8f0;font-size:10.5px;text-shadow:0 1px 2px rgba(0,0,0,0.95);"></span>' +
         '</div>' +
         '</div>' +
-        '<div class="cctv-tile-hud" data-hud-interactive="1" style="position:absolute;bottom:6px;left:7px;display:flex;gap:4px;transition:opacity 0.32s ease;">' +
+        '<div class="cctv-tile-hud" data-hud-interactive="1" style="position:absolute;bottom:6px;left:7px;z-index:4;display:flex;gap:4px;transition:opacity 0.32s ease;">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-cctv-audio="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + audBg + ';color:' + audClr + ';border-color:' + audBdr + ';opacity:' + (scannedNoMic && !playingAud ? '0.52' : '1') + ';" title="' + audTitle + '">' + audTxt + '</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" id="' + tileId + '_recbtn" data-cctv-rec="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + (isRec ? 'rgba(239,68,68,0.92)' : 'rgba(15,23,42,0.82)') + ';color:' + (isRec ? '#ffffff' : '#fca5a5') + ';border-color:' + (isRec ? '#ef4444' : 'rgba(248,113,113,0.35)') + ';" title="تسجيل فيديو مباشر من هذه الكاميرا وتنزيله فوراً">' + (isRec ? '⏹ حفظ' : '🔴 REC') + '</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pip="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.3);" title="نافذة عائمة فوق البرامج (Picture-in-Picture)">⧉</button>' +
@@ -7498,49 +7525,6 @@
 
     if (!cctvLivePlaying) return;
 
-    // Fast Initial Frame Prefetch (<0.25s): paints an immediate live frame on any uncached tile
-    // while go2rtc connects the continuous 16-25 FPS hardware <video> fMP4 stream!
-    (async () => {
-      try {
-        const res = await callCctvApi('cctvAction', 'cctv_action', {
-          action: 'poll_wall_frames',
-          payload: {
-            items: pageTiles.map((t) => ({
-              dvr_id: t.dvrId,
-              channel: t.channel,
-              hd: false,
-              buffered: false,
-              since_at: 0,
-              since_seq: 0,
-            })),
-          },
-        });
-        if (myEpoch !== cctvStreamEpoch || !res || !res.frames) return;
-        pageTiles.forEach((t, idx) => {
-          const tk = t.dvrId + ':' + t.channel;
-          const f = res.frames[tk];
-          const vidEl = $('cctvTile_' + idx + '_vid');
-          const imgEl = $('cctvTile_' + idx + '_img');
-          const msgEl = $('cctvTile_' + idx + '_msg');
-          const dotEl = $('cctvTile_' + idx + '_dot');
-          if (!f) return;
-          if (f.ok && f.image) {
-            const dUrl = 'data:' + (f.mime || 'image/jpeg') + ';base64,' + f.image;
-            cctvFrameVault.set(tk, { src: dUrl, at: f.at || Date.now(), transport: 'go2rtc', hd: Boolean(f.hd), fps: 20 });
-            if (imgEl && (!vidEl || vidEl.style.display === 'none' || vidEl.readyState < 2)) {
-              imgEl.src = dUrl;
-              imgEl.dataset.lastSrc = dUrl;
-              imgEl.style.display = 'block';
-              if (msgEl) msgEl.style.display = 'none';
-              if (dotEl) dotEl.style.background = '#10b981';
-            }
-          } else if (f.dead && cctvSettings.auto_hide_empty !== false) {
-            markCctvChannelNoSignal(t.dvrId, t.channel, f.error);
-          }
-        });
-      } catch (_) {}
-    })();
-
     // True Modern Cinema Hardware <video> Streaming Player (Powered by go2rtc v1.9.15):
     // - Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16, 5x5=25): Single-Socket Multiplexed HTML5 <video> fMP4/MSE (`startMultiplexedWallMseSession`)
     //   streams real 16-25 FPS H.264 video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
@@ -7576,19 +7560,34 @@
         fpsBadgeEl: fpsEl,
         timeBadgeEl: timeEl,
         codecBadgeEl: null,
-        onOffline: () => {
-          if (myEpoch === cctvStreamEpoch) {
-            startUnifiedWallStreamLoop([tileInfo], shouldUseHdForTile, myEpoch);
-          }
-        },
       });
       cctvActiveTilePlayers.set(tileKey, player);
     });
   }
 
+  function findTileDomByKey(tileKey) {
+    const tiles = document.querySelectorAll('#cctvWallGrid .cctv-tile');
+    for (let i = 0; i < tiles.length; i++) {
+      const el = tiles[i];
+      if (el.getAttribute('data-tile-key') === tileKey) {
+        const pfx = el.id;
+        return {
+          tileEl: el,
+          vidEl: $(pfx + '_vid'),
+          imgEl: $(pfx + '_img'),
+          msgEl: $(pfx + '_msg'),
+          dotEl: $(pfx + '_dot'),
+          fpsEl: $(pfx + '_fps'),
+          timeEl: $(pfx + '_time'),
+          qEl: $(pfx + '_qbadge'),
+        };
+      }
+    }
+    return null;
+  }
+
   // Unified Single-Request Batch Streaming Engine (poll_wall_frames) + 3-Second Smooth Jitter Buffer:
-  // When cctvBufferMode === 'smooth3s', every RTSP frame decoded on the server is delivered in sequence (f.batch)
-  // into a per-tile ring queue and played out at a rock-steady cadence so micro-stutters disappear completely!
+  // Strictly resolves each tile by its unique `data-tile-key` (`dvrId:channel`) so two cameras can NEVER cross over!
   function startUnifiedWallStreamLoop(pageTiles, shouldUseHdFn, boundEpoch) {
     if (!Array.isArray(pageTiles) || !pageTiles.length) return;
     const sinceMap = new Map();    // tileKey -> lastAt timestamp
@@ -7599,15 +7598,21 @@
       ? (pageTiles.length > 16 ? 210 : 145)
       : (cctvBufferMode === 'smooth3s' ? 160 : (cctvGridCols === 1 ? 80 : 105));
 
-    const renderFrameToTile = (tileInfo, idx, b64Str, frameAt, mime, transport, isHd, bufSecText) => {
+    const renderFrameToTile = (tileInfo, _unusedIdx, b64Str, frameAt, mime, transport, isHd, bufSecText) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
-      const imgEl = $('cctvTile_' + idx + '_img');
-      const msgEl = $('cctvTile_' + idx + '_msg');
-      const dotEl = $('cctvTile_' + idx + '_dot');
-      const timeEl = $('cctvTile_' + idx + '_time');
-      const qEl = $('cctvTile_' + idx + '_qbadge');
-      const fpsEl = $('cctvTile_' + idx + '_fps');
-      if (!imgEl || !b64Str) return;
+      const dom = findTileDomByKey(tileKey);
+      if (!dom || !dom.imgEl || !b64Str) return;
+      // Never draw an <img> snapshot over an actively playing hardware <video> element!
+      if (dom.vidEl && dom.vidEl.style.display !== 'none' && dom.vidEl.readyState >= 2) {
+        dom.imgEl.style.display = 'none';
+        return;
+      }
+      const imgEl = dom.imgEl;
+      const msgEl = dom.msgEl;
+      const dotEl = dom.dotEl;
+      const timeEl = dom.timeEl;
+      const qEl = dom.qEl;
+      const fpsEl = dom.fpsEl;
 
       const dUrl = 'data:' + (mime || 'image/jpeg') + ';base64,' + b64Str;
       const byteApprox = Math.round((b64Str.length * 3) / 4);
@@ -7726,10 +7731,11 @@
           const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
           const f = frames[tileKey];
           if (!f) return;
-          const imgEl = $('cctvTile_' + idx + '_img');
-          const msgEl = $('cctvTile_' + idx + '_msg');
-          const dotEl = $('cctvTile_' + idx + '_dot');
-          if (!imgEl) return;
+          const dom = findTileDomByKey(tileKey);
+          if (!dom || !dom.imgEl) return;
+          const imgEl = dom.imgEl;
+          const msgEl = dom.msgEl;
+          const dotEl = dom.dotEl;
 
           if (f.ok) {
             if (f.latest_seq) sinceSeqMap.set(tileKey, Number(f.latest_seq));
