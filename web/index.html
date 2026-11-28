@@ -1584,267 +1584,396 @@
         </div>
       </section>
 
-      <!-- Dahua CCTV Live Monitoring Center -->
+      <!-- Dahua & Imou CCTV Enterprise Studio (SmartPSS / DMSS Redesign) -->
       <section class="view" id="view-cameras">
         <div id="cctvTheaterStage" style="display:flex;flex-direction:column;gap:8px;width:100%;">
-        <!-- شريط التحكم العلوي المدمج لغرفة المراقبة -->
-        <div class="card" id="cctvTopControlCard" style="margin-bottom:0;padding:10px 14px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1;min-width:260px;">
-              <button type="button" class="btn btn-primary btn-sm" id="cctvTreeToggleBtn" style="height:34px;padding:4px 10px;font-weight:800;background:linear-gradient(135deg,#1e293b,#0f172a);border:1px solid rgba(56,189,248,0.45);color:#38bdf8;" title="فتح/إغلاق شجرة الفروع والكاميرات الجانبية (Enterprise VMS Tree)">📂 شجرة الفروع</button>
-              <div style="min-width:195px;flex:1;max-width:285px;">
-                <select class="input" id="cctvBranchSelect" style="font-weight:700;height:34px;padding:4px 10px;">
-                  <option value="all">🌐 غرفة العمليات الموحدة (كل الفروع والمخازن)</option>
+
+          <!-- شريط التبويبات الرئيسي لاستوديو كاميرات داهوا وإيمو (3-Tab SmartPSS Studio) -->
+          <div class="card" id="cctvStudioTabsCard" style="margin-bottom:0;padding:8px 14px;background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(2,6,23,0.98));border:1px solid rgba(56,189,248,0.28);">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" id="cctvMainSubTabsBar">
+                <button type="button" class="btn btn-primary btn-sm" data-cctv-subtab="live" style="height:36px;padding:6px 14px;font-weight:800;font-size:12.5px;border-radius:9px;">🎥 1. شاشة البث المباشر (Live Monitor)</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-cctv-subtab="playback" style="height:36px;padding:6px 14px;font-weight:800;font-size:12.5px;border-radius:9px;">⏪ 2. استرجاع التسجيلات الذكي (Timeline Playback)</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-cctv-subtab="manage" style="height:36px;padding:6px 14px;font-weight:800;font-size:12.5px;border-radius:9px;">⚙️ 3. الأجهزة والهاردات وأسماء الكاميرات</button>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span id="cctvFleetSummaryBadge" class="badge blue" style="font-size:11.5px;font-weight:800;padding:4px 10px;">🏢 0 فرع · 🎥 0 كاميرا</span>
+                <span class="badge green" style="font-size:11px;font-weight:800;padding:4px 9px;" title="محرك موحّد يدعم أوتوماتيكياً Dahua XVR H.264/H.265 + كاميرات الأنالوج + كاميرات Imou IP Smart H.265+">⚡ Dahua &amp; Imou Auto-Codec</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="cctvCheckHealthBtn" title="فحص سلامة هاردات التسجيل (HDD) وحالة أجهزة الـ DVR">🛡️ فحص الهاردات</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="cctvOpenLogsBtn" title="عرض سجل تشخيص اتصال الكاميرات وملف cctv-cameras.log">📋 اللوج</button>
+                <label id="cctvSuperOnlyWrap" style="display:none;align-items:center;gap:5px;padding:4px 8px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:11.5px;font-weight:700;cursor:pointer;" title="إخفاء قسم الكاميرات عن المهندسين والمشاهدين وحصره بالسوبر أدمن فقط">
+                  <input type="checkbox" id="cctvSuperOnlySwitch">
+                  <span>🔒 سوبر فقط</span>
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" id="cctvRefreshNowBtn" title="إعادة تنشيط وتحديث جميع الكاميرات الآن">↻ تحديث</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- =====================================================================
+               التبويب الأول: شاشة البث المباشر (Live Monitor Tab)
+               ===================================================================== -->
+          <div id="cctvSubTabLive" style="display:flex;flex-direction:column;gap:8px;width:100%;">
+            <div class="card" id="cctvTopControlCard" style="margin-bottom:0;padding:10px 14px;">
+              <!-- الصف الأول: أزرار الفروع المباشرة بضغطة واحدة + البحث الفوري -->
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1;min-width:260px;">
+                  <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeToggleBtn" style="height:32px;padding:4px 10px;font-weight:800;border:1px solid rgba(56,189,248,0.4);color:#38bdf8;" title="فتح/إغلاق شجرة الفروع والكاميرات الجانبية">📂 الشجرة</button>
+                  <!-- شريط الفروع المباشر بضغطة واحدة -->
+                  <div id="cctvBranchPillsBar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1;"></div>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <div style="position:relative;min-width:210px;max-width:270px;">
+                    <input type="text" class="input" id="cctvQuickSearchInput" placeholder="🔍 ابحث باسم الكاميرا أو الفرع (كاشير، مدخل...)" style="height:32px;padding:3px 28px 3px 10px;font-size:12px;">
+                    <button type="button" id="cctvQuickSearchClearBtn" style="display:none;position:absolute;left:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;font-weight:800;" title="مسح البحث">✕</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- قوائم مخفية للتوافق البرمجي الكامل بدون إرباك المستخدم بأي كوديك يدوي -->
+              <div style="display:none;">
+                <select class="input" id="cctvBranchSelect"><option value="all">كل الفروع</option></select>
+                <select class="input" id="cctvEngineModeSelect"><option value="legacy" selected>Auto Universal Engine</option></select>
+                <select class="input" id="cctvStreamQualitySelect"><option value="auto" selected>Auto</option></select>
+                <select class="input" id="cctvBufferModeSelect"><option value="realtime" selected>Realtime</option></select>
+                <button type="button" id="cctvOpenPlaybackBtn"></button>
+                <button type="button" id="cctvManageToggleBtn"></button>
+                <button type="button" id="cctvMatrixToggleBtn"></button>
+                <button type="button" id="cctvResetLayoutBtn"></button>
+              </div>
+
+              <!-- الصف الثاني: فلاتر المجموعات الوظيفية يميناً + تقسيمة الشاشة والتنقل يساراً -->
+              <div id="cctvEnterpriseVmsBar" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                  <div id="cctvSmartZonePills" style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" data-cctv-zone="all" style="padding:3px 10px;font-size:11.5px;font-weight:800;">🌐 كل الكاميرات</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="vip" style="padding:3px 10px;font-size:11.5px;font-weight:700;" title="الكاميرات المثبتة بنجمة في المفضلة">⭐ المفضلة</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="cashier" style="padding:3px 10px;font-size:11.5px;font-weight:700;" title="كاميرات الكاشير والخزينة في الفروع">💰 الكاشيرات</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="entrance" style="padding:3px 10px;font-size:11.5px;font-weight:700;" title="كاميرات المداخل والأبواب والواجهات">🚪 المداخل</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="warehouse" style="padding:3px 10px;font-size:11.5px;font-weight:700;" title="كاميرات المخازن والصالات">📦 المخازن والصالات</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="audio" style="padding:3px 10px;font-size:11.5px;font-weight:700;" title="الكاميرات المزوّدة بمايكروفون وصوت مباشر">🎙️ بصوت</button>
+                  </div>
+                  <label style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:11.5px;font-weight:700;cursor:pointer;" title="تخطي القنوات الفارغة على الـ DVR تلقائياً">
+                    <input type="checkbox" id="cctvAutoHideSwitch" checked>
+                    <span>🙈 تخطي الفارغ</span>
+                  </label>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <div id="cctvActiveAudioBar" style="display:none;align-items:center;gap:6px;padding:3px 9px;border-radius:8px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.4);">
+                    <button type="button" class="btn btn-success btn-sm" id="cctvMuteTopBtn" style="padding:2px 8px;font-size:11px;" title="إيقاف وكتم الصوت المباشر فوراً">🔊 كتم</button>
+                    <span id="cctvActiveAudioLabel" style="font-size:11px;font-weight:800;color:#10b981;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
+                    <input type="range" id="cctvWallVolumeSlider" min="20" max="250" value="135" style="width:58px;accent-color:#10b981;cursor:pointer;" title="مستوى صوت المايك (حتى 250%)">
+                  </div>
+
+                  <div id="cctvPageWrap" style="display:none;align-items:center;gap:3px;">
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvPrevPageBtn" style="height:30px;padding:2px 8px;font-weight:900;" title="الصفحة السابقة">▶</button>
+                    <select class="input" id="cctvPageSelect" style="height:30px;padding:2px 8px;min-width:120px;font-weight:700;font-size:12px;"></select>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvNextPageBtn" style="height:30px;padding:2px 8px;font-weight:900;" title="الصفحة التالية">◀</button>
+                  </div>
+
+                  <div id="cctvLayoutBar" style="display:inline-flex;gap:3px;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);">
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="1" style="padding:2px 8px;font-weight:800;" title="كاميرا واحدة مكبرة (1×1)">1</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-cctv-grid="2" style="padding:2px 8px;font-weight:800;" title="4 كاميرات (2×2)">4</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="3" style="padding:2px 8px;font-weight:800;" title="9 كاميرات (3×3)">9</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="4" style="padding:2px 8px;font-weight:800;" title="16 كاميرا (4×4)">16</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="5" style="padding:2px 8px;font-weight:800;" title="25 كاميرا (5×5)">25</button>
+                  </div>
+
+                  <button type="button" class="btn btn-ghost btn-sm" id="cctvAutoTourBtn" style="padding:3px 9px;" title="تقليب تلقائي بين صفحات وفروع الكاميرات كل 12 ثانية">🔄 جولة</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cctvAspectFitBtn" style="padding:3px 9px;" title="تبديل أبعاد الصورة Fit / Fill">📐 Fit</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cctvSaveLayoutBtn" style="padding:3px 9px;" title="حفظ ترتيب وتقسيمة الكاميرات الحالية">💾 حفظ الترتيب</button>
+                  <button type="button" class="btn btn-success btn-sm" id="cctvPlayPauseBtn" style="padding:3px 10px;">⏸ إيقاف</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="cctvFullscreenWallBtn" style="padding:3px 11px;background:linear-gradient(135deg,#0ea5e9,#2563eb);border:none;font-weight:800;" title="ملء الشاشة بالكامل لعرض الكاميرات">⛶ ملء الشاشة</button>
+                </div>
+              </div>
+
+              <!-- شريط حالة صحة أجهزة الـ DVR والهاردات -->
+              <div id="cctvHealthSummaryBar" style="display:none;margin-top:7px;padding-top:7px;border-top:1px solid var(--border);gap:6px;flex-wrap:wrap;align-items:center;"></div>
+              <div id="cctvStreamStatusHint" style="display:none;"><span id="cctvActiveStatsBadge"></span></div>
+            </div>
+
+            <!-- مساحة العمل المقسمة: شجرة الفروع الجانبية + شاشة العرض الجدارية -->
+            <div id="cctvWorkspaceSplit" style="display:flex;gap:8px;width:100%;align-items:stretch;">
+              <aside id="cctvVmsTreeSidebar" class="card" style="display:none;flex-direction:column;width:265px;min-width:245px;max-width:285px;margin-bottom:0;padding:10px;background:var(--surface-1);border:1px solid var(--border);border-radius:12px;max-height:calc(100vh - 210px);overflow:hidden;flex-shrink:0;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:8px;">
+                  <strong style="font-size:12.5px;display:flex;align-items:center;gap:5px;">📂 شجرة الفروع والكاميرات</strong>
+                  <div style="display:flex;gap:4px;">
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeExpandAllBtn" style="padding:1px 6px;font-size:10.5px;" title="فتح/طي كل الفروع">▾ الكل</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeCloseBtn" style="padding:1px 6px;font-size:10.5px;" title="إخفاء الشجرة الجانبية">✕</button>
+                  </div>
+                </div>
+                <div id="cctvVmsTreeList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-left:2px;"></div>
+              </aside>
+
+              <!-- شاشة العرض الجدارية للكاميرات (CCTV Pro NVR Wall) -->
+              <div id="cctvWallGrid" style="flex:1;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;background:#030712;padding:6px;border-radius:12px;border:1px solid rgba(148,163,184,0.16);min-height:calc(100vh - 205px);align-content:stretch;"></div>
+            </div>
+          </div>
+
+          <!-- =====================================================================
+               التبويب الثاني: استوديو استرجاع التسجيلات الذكي (Smart Timeline Playback)
+               ===================================================================== -->
+          <div id="cctvSubTabPlayback" style="display:none;flex-direction:column;gap:10px;width:100%;">
+            <div class="card" style="margin-bottom:0;padding:12px 14px;border:1px solid rgba(56,189,248,0.32);">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+                <div>
+                  <strong style="font-size:14.5px;color:#38bdf8;">⏪ استوديو استرجاع وتشغيل تسجيلات هارد الـ DVR (Dahua XVR &amp; Imou IP Playback)</strong>
+                  <div class="hint" style="margin-top:2px;">اختر الفرع والكاميرا واليوم، أو اضغط على أي فترة سريعة، ثم اضغط على الشريط الزمني (24 ساعة) لتشغيل الفيديو مباشرةً داخل الصفحة أو تحميله بصيغة MP4.</div>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;" id="cctvSmartPbPresetsBar">
+                  <button type="button" class="btn btn-ghost btn-sm" data-pb-preset="15m" style="font-weight:700;">⚡ آخر 15 دقيقة</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-pb-preset="1h" style="font-weight:700;">🕐 آخر ساعة</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-pb-preset="morning" style="font-weight:700;">☀️ اليوم صباحاً (8ص–4م)</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-pb-preset="evening" style="font-weight:700;">🌙 اليوم مساءً (4م–12ص)</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-pb-preset="yesterday" style="font-weight:700;">📅 يوم أمس بالكامل</button>
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;align-items:end;">
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🏢 الفرع / جهاز الـ DVR</span>
+                  <select class="input" id="cctvSmartPbBranch" style="font-weight:700;height:36px;"></select>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🎥 الكاميرا (أنالوج داهوا / IP Imou)</span>
+                  <select class="input" id="cctvSmartPbChannel" style="font-weight:700;height:36px;"></select>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">📅 تاريخ اليوم</span>
+                  <input type="date" class="input mono" id="cctvSmartPbDate" dir="ltr" style="height:36px;">
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🕘 من الساعة</span>
+                  <input type="time" class="input mono" id="cctvSmartPbFromTime" dir="ltr" value="00:00" style="height:36px;">
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🕔 إلى الساعة</span>
+                  <input type="time" class="input mono" id="cctvSmartPbToTime" dir="ltr" value="23:59" style="height:36px;">
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" id="cctvSmartPbSearchBtn" style="height:36px;flex:1;font-weight:800;">🔎 بحث وعرض الشريط الزمني</button>
+                  <button type="button" class="btn btn-success" id="cctvSmartPbInstantPlayBtn" style="height:36px;font-weight:800;" title="تشغيل مقطع الفيديو مباشرةً من وقت البداية المحدد">▶ تشغيل فوري</button>
+                </div>
+              </div>
+
+              <!-- الشريط الزمني المرئي 24 ساعة (Dahua SmartPSS 24h Timeline Bar) -->
+              <div style="margin-top:14px;padding:10px 12px;border-radius:10px;background:#020617;border:1px solid rgba(56,189,248,0.28);">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+                  <span style="font-size:12px;font-weight:800;color:#e2e8f0;">🕒 الشريط الزمني لتسجيلات اليوم (24-Hour Recording Timeline) — <span style="color:#34d399;">اضغط على أي منطقة خضراء لتشغيل التسجيل فوراً من تلك الدقيقة</span></span>
+                  <span id="cctvSmartPbTimelineStatus" class="badge blue" style="font-size:11px;">اختر الكاميرا واضغط «🔎 بحث» أو أي فترة سريعة</span>
+                </div>
+                <div id="cctvSmartPbTimelineBar" style="position:relative;height:34px;border-radius:7px;background:#0f172a;border:1px solid rgba(148,163,184,0.25);overflow:hidden;cursor:pointer;user-select:none;" title="اضغط على أي ساعة أو مقطع أخضر لتشغيل الفيديو المسجل مباشرةً"></div>
+                <div style="display:flex;justify-content:space-between;margin-top:4px;font-size:10.5px;color:#94a3b8;direction:ltr;" class="mono">
+                  <span>00:00</span><span>03:00</span><span>06:00</span><span>09:00</span><span>12:00</span><span>15:00</span><span>18:00</span><span>21:00</span><span>24:00</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- مشغل الفيديو المدمج داخل الصفحة + قائمة المقاطع المسجلة -->
+            <div style="display:grid;grid-template-columns:minmax(0,2.1fr) minmax(290px,1fr);gap:10px;align-items:stretch;">
+              <div class="card" style="margin-bottom:0;padding:12px;background:#020617;border:1px solid rgba(148,163,184,0.2);display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <strong id="cctvSmartPbPlayerTitle" style="font-size:13.5px;color:#f8fafc;">🎬 مشغل التسجيلات المدمج (H.264 / H.265 Auto-Transcode MP4)</strong>
+                    <span id="cctvSmartPbPlayerBadge" class="badge gray" style="font-size:11px;">جاهز للتشغيل</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                    <span style="font-size:11.5px;color:#94a3b8;font-weight:700;">السرعة:</span>
+                    <button type="button" class="btn btn-primary btn-sm" data-pb-speed="1" style="padding:2px 8px;font-size:11px;">1x</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-pb-speed="1.5" style="padding:2px 8px;font-size:11px;">1.5x</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-pb-speed="2" style="padding:2px 8px;font-size:11px;">2x</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-pb-speed="4" style="padding:2px 8px;font-size:11px;">4x</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvSmartPbSnapBtn" style="padding:2px 9px;font-size:11.5px;" title="أخذ لقطة صورة من الفيديو المسجل">📸 لقطة</button>
+                    <button type="button" class="btn btn-success btn-sm" id="cctvSmartPbDownloadBtn" style="padding:2px 10px;font-size:11.5px;font-weight:800;" disabled>⬇ تحميل المقطع MP4</button>
+                  </div>
+                </div>
+
+                <div style="position:relative;flex:1;min-height:390px;max-height:62vh;background:#000000;border-radius:10px;overflow:hidden;border:1px solid rgba(148,163,184,0.16);display:flex;align-items:center;justify-content:center;">
+                  <video id="cctvSmartPbVideo" controls playsinline style="width:100%;height:100%;max-height:62vh;object-fit:contain;display:none;background:#000;"></video>
+                  <div id="cctvSmartPbEmptyState" style="padding:28px;text-align:center;color:#94a3b8;max-width:460px;">
+                    <div style="font-size:40px;margin-bottom:8px;">⏪</div>
+                    <div style="font-weight:800;font-size:15px;color:#e2e8f0;margin-bottom:6px;">اختر أي مقطع مسجل أو اضغط على الشريط الزمني الأخضر لتشغيله</div>
+                    <div style="font-size:12px;line-height:1.6;">يقوم السيرفر بسحب المقطع من هارد الـ DVR (عبر HTTP أو RTSP 554 لجميع كاميرات داهوا الأنالوج وكاميرات Imou IP) وتحويله تلقائياً لتشغيله بالصوت والصورة داخل الصفحة.</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card" style="margin-bottom:0;padding:12px;display:flex;flex-direction:column;max-height:68vh;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:8px;">
+                  <strong style="font-size:13px;">🎞️ المقاطع المسجلة المتاحة على الهارد</strong>
+                  <span id="cctvSmartPbCountBadge" class="badge green" style="font-size:11px;">0 مقطع</span>
+                </div>
+                <div id="cctvSmartPbSegmentsList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+                  <div class="hint" style="padding:18px;text-align:center;">اضغط «🔎 بحث وعرض الشريط الزمني» أو اختر فترة سريعة (مثل: 🕐 آخر ساعة) لعرض مقاطع التسجيل.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- =====================================================================
+               التبويب الثالث: الأجهزة والهارداتوجدول تسمية وتصنيف الكاميرات
+               ===================================================================== -->
+          <div id="cctvSubTabManage" style="display:none;flex-direction:column;gap:12px;width:100%;">
+
+            <!-- 1. خريطة الحالة الشاملة لفروع وهاردات الشركة -->
+            <div class="card" id="cctvFleetMatrixPanel" style="display:block;margin-bottom:0;padding:12px 14px;border:1px solid rgba(16,185,129,0.38);">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:14px;">📊 1. خريطة حالة الفروع وهاردات التسجيل (Dahua XVR / DVR &amp; HDD Health Matrix)</strong>
+                  <span class="hint" style="margin:0;">متابعة موحّدة لجميع أجهزة الـ DVR وحالة هاردات التسجيل وعدد الكاميرات النشطة</span>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" id="cctvMatrixCheckAllHddBtn">🛡️ فحص جميع الهاردات الآن</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cctvMatrixCloseBtn" style="display:none;">✕</button>
+                </div>
+              </div>
+              <div id="cctvFleetMatrixBody" style="overflow-x:auto;"></div>
+            </div>
+
+            <!-- 2. جدول تسمية وتصنيف الكاميرات السريع (Dahua Analog + Imou IP Camera Naming & Zone Tagging) -->
+            <div class="card" id="cctvBulkNamingCard" style="margin-bottom:0;padding:14px;border:1px solid rgba(56,189,248,0.35);">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+                <div>
+                  <strong style="font-size:14px;color:#38bdf8;">🏷️ 2. جدول تسمية وتصنيف كاميرات الفرع (أنالوج داهوا / IP Imou / كاشير / مدخل / مخزن)</strong>
+                  <div class="hint" style="margin-top:2px;">سمِّ كاميرات كل فرع بضغطة واحدة لتعمل فلاتر (💰 الكاشيرات · 🚪 المداخل · 📦 المخازن) والبحث الفوري بدقة 100%.</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <select class="input" id="cctvNamingBranchSelect" style="min-width:210px;font-weight:800;height:36px;"></select>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cctvNamingPullFromDvrBtn" style="height:36px;">🔄 سحب الأسماء من الـ DVR</button>
+                  <button type="button" class="btn btn-primary" id="cctvSaveBulkNamesBtn" style="height:36px;font-weight:800;">💾 حفظ جميع أسماء كاميرات الفرع</button>
+                </div>
+              </div>
+              <div id="cctvBulkNamingTableWrap" style="overflow-x:auto;"></div>
+            </div>
+
+            <!-- 3. لوحة إضافة وإدارة أجهزة Dahua DVR -->
+            <div class="card" id="cctvManagePanel" style="display:block;margin-bottom:18px;border:1px solid rgba(59,130,246,0.35);">
+              <div class="card-title" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                <span id="cctvFormTitle">➕ 3. إضافة أو تعديل جهاز Dahua DVR / XVR (فرع أو مخزن)</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="cctvCloseManageBtn" style="display:none;">✕ إغلاق الإعدادات</button>
+              </div>
+
+              <input type="hidden" id="cctvEditIdInput" value="">
+
+              <div class="grid cols-2" style="gap:12px;margin-bottom:12px;">
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🏢 اسم الفرع أو المخزن</span>
+                  <input type="text" class="input" id="cctvNameInput" placeholder="مثال: مخزن العاشر · فرع أكتوبر · المقر الرئيسي">
+                </div>
+
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🔗 طريقة الاتصال بجهاز الـ DVR</span>
+                  <select class="input" id="cctvModeSelect">
+                    <option value="router" selected>🌐 راوتر الفرع مباشر 100% (Port Forwarding 24/7 بدون أجهزة الموظفين)</option>
+                    <option value="direct">🖧 اتصال مباشر على نفس شبكة السيرفر الرئيسي (LAN / VPN)</option>
+                    <option value="bridge">🌉 جسر الفرع السحابي (عبر كمبيوتر الفرع)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field" id="cctvBridgeDeviceRow" style="margin-bottom:12px;padding:12px;border-radius:11px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.22);">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+                  <span class="label" id="cctvBridgeDeviceLabel" style="margin:0;">💻 اختر أي كمبيوتر بالفرع على نفس الراوتر (لمعرفة ومزامنة الـ Public IP تلقائياً بدون جسر كاميرات)</span>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" id="cctvAutoDetectRouterIpBtn" style="padding:3px 10px;font-size:11.5px;background:linear-gradient(135deg,#059669,#10b981);border:none;">⚡ سحب الـ Public IP وفحص بورت الراوتر</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvReloadDevicesBtn">↻ تحديث قائمة الأجهزة</button>
+                  </div>
+                </div>
+                <select class="input" id="cctvBridgeDeviceSelect">
+                  <option value="">— اختر أي جهاز كمبيوتر موجود في نفس الفرع لسحب ومزامنة الـ Public IP تلقائياً —</option>
                 </select>
+                <div id="cctvBridgeUpgradeBox" style="display:none;margin-top:8px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                  <div id="cctvBridgeUpgradeText" style="font-size:12.5px;font-weight:700;color:#f59e0b;">⚠ هذا الجهاز يعمل بإصدار أقدم من v1.1.0 ويحتاج تحديثاً صامتاً لتشغيل جميع المزايا المتقدمة.</div>
+                  <button type="button" class="btn btn-primary btn-sm" id="cctvUpgradeBridgeBtn">⬆️ ترقية جهاز الفرع لـ v1.1.0 الآن (صامت)</button>
+                </div>
+                <div class="hint" id="cctvBridgeDeviceHint" style="margin-top:5px;">💡 <b>في وضع راوتر الفرع المباشر (Auto-DDNS):</b> اختيار أي كمبيوتر في الفرع يملأ خانة الـ <b>Public IP</b> فوراً ويحدّثها تلقائياً كلما تغيّر IP الراوتر، مع <b>0% استهلاك</b> من جهاز الموظف (البث يمر 100% من الراوتر مباشرةً).</div>
               </div>
-              <div id="cctvPageWrap" style="display:none;align-items:center;gap:3px;">
-                <button type="button" class="btn btn-ghost btn-sm" id="cctvPrevPageBtn" style="height:34px;padding:4px 8px;font-weight:900;" title="الصفحة السابقة من الكاميرات">▶</button>
-                <select class="input" id="cctvPageSelect" style="height:34px;padding:4px 8px;min-width:125px;font-weight:700;"></select>
-                <button type="button" class="btn btn-ghost btn-sm" id="cctvNextPageBtn" style="height:34px;padding:4px 8px;font-weight:900;" title="الصفحة التالية من الكاميرات">◀</button>
+
+              <div class="field" id="cctvRouterRow" style="margin-bottom:12px;padding:12px;border-radius:11px;background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.28);">
+                <div class="grid cols-3" style="gap:10px;">
+                  <div class="field" style="margin-bottom:0;">
+                    <span class="label">🌍 الـ Public IP لراوتر الفرع (يُعبأ تلقائياً عند اختيار جهاز أعلاه أو يدوياً)</span>
+                    <input type="text" class="input mono" id="cctvRouterHostInput" dir="ltr" placeholder="مثال: 154.182.208.246 (أو اختر جهازاً أعلاه لسحبه تلقائياً)">
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <span class="label">منفذ HTTP بالراوتر (Port Forward)</span>
+                    <input type="number" class="input mono" id="cctvRouterHttpPortInput" dir="ltr" value="8085" min="1" max="65535">
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <span class="label">منفذ RTSP بالراوتر (الافتراضي 554)</span>
+                    <input type="number" class="input mono" id="cctvRouterRtspPortInput" dir="ltr" value="554" min="1" max="65535">
+                  </div>
+                </div>
+                <div class="hint" style="margin-top:6px;color:#10b981;font-weight:700;">✅ وضع الراوتر المباشر 100%: يتصل السيرفر مباشرةً براوتر الفرع دون المرور بأي جهاز كمبيوتر لدى الموظفين (`0%` استهلاك من أجهزة الموظفين ويعمل 24 ساعة حتى والأجهزة مغلقة).</div>
               </div>
-              <div id="cctvLayoutBar" style="display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:var(--surface-2);border:1px solid var(--border);flex-wrap:wrap;">
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="1" title="1 كاميرا (1×1) بجودة Main Stream HD الكاملة">1</button>
-                <button type="button" class="btn btn-primary btn-sm" data-cctv-grid="2" title="4 كاميرات (2×2)">4</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="3" title="9 كاميرات (3×3)">9</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="4" title="16 كاميرا (4×4)">16</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="5" title="25 كاميرا (5×5)">25</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="6" title="36 كاميرا (6×6)">36</button>
+
+              <div class="grid cols-2" style="gap:12px;margin-bottom:12px;">
+                <div class="field" style="margin-bottom:0;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+                    <span class="label" style="margin:0;">🌐 عنوان IP الداخلي لجهاز الـ DVR</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvAutoScanBtn" style="padding:3px 9px;font-size:11.5px;">🔎 كشف تلقائي على الشبكة</button>
+                  </div>
+                  <input type="text" class="input mono" id="cctvHostInput" dir="ltr" placeholder="192.168.1.108">
+                  <div id="cctvScanResultsBox" style="display:none;margin-top:7px;padding:8px 10px;border-radius:9px;background:var(--surface-2);border:1px solid var(--border);font-size:12px;"></div>
+                </div>
+
+                <div class="grid cols-2" style="gap:10px;">
+                  <div class="field" style="margin-bottom:0;">
+                    <span class="label">منفذ HTTP (الافتراضي 80)</span>
+                    <input type="number" class="input mono" id="cctvHttpPortInput" dir="ltr" value="80" min="1" max="65535">
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <span class="label">نوع الجهاز / عدد الكاميرات (DVR أو IP Cam)</span>
+                    <select class="input" id="cctvChannelsInput">
+                      <option value="1">1 كاميرا (IP Cam مستقلة)</option>
+                      <option value="2">2 كاميرا (IP Cam)</option>
+                      <option value="4">4 كاميرات (DVR 4Ch)</option>
+                      <option value="8" selected>8 كاميرات (DVR 8Ch)</option>
+                      <option value="16">16 كاميرا (DVR 16Ch)</option>
+                      <option value="24">24 كاميرا (NVR 24Ch)</option>
+                      <option value="32">32 كاميرا (NVR 32Ch)</option>
+                      <option value="64">64 كاميرا (NVR 64Ch)</option>
+                    </select>
+                  </div>
+                </div>
               </div>
-              <select class="input" id="cctvEngineModeSelect" style="width:auto;min-width:170px;height:34px;padding:4px 9px;font-size:12px;font-weight:800;border-color:rgba(56,189,248,0.55);color:#38bdf8;" title="محرك تشغيل الفيديو: WebRTC منخفض التأخير + Direct fMP4/MSE بدون إعادة ترميز (H.264/HEVC) + HLS Fallback">
-                <option value="nextgen" selected>🚀 Next-Gen (WebRTC + MSE 0-Copy)</option>
-                <option value="webrtc">⚡ WebRTC WHEP Low-Latency</option>
-                <option value="mse">🎬 Direct fMP4 MSE (H.264 / H.265)</option>
-                <option value="hls">📡 HLS Low-Latency Stream</option>
-                <option value="legacy">🛡️ Legacy MJPEG Buffer (احتياطي)</option>
-              </select>
-              <select class="input" id="cctvStreamQualitySelect" style="width:auto;min-width:150px;height:34px;padding:4px 9px;font-size:12px;font-weight:700;" title="التبديل الذكي بين Main Stream (HD) و Sub Stream (SD) حسب عدد الكاميرات">
-                <option value="auto" selected>🧠 Auto Quality (Main/Sub)</option>
-                <option value="main">✨ Main Stream HD</option>
-                <option value="sub">⚡ Sub Stream SD</option>
-              </select>
-              <select class="input" id="cctvBufferModeSelect" style="width:auto;min-width:155px;height:34px;padding:4px 9px;font-size:12px;font-weight:700;border-color:rgba(16,185,129,0.45);color:#34d399;" title="وضع زمن التأخير: بث حي فوري منخفض التأخير أو بفرنج سلاسة 3 ثوانٍ">
-                <option value="realtime" selected>⚡ Low-Latency Live (&lt;0.4s)</option>
-                <option value="smooth3s">🌊 Smooth Buffer (3s)</option>
-              </select>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvAspectFitBtn" title="تبديل وضع العرض: Fit to Screen (الحفاظ على الأبعاد الأصلية 16:9) أو Fill Screen (ملء الإطار بالكامل)">📐 Fit / Fill</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvSaveLayoutBtn" title="حفظ ترتيب وتقسيمة الكاميرات الحالية (Save Layout)">💾 حفظ Layout</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvResetLayoutBtn" title="استرجاع الترتيب الافتراضي للكاميرات">↺ استرجاع</button>
-              <button type="button" class="btn btn-primary btn-sm" id="cctvFullscreenWallBtn" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);border:none;" title="استغلال الشاشة بالكامل لعرض الكاميرات بدون حواف (Fullscreen NVR Wall)">⛶ ملء الشاشة</button>
-              <label style="display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:11.5px;font-weight:700;cursor:pointer;" title="إخفاء القنوات غير الموصلة أو المخفية تلقائياً من الشاشة الجدارية">
-                <input type="checkbox" id="cctvAutoHideSwitch" checked>
-                <span>🙈 إخفاء الفارغ</span>
-              </label>
-            </div>
 
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <div id="cctvActiveAudioBar" style="display:none;align-items:center;gap:6px;padding:3px 9px;border-radius:8px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.4);">
-                <button type="button" class="btn btn-success btn-sm" id="cctvMuteTopBtn" style="padding:2px 8px;font-size:11px;" title="إيقاف وكتم الصوت المباشر فوراً">🔊 كتم الصوت</button>
-                <span id="cctvActiveAudioLabel" style="font-size:11px;font-weight:800;color:#10b981;max-width:155px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
-                <input type="range" id="cctvWallVolumeSlider" min="20" max="250" value="135" style="width:62px;accent-color:#10b981;cursor:pointer;" title="مستوى وتكبير صوت المايك (حتى 250%)">
+              <div class="grid cols-2" style="gap:12px;margin-bottom:12px;">
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">👤 اسم مستخدم الـ DVR</span>
+                  <input type="text" class="input mono" id="cctvUserInput" dir="ltr" value="admin" placeholder="admin">
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <span class="label">🔑 كلمة مرور الـ DVR</span>
+                  <input type="password" class="input mono" id="cctvPassInput" dir="ltr" placeholder="أدخل كلمة مرور جهاز Dahua DVR">
+                </div>
               </div>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvAutoTourBtn" title="التقليب التلقائي بين صفحات وفروع الكاميرات كل 12 ثانية">🔄 دوران</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvOpenPlaybackBtn" title="البحث في تسجيلات هارد الـ DVR وسحب مقاطع الأحداث">⏪ التسجيلات</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvCheckHealthBtn" title="فحص سلامة هاردات التسجيل (HDD) وحالة أجهزة الـ DVR">🛡️ الهاردات</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvOpenLogsBtn" title="عرض سجل تشخيص اتصال الكاميرات وملف cctv-cameras.log">📋 اللوج</button>
-              <label id="cctvSuperOnlyWrap" style="display:none;align-items:center;gap:5px;padding:5px 8px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:11.5px;font-weight:700;cursor:pointer;" title="إخفاء قسم الكاميرات عن المهندسين والمشاهدين وحصره بالسوبر أدمن فقط">
-                <input type="checkbox" id="cctvSuperOnlySwitch">
-                <span>🔒 سوبر</span>
-              </label>
-              <button type="button" class="btn btn-success btn-sm" id="cctvPlayPauseBtn">⏸ إيقاف</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvRefreshNowBtn" title="تحديث جميع الكاميرات الآن">↻</button>
-              <button type="button" class="btn btn-primary btn-sm" id="cctvManageToggleBtn">➕ أجهزة DVR / IP Cam</button>
-            </div>
-          </div>
 
-          <!-- شريط غرفة العمليات الذكي لإدارة المئات من الكاميرات (بحث فوري + مجموعات وظيفية + خريطة الفروع) -->
-          <div id="cctvEnterpriseVmsBar" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1;min-width:260px;">
-              <div style="position:relative;min-width:210px;max-width:290px;flex:1;">
-                <input type="text" class="input" id="cctvQuickSearchInput" placeholder="🔍 بحث فوري (كاشير، مدخل، مخزن، معادي، IP...)" style="height:31px;padding:3px 28px 3px 10px;font-size:12px;">
-                <button type="button" id="cctvQuickSearchClearBtn" style="display:none;position:absolute;left:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;font-weight:800;" title="مسح البحث">✕</button>
+              <div class="field" style="margin-bottom:14px;">
+                <span class="label">👥 تخصيص المشرفين المسموح لهم بمشاهدة هذا الفرع (اختياري — السوبر أدمن يرى الجميع دائماً)</span>
+                <input type="text" class="input mono" id="cctvAllowedAdminsInput" dir="ltr" placeholder="اتركه فارغاً لجميع المديرين، أو اكتب أسماء المستخدمين مفصولة بفاصلة مثل: store_mgr, sales_sup">
               </div>
-              <div id="cctvSmartZonePills" style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-sm" data-cctv-zone="all" style="padding:3px 9px;font-size:11.5px;font-weight:800;">🌐 كل الكاميرات</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="vip" style="padding:3px 9px;font-size:11.5px;font-weight:700;" title="الكاميرات المثبتة بنجمة في المفضلة">⭐ المفضلة VIP</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="cashier" style="padding:3px 9px;font-size:11.5px;font-weight:700;" title="تجميع كاميرات الكاشير والخزينة من جميع الفروع (أو الكاميرا رقم 1 بكل فرع)">💰 الكاشيرات</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="entrance" style="padding:3px 9px;font-size:11.5px;font-weight:700;" title="تجميع كاميرات المداخل والأبواب والواجهات من جميع الفروع (أو الكاميرا رقم 2 بكل فرع)">🚪 المداخل والبوابات</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="warehouse" style="padding:3px 9px;font-size:11.5px;font-weight:700;" title="تجميع كاميرات المخازن والصالات والتحميل">📦 المخازن والصالات</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cctv-zone="audio" style="padding:3px 9px;font-size:11.5px;font-weight:700;" title="عرض الكاميرات المزوّدة بمايكروفون وصوت مباشر فقط">🎙️ كاميرات بصوت</button>
+
+              <div id="cctvTestResultBanner" style="display:none;margin-bottom:12px;padding:10px 13px;border-radius:10px;font-size:12.5px;font-weight:700;"></div>
+
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--border);">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-ghost" id="cctvTestBtn">🔌 فحص الاتصال وسحب أسماء الكاميرات</button>
+                  <button type="button" class="btn btn-ghost" id="cctvResetFormBtn">تفريغ الحقول</button>
+                </div>
+                <button type="button" class="btn btn-primary" id="cctvSaveBtn">💾 حفظ جهاز الـ DVR</button>
               </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span id="cctvFleetSummaryBadge" class="badge blue" style="font-size:11.5px;font-weight:800;">🏢 0 فرع · 🎥 0 كاميرا</span>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvMatrixToggleBtn" style="padding:3px 10px;font-size:11.5px;font-weight:800;border-color:rgba(16,185,129,0.45);color:#10b981;" title="عرض جدول الحالة الشامل لجميع أجهزة الـ DVR والهاردات وعدد الكاميرات في الشركة">📊 خريطة حالة الفروع</button>
-            </div>
-          </div>
 
-          <!-- شريط حالة صحة أجهزة الـ DVR والهاردات -->
-          <div id="cctvHealthSummaryBar" style="display:none;margin-top:7px;padding-top:7px;border-top:1px solid var(--border);gap:6px;flex-wrap:wrap;align-items:center;"></div>
-
-          <div id="cctvStreamStatusHint" class="hint" style="margin-top:6px;font-size:11.5px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-            <span>🚀 <b>Dahua Next-Generation Enterprise Video Player:</b> بوابة <b>MediaMTX WebRTC + fMP4/MSE Zero-Transcode (H.264 &amp; HEVC)</b> · اسحب وأفلت الكاميرات لتبديل أماكنها · <b>Double Click</b> للتكبير وملء الشاشة · اختصارات: <code>F</code> ملء الشاشة · <code>M</code> صوت · <code>S</code> لقطة · <code>P</code> نافذة عائمة PiP.</span>
-            <span id="cctvActiveStatsBadge" class="mono" style="font-size:11.5px;opacity:0.92;color:#38bdf8;font-weight:700;"></span>
-          </div>
-        </div>
-
-        <!-- لوحة إضافة وإدارة أجهزة Dahua DVR (قابلة للطي) -->
-        <div class="card" id="cctvManagePanel" style="display:none;margin-bottom:18px;border:1px solid rgba(59,130,246,0.35);">
-          <div class="card-title" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-            <span id="cctvFormTitle">➕ إضافة جهاز Dahua DVR / XVR جديد (فرع أو مخزن)</span>
-            <button type="button" class="btn btn-ghost btn-sm" id="cctvCloseManageBtn">✕ إغلاق الإعدادات</button>
-          </div>
-
-          <input type="hidden" id="cctvEditIdInput" value="">
-
-          <div class="grid cols-2" style="gap:12px;margin-bottom:12px;">
-            <div class="field" style="margin-bottom:0;">
-              <span class="label">🏢 اسم الفرع أو المخزن</span>
-              <input type="text" class="input" id="cctvNameInput" placeholder="مثال: مخزن العاشر · فرع أكتوبر · المقر الرئيسي">
-            </div>
-
-            <div class="field" style="margin-bottom:0;">
-              <span class="label">🔗 طريقة الاتصال بجهاز الـ DVR</span>
-              <select class="input" id="cctvModeSelect">
-                <option value="router" selected>🌐 راوتر الفرع مباشر 100% (Port Forwarding 24/7 بدون أجهزة الموظفين)</option>
-                <option value="direct">🖧 اتصال مباشر على نفس شبكة السيرفر الرئيسي (LAN / VPN)</option>
-                <option value="bridge">🌉 جسر الفرع السحابي (عبر كمبيوتر الفرع)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field" id="cctvBridgeDeviceRow" style="margin-bottom:12px;padding:12px;border-radius:11px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.22);">
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
-              <span class="label" id="cctvBridgeDeviceLabel" style="margin:0;">💻 اختر أي كمبيوتر بالفرع على نفس الراوتر (لمعرفة ومزامنة الـ Public IP تلقائياً بدون جسر كاميرات)</span>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-sm" id="cctvAutoDetectRouterIpBtn" style="padding:3px 10px;font-size:11.5px;background:linear-gradient(135deg,#059669,#10b981);border:none;">⚡ سحب الـ Public IP وفحص بورت الراوتر</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="cctvReloadDevicesBtn">↻ تحديث قائمة الأجهزة</button>
-              </div>
-            </div>
-            <select class="input" id="cctvBridgeDeviceSelect">
-              <option value="">— اختر أي جهاز كمبيوتر موجود في نفس الفرع لسحب ومزامنة الـ Public IP تلقائياً —</option>
-            </select>
-            <div id="cctvBridgeUpgradeBox" style="display:none;margin-top:8px;padding:10px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-              <div id="cctvBridgeUpgradeText" style="font-size:12.5px;font-weight:700;color:#f59e0b;">⚠ هذا الجهاز يعمل بإصدار أقدم من v1.1.0 ويحتاج تحديثاً صامتاً لتشغيل جميع المزايا المتقدمة.</div>
-              <button type="button" class="btn btn-primary btn-sm" id="cctvUpgradeBridgeBtn">⬆️ ترقية جهاز الفرع لـ v1.1.0 الآن (صامت)</button>
-            </div>
-            <div class="hint" id="cctvBridgeDeviceHint" style="margin-top:5px;">💡 <b>في وضع راوتر الفرع المباشر (Auto-DDNS):</b> اختيار أي كمبيوتر في الفرع يملأ خانة الـ <b>Public IP</b> فوراً ويحدّثها تلقائياً كلما تغيّر IP الراوتر، مع <b>0% استهلاك</b> من جهاز الموظف (البث يمر 100% من الراوتر مباشرةً).</div>
-          </div>
-
-          <div class="field" id="cctvRouterRow" style="margin-bottom:12px;padding:12px;border-radius:11px;background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.28);">
-            <div class="grid cols-3" style="gap:10px;">
-              <div class="field" style="margin-bottom:0;">
-                <span class="label">🌍 الـ Public IP لراوتر الفرع (يُعبأ تلقائياً عند اختيار جهاز أعلاه أو يدوياً)</span>
-                <input type="text" class="input mono" id="cctvRouterHostInput" dir="ltr" placeholder="مثال: 154.182.208.246 (أو اختر جهازاً أعلاه لسحبه تلقائياً)">
-              </div>
-              <div class="field" style="margin-bottom:0;">
-                <span class="label">منفذ HTTP بالراوتر (Port Forward)</span>
-                <input type="number" class="input mono" id="cctvRouterHttpPortInput" dir="ltr" value="8085" min="1" max="65535">
-              </div>
-              <div class="field" style="margin-bottom:0;">
-                <span class="label">منفذ RTSP بالراوتر (الافتراضي 554)</span>
-                <input type="number" class="input mono" id="cctvRouterRtspPortInput" dir="ltr" value="554" min="1" max="65535">
-              </div>
-            </div>
-            <div class="hint" style="margin-top:6px;color:#10b981;font-weight:700;">✅ وضع الراوتر المباشر 100%: يتصل السيرفر مباشرةً براوتر الفرع دون المرور بأي جهاز كمبيوتر لدى الموظفين (`0%` استهلاك من أجهزة الموظفين ويعمل 24 ساعة حتى والأجهزة مغلقة).</div>
-          </div>
-
-          <div class="grid cols-2" style="gap:12px;margin-bottom:12px;">
-            <div class="field" style="margin-bottom:0;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
-                <span class="label" style="margin:0;">🌐 عنوان IP الداخلي لجهاز الـ DVR</span>
-                <button type="button" class="btn btn-ghost btn-sm" id="cctvAutoScanBtn" style="padding:3px 9px;font-size:11.5px;">🔎 كشف تلقائي على الشبكة</button>
-              </div>
-              <input type="text" class="input mono" id="cctvHostInput" dir="ltr" placeholder="192.168.1.108">
-              <div id="cctvScanResultsBox" style="display:none;margin-top:7px;padding:8px 10px;border-radius:9px;background:var(--surface-2);border:1px solid var(--border);font-size:12px;"></div>
-            </div>
-
-            <div class="grid cols-2" style="gap:10px;">
-              <div class="field" style="margin-bottom:0;">
-                <span class="label">منفذ HTTP (الافتراضي 80)</span>
-                <input type="number" class="input mono" id="cctvHttpPortInput" dir="ltr" value="80" min="1" max="65535">
-              </div>
-              <div class="field" style="margin-bottom:0;">
-                <span class="label">نوع الجهاز / عدد الكاميرات (DVR أو IP Cam)</span>
-                <select class="input" id="cctvChannelsInput">
-                  <option value="1">1 كاميرا (IP Cam مستقلة)</option>
-                  <option value="2">2 كاميرا (IP Cam)</option>
-                  <option value="4">4 كاميرات (DVR 4Ch)</option>
-                  <option value="8" selected>8 كاميرات (DVR 8Ch)</option>
-                  <option value="16">16 كاميرا (DVR 16Ch)</option>
-                  <option value="24">24 كاميرا (NVR 24Ch)</option>
-                  <option value="32">32 كاميرا (NVR 32Ch)</option>
-                  <option value="64">64 كاميرا (NVR 64Ch)</option>
-                </select>
+              <div style="margin-top:14px;">
+                <div style="font-weight:800;font-size:13.5px;margin-bottom:8px;">📋 أجهزة الـ DVR المسجلة بالفروع والمخازن</div>
+                <div id="cctvSavedList" class="hint">لا توجد أجهزة DVR مضافة بعد.</div>
               </div>
             </div>
           </div>
 
-          <div class="grid cols-2" style="gap:12px;margin-bottom:12px;">
-            <div class="field" style="margin-bottom:0;">
-              <span class="label">👤 اسم مستخدم الـ DVR</span>
-              <input type="text" class="input mono" id="cctvUserInput" dir="ltr" value="admin" placeholder="admin">
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <span class="label">🔑 كلمة مرور الـ DVR</span>
-              <input type="password" class="input mono" id="cctvPassInput" dir="ltr" placeholder="أدخل كلمة مرور جهاز Dahua DVR">
-            </div>
-          </div>
-
-          <div class="field" style="margin-bottom:14px;">
-            <span class="label">👥 تخصيص المشرفين المسموح لهم بمشاهدة هذا الفرع (اختياري — السوبر أدمن يرى الجميع دائماً)</span>
-            <input type="text" class="input mono" id="cctvAllowedAdminsInput" dir="ltr" placeholder="اتركه فارغاً لجميع المديرين، أو اكتب أسماء المستخدمين مفصولة بفاصلة مثل: store_mgr, sales_sup">
-          </div>
-
-          <div id="cctvTestResultBanner" style="display:none;margin-bottom:12px;padding:10px 13px;border-radius:10px;font-size:12.5px;font-weight:700;"></div>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--border);">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-ghost" id="cctvTestBtn">🔌 فحص الاتصال وسحب أسماء الكاميرات</button>
-              <button type="button" class="btn btn-ghost" id="cctvResetFormBtn">تفريغ الحقول</button>
-            </div>
-            <button type="button" class="btn btn-primary" id="cctvSaveBtn">💾 حفظ جهاز الـ DVR</button>
-          </div>
-
-          <div style="margin-top:14px;">
-            <div style="font-weight:800;font-size:13.5px;margin-bottom:8px;">📋 أجهزة الـ DVR المسجلة بالفروع والمخازن</div>
-            <div id="cctvSavedList" class="hint">لا توجد أجهزة DVR مضافة بعد.</div>
-          </div>
-        </div>
-
-        <!-- خريطة الحالة الشاملة لفروع وكاميرات الشركة (Enterprise Fleet & HDD Health Matrix) -->
-        <div class="card" id="cctvFleetMatrixPanel" style="display:none;margin-bottom:10px;padding:12px 14px;border:1px solid rgba(16,185,129,0.38);">
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="font-size:14px;">📊 خريطة حالة الفروع وأجهزة التسجيل (Enterprise CCTV Fleet Matrix)</strong>
-              <span class="hint" style="margin:0;">متابعة موحّدة لمئات الكاميرات وحالة هاردات التسجيل في كافة الفروع والمخازن</span>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" id="cctvMatrixCheckAllHddBtn">🛡️ فحص جميع الهاردات الآن</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="cctvMatrixCloseBtn">✕ إغلاق الخريطة</button>
-            </div>
-          </div>
-          <div id="cctvFleetMatrixBody" style="overflow-x:auto;"></div>
-        </div>
-
-        <!-- مساحة العمل المقسمة: شجرة الفروع الجانبية (VMS Tree) + شاشة العرض الجدارية (CCTV Pro NVR Wall) -->
-        <div id="cctvWorkspaceSplit" style="display:flex;gap:8px;width:100%;align-items:stretch;">
-          <aside id="cctvVmsTreeSidebar" class="card" style="display:flex;flex-direction:column;width:270px;min-width:250px;max-width:290px;margin-bottom:0;padding:10px;background:var(--surface-1);border:1px solid var(--border);border-radius:12px;max-height:calc(100vh - 210px);overflow:hidden;flex-shrink:0;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:8px;">
-              <strong style="font-size:12.5px;display:flex;align-items:center;gap:5px;">📂 شجرة الفروع والكاميرات</strong>
-              <div style="display:flex;gap:4px;">
-                <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeExpandAllBtn" style="padding:1px 6px;font-size:10.5px;" title="فتح/طي كل الفروع">▾ الكل</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeCloseBtn" style="padding:1px 6px;font-size:10.5px;" title="إخفاء الشجرة الجانبية لتوسيع شاشة الكاميرات">✕</button>
-              </div>
-            </div>
-            <div style="font-size:11px;color:var(--muted);margin-bottom:7px;line-height:1.45;">
-              اضغط على الفرع لعرضه، أو اضغط على أي كاميرا لتكبيرها HD، أو <code>🏷️</code> لتسميتها وتصنيفها (كاشير / مدخل / مخزن).
-            </div>
-            <div id="cctvVmsTreeList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-left:2px;"></div>
-          </aside>
-
-          <!-- شاشة العرض الجدارية للكاميرات (CCTV Pro NVR Wall) -->
-          <div id="cctvWallGrid" style="flex:1;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;background:#030712;padding:6px;border-radius:12px;border:1px solid rgba(148,163,184,0.16);min-height:calc(100vh - 210px);align-content:stretch;"></div>
-        </div>
         </div>
       </section>
 
@@ -2220,7 +2349,7 @@
     </div>
   </div>
 
-  <script src="tauri-shim.js?v=522"></script>
-  <script src="index.inline.js?v=522"></script>
+  <script src="tauri-shim.js?v=523"></script>
+  <script src="index.inline.js?v=523"></script>
 </body>
 </html>

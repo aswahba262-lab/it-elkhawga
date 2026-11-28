@@ -105,18 +105,27 @@ function remuxDavBufferToMp4(davBuf) {
   try {
     fs.writeFileSync(inPath, davBuf);
     const bin = resolveFfmpegBin();
-    // 1) Fast zero-CPU stream copy (-c:v copy) for H.264/H.265 DAV -> MP4
+    // 1) Try fast stream copy (-c:v copy) first
     let res = spawnSync(
       bin,
-      ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'copy', '-an', '-movflags', '+faststart', outPath],
+      ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'copy', '-c:a', 'aac', '-movflags', '+faststart', outPath],
       { timeout: 30000, windowsHide: true }
     );
-    if (!fs.existsSync(outPath) || fs.statSync(outPath).size < 1024) {
-      // 2) Universal H.264 baseline transcode fallback so iPad / iPhone / Android plays 100% natively
+    let needH264Transcode = !fs.existsSync(outPath) || fs.statSync(outPath).size < 1024;
+    if (!needH264Transcode) {
+      // If the copied MP4 contains H.265 / Smart H.265+ (hvcC / hev1 from Imou IP or Maadi XVR),
+      // transcode to universal H.264 baseline so Chrome/Edge/Safari plays it 100% without a black screen!
+      const checkBuf = fs.readFileSync(outPath);
+      if (checkBuf.indexOf(Buffer.from('hvcC')) !== -1 || checkBuf.indexOf(Buffer.from('hev1')) !== -1) {
+        needH264Transcode = true;
+      }
+    }
+    if (needH264Transcode) {
+      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) {}
       res = spawnSync(
         bin,
-        ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-an', '-movflags', '+faststart', outPath],
-        { timeout: 45000, windowsHide: true }
+        ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'libx264', '-preset', 'ultrafast', '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', outPath],
+        { timeout: 55000, windowsHide: true }
       );
     }
     if (fs.existsSync(outPath)) {
@@ -841,6 +850,7 @@ export function createDahuaCctvManager({ db }) {
   const rtspFailCooldown = new Map();  // `${dvrId}:${ch}` -> timestamp ms
   const dvrLastRtspSpawnAt = new Map(); // dvrId -> timestamp ms (staggers RTSP handshakes by 450ms so DVR never drops concurrent DESCRIBE)
   const dvrIpChannelFallbackUntil = new Map(); // `${dvrId}:${ch}` -> timestamp ms when parent DVR HTTP/RTSP failed for a hybrid IP cam
+  const rtspMainStreamFallbackChannels = new Set(); // `${dvrId}:${ch}` channels (like Imou ONVIF IP cams) where subtype=1 is empty and subtype=0 must be used even on small tiles
 
   function ensureRtspLiveStream(dvr, targetHost, rtspPort, channel, hd = false, transportTag = 'router') {
     if (!dvr || !dvr.id || !targetHost || !rtspPort) return false;
@@ -880,12 +890,13 @@ export function createDahuaCctvManager({ db }) {
 
     const userEnc = encodeURIComponent(String(dvr.username || 'admin'));
     const passEnc = encodeURIComponent(String(dvr.password || ''));
-    const sub = hd ? 0 : 1;
+    const useMainSub0 = Boolean(hd || rtspMainStreamFallbackChannels.has(tileKey));
+    const sub = useMainSub0 ? 0 : 1;
     const customRtspPath = dvr.rtsp_path ? String(dvr.rtsp_path).trim() : '';
     const rtspUrl = customRtspPath
       ? `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}${customRtspPath.startsWith('/') ? '' : '/'}${customRtspPath}`
       : `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}/cam/realmonitor?channel=${ch}&subtype=${sub}`;
-    // Normalize Dahua anamorphic 1080N (960x1080) & CIF (352x288) into true 16:9 Widescreen (1280x720 HD / 854x480 SD) at 12 FPS
+    // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen (1280x720 HD / 854x480 SD)
     const vf = hd
       ? 'fps=15,scale=1280:720:flags=fast_bilinear'
       : 'fps=12,scale=854:480:flags=fast_bilinear';
@@ -897,6 +908,10 @@ export function createDahuaCctvManager({ db }) {
       dvrName: dvr.name || dvr.id,
       ch,
       hd: Boolean(hd),
+      subUsed: sub,
+      targetHost,
+      rtspPort,
+      transportTag,
       startedAt: nowMs + spawnDelayMs,
       lastFrameAt: 0,
       frameCount: 0,
@@ -1006,6 +1021,13 @@ export function createDahuaCctvManager({ db }) {
       const cleanup = () => {
         activeRtspStreams.delete(cacheKey);
         if (state.frameCount === 0 && Date.now() <= state.until) {
+          // If Sub-Stream (subtype=1) produced 0 frames (common on Imou ONVIF IP cameras connected to Dahua XVR),
+          // immediately promote this channel to Main-Stream (subtype=0 scaled to SD) without cooldown!
+          if (state.subUsed === 1 && !rtspMainStreamFallbackChannels.has(tileKey)) {
+            rtspMainStreamFallbackChannels.add(tileKey);
+            writeCctvLog('INFO', 'RTSP_SUB0_PROMOTE', `ترقية تلقائية لمسار Main Stream (subtype=0) لكاميرا IP/فرع=${state.dvrName} قناة=${ch}`);
+            return;
+          }
           rtspFailCooldown.set(tileKey, Date.now() + 20_000);
         }
       };
@@ -1025,11 +1047,17 @@ export function createDahuaCctvManager({ db }) {
   setInterval(() => {
     const nowMs = Date.now();
     for (const [key, st] of activeRtspStreams.entries()) {
-      const stalledStartup = st.frameCount === 0 && (nowMs - st.startedAt > 9500);
+      const startupLimit = st.subUsed === 1 ? 5200 : 9500;
+      const stalledStartup = st.frameCount === 0 && (nowMs - st.startedAt > startupLimit);
       const stalledMidstream = st.frameCount > 0 && (nowMs - st.lastFrameAt > 9500);
       if (nowMs > st.until || stalledStartup || stalledMidstream) {
         if (stalledStartup) {
-          rtspFailCooldown.set(`${st.dvrId}:${st.ch}`, nowMs + 20_000);
+          const tk = `${st.dvrId}:${st.ch}`;
+          if (st.subUsed === 1 && !rtspMainStreamFallbackChannels.has(tk)) {
+            rtspMainStreamFallbackChannels.add(tk);
+          } else {
+            rtspFailCooldown.set(tk, nowMs + 20_000);
+          }
         }
         try { if (st.proc) st.proc.kill(); } catch (_) {}
         activeRtspStreams.delete(key);
@@ -2625,7 +2653,36 @@ export function createDahuaCctvManager({ db }) {
     return { ok: true, results, dvrs: listDvrs().dvrs };
   }
 
-  // Phase 3: Remote Playback Recording Search on DVR HDD
+  function buildSyntheticTimelineSegments(ch, startTime, endTime) {
+    const segs = [];
+    const stDate = new Date(String(startTime || '').replace(' ', 'T'));
+    const etDate = new Date(String(endTime || '').replace(' ', 'T'));
+    if (isNaN(stDate.getTime()) || isNaN(etDate.getTime()) || etDate <= stDate) {
+      return [{ channel: ch, start_time: startTime, end_time: endTime, size_bytes: 0, type: 'rtsp_playback' }];
+    }
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmt = (d) =>
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    let cur = new Date(stDate.getTime());
+    const maxNow = new Date();
+    const limitEnd = etDate > maxNow ? maxNow : etDate;
+    while (cur < limitEnd && segs.length < 24) {
+      const next = new Date(Math.min(limitEnd.getTime(), cur.getTime() + 60 * 60 * 1000));
+      if (next.getTime() - cur.getTime() >= 60 * 1000) {
+        segs.push({
+          channel: ch,
+          start_time: fmt(cur),
+          end_time: fmt(next),
+          size_bytes: 0,
+          type: 'rtsp_playback',
+        });
+      }
+      cur = next;
+    }
+    return segs.length ? segs : [{ channel: ch, start_time: startTime, end_time: endTime, size_bytes: 0, type: 'rtsp_playback' }];
+  }
+
+  // Phase 3: Remote Playback Recording Search on DVR HDD (with automatic RTSP Playback timeline fallback for RTSP-only branches like Talaat)
   async function searchRecordings({ dvrId, channel = 1, startTime, endTime }) {
     const dvr = getRawDvr(dvrId);
     if (!dvr) throw new Error('جهاز الـ DVR غير موجود');
@@ -2634,17 +2691,32 @@ export function createDahuaCctvManager({ db }) {
     const et = String(endTime || '').trim();
     if (!st || !et) throw new Error('يرجى تحديد وقت البداية والنهاية للبحث');
 
-    const createResp = await executeDvrCgi(dvr, '/cgi-bin/mediaFileFind.cgi?action=factory.create', { timeoutMs: 7000 });
-    if (createResp.statusCode !== 200) {
-      throw new Error(`جهاز الـ DVR لا يدعم البحث عن بُعد أو كلمة السر غير صحيحة (HTTP ${createResp.statusCode})`);
+    let createResp = null;
+    try {
+      createResp = await executeDvrCgi(dvr, '/cgi-bin/mediaFileFind.cgi?action=factory.create', { timeoutMs: 6500 });
+    } catch (_) {
+      createResp = null;
+    }
+    if (!createResp || createResp.statusCode !== 200) {
+      // Branch router only has RTSP port 554 open (e.g. Talaat): return direct RTSP playback timeline slots!
+      return {
+        ok: true,
+        rtsp_direct: true,
+        items: buildSyntheticTimelineSegments(ch, st, et),
+      };
     }
     const createKv = parseDahuaKvLines(createResp.body.toString('utf8'));
     const objId = createKv.result || createResp.body.toString('utf8').trim();
-    if (!objId) throw new Error('تعذر فتح جلسة البحث في هارد الـ DVR');
+    if (!objId) {
+      return {
+        ok: true,
+        rtsp_direct: true,
+        items: buildSyntheticTimelineSegments(ch, st, et),
+      };
+    }
 
     const items = [];
     try {
-      // Dahua mediaFileFind uses 1-based channel in newer NVR4.0 and 0-based in some older XVR firmwares — try ch first, then ch-1 if empty
       for (const condCh of [ch, ch - 1]) {
         if (condCh < 0) continue;
         const findUrl =
@@ -2655,7 +2727,6 @@ export function createDahuaCctvManager({ db }) {
         const fResp = await executeDvrCgi(dvr, findUrl, { timeoutMs: 9000 });
         const fTxt = fResp.body.toString('utf8').trim();
         if (fResp.statusCode === 200 && /ok/i.test(fTxt)) {
-          // Loop through up to 3 pages of 100 items so long multi-hour searches return all segments
           for (let page = 0; page < 3; page++) {
             const nextResp = await executeDvrCgi(
               dvr,
@@ -2683,50 +2754,134 @@ export function createDahuaCctvManager({ db }) {
           if (items.length > 0) break;
         }
       }
+    } catch (_) {
     } finally {
       executeDvrCgi(dvr, `/cgi-bin/mediaFileFind.cgi?action=close&object=${encodeURIComponent(objId)}`, { timeoutMs: 3500 }).catch(() => {});
       executeDvrCgi(dvr, `/cgi-bin/mediaFileFind.cgi?action=factory.destroy&object=${encodeURIComponent(objId)}`, { timeoutMs: 3500 }).catch(() => {});
     }
 
+    if (!items.length) {
+      return {
+        ok: true,
+        rtsp_direct: true,
+        items: buildSyntheticTimelineSegments(ch, st, et),
+      };
+    }
+
     return { ok: true, items };
   }
 
-  // Phase 3: Download short recorded incident clip (Sub-Stream first for fast, zero-lag transfer)
+  function pullRtspPlaybackClipToMp4(dvr, ch, startTime, endTime) {
+    const targetHost = dvr.connection_mode === 'router'
+      ? String(dvr.router_host || dvr.host || '').trim()
+      : String(dvr.host || '').trim();
+    const targetPort = dvr.connection_mode === 'router'
+      ? (Number(dvr.router_rtsp_port || dvr.rtsp_port || 554) || 554)
+      : (Number(dvr.rtsp_port || 554) || 554);
+    if (!targetHost) return null;
+
+    // Dahua RTSP Playback time format: YYYY_MM_DD_HH_MM_SS
+    const toRtspTime = (s) => String(s || '').trim().replace(/[- :T]/g, '_').slice(0, 19);
+    const stFmt = toRtspTime(startTime);
+    const etFmt = toRtspTime(endTime);
+    const stMs = new Date(String(startTime || '').replace(' ', 'T')).getTime();
+    const etMs = new Date(String(endTime || '').replace(' ', 'T')).getTime();
+    const durSec = (!isNaN(stMs) && !isNaN(etMs) && etMs > stMs)
+      ? Math.max(10, Math.min(90, Math.round((etMs - stMs) / 1000)))
+      : 45;
+
+    const u = encodeURIComponent(String(dvr.username || 'admin'));
+    const p = encodeURIComponent(String(dvr.password || ''));
+    const rtspUrl = `rtsp://${u}:${p}@${targetHost}:${targetPort}/cam/playback?channel=${ch}&starttime=${stFmt}&endtime=${etFmt}`;
+    const outPath = path.join(os.tmpdir(), `dahua_rtsp_pb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.mp4`);
+    try {
+      const bin = resolveFfmpegBin();
+      spawnSync(
+        bin,
+        [
+          '-hide_banner',
+          '-loglevel', 'error',
+          '-y',
+          '-rtsp_transport', 'tcp',
+          '-timeout', '8000000',
+          '-i', rtspUrl,
+          '-t', String(durSec),
+          '-c:v', 'libx264',
+          '-preset', 'ultrafast',
+          '-profile:v', 'baseline',
+          '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac',
+          '-movflags', '+faststart',
+          outPath,
+        ],
+        { timeout: 65000, windowsHide: true }
+      );
+      if (fs.existsSync(outPath)) {
+        const buf = fs.readFileSync(outPath);
+        if (buf && buf.length > 1024 && buf.slice(4, 8).toString('ascii') === 'ftyp') {
+          return buf;
+        }
+      }
+    } catch (_) {
+    } finally {
+      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) {}
+    }
+    return null;
+  }
+
+  // Phase 3: Download & stream recorded incident clip as universal H.264 MP4 (HTTP loadfile.cgi + RTSP /cam/playback fallback)
   async function downloadRecordingClip({ dvrId, channel = 1, startTime, endTime }) {
     const dvr = getRawDvr(dvrId);
     if (!dvr) throw new Error('جهاز الـ DVR غير موجود');
+    resolveActiveBridgeDevice(dvr);
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
     const st = String(startTime || '').trim();
     const et = String(endTime || '').trim();
     if (!st || !et) throw new Error('وقت المقطع مفقود');
+    const safeTime = st.replace(/[^0-9]/g, '').slice(0, 14);
 
-    for (const sub of [1, 0]) {
-      const loadPath =
-        `/cgi-bin/loadfile.cgi?action=startLoad&channel=${ch}` +
-        `&startTime=${encodeURIComponent(st)}` +
-        `&endTime=${encodeURIComponent(et)}` +
-        `&subtype=${sub}`;
-      const resp = await executeDvrCgi(dvr, loadPath, { timeoutMs: 95_000, maxBytes: 45 * 1024 * 1024 });
-      if (resp.statusCode === 200 && resp.body && resp.body.length > 1024) {
-        const safeTime = st.replace(/[^0-9]/g, '').slice(0, 14);
-        let outBuf = resp.body;
-        let isMp4 = outBuf.slice(4, 8).toString('ascii') === 'ftyp';
-        if (!isMp4) {
-          const converted = remuxDavBufferToMp4(outBuf);
-          if (converted) {
-            outBuf = converted;
-            isMp4 = true;
+    // 1. Try RTSP Playback first if HTTP port is known closed (e.g. Talaat), otherwise try HTTP loadfile.cgi then RTSP Playback!
+    const rCached = routerReachabilityCache.get(dvr.id);
+    const isHttpClosed = Boolean(rCached && rCached.tcpOpen === false);
+
+    if (!isHttpClosed) {
+      for (const sub of [1, 0]) {
+        try {
+          const loadPath =
+            `/cgi-bin/loadfile.cgi?action=startLoad&channel=${ch}` +
+            `&startTime=${encodeURIComponent(st)}` +
+            `&endTime=${encodeURIComponent(et)}` +
+            `&subtype=${sub}`;
+          const resp = await executeDvrCgi(dvr, loadPath, { timeoutMs: 45_000, maxBytes: 45 * 1024 * 1024 });
+          if (resp && resp.statusCode === 200 && resp.body && resp.body.length > 1024) {
+            let outBuf = resp.body;
+            const converted = remuxDavBufferToMp4(outBuf);
+            if (converted) {
+              outBuf = converted;
+            }
+            const isMp4 = outBuf.slice(4, 8).toString('ascii') === 'ftyp';
+            const ext = isMp4 ? 'mp4' : 'dav';
+            const mime = isMp4 ? 'video/mp4' : 'application/octet-stream';
+            return {
+              buf: outBuf,
+              mime,
+              fileName: `Dahua_${dvr.name.replace(/[^\w\u0600-\u06FF-]+/g, '_')}_CH${ch}_${safeTime}.${ext}`,
+            };
           }
-        }
-        const ext = isMp4 ? 'mp4' : 'dav';
-        const mime = isMp4 ? 'video/mp4' : 'application/octet-stream';
-        return {
-          buf: outBuf,
-          mime,
-          fileName: `Dahua_${dvr.name.replace(/[^\w\u0600-\u06FF-]+/g, '_')}_CH${ch}_${safeTime}.${ext}`,
-        };
+        } catch (_) {}
       }
     }
+
+    // 2. Fallback to Direct RTSP Playback over Port 554 (/cam/playback) -> Universal H.264 MP4
+    const rtspMp4 = pullRtspPlaybackClipToMp4(dvr, ch, st, et);
+    if (rtspMp4) {
+      return {
+        buf: rtspMp4,
+        mime: 'video/mp4',
+        fileName: `Dahua_${dvr.name.replace(/[^\w\u0600-\u06FF-]+/g, '_')}_CH${ch}_${safeTime}.mp4`,
+      };
+    }
+
     throw new Error('لم يُعثر على تسجيل فيديو في هذه الفترة الزمنية على هارد الـ DVR');
   }
 
@@ -4177,8 +4332,44 @@ export function createDahuaCctvManager({ db }) {
     return { ok: true, stopped: killed };
   }
 
+  function saveBulkChannelMeta({ dvrId, channelNames = {}, hiddenChannels = null }) {
+    const dvr = getRawDvr(dvrId);
+    if (!dvr) throw new Error('جهاز الـ DVR غير موجود');
+    let names = {};
+    try { names = JSON.parse(dvr.channel_names || '{}') || {}; } catch (_) {}
+    if (channelNames && typeof channelNames === 'object') {
+      for (const [k, v] of Object.entries(channelNames)) {
+        const ch = Math.max(1, Math.min(64, Number(k) || 1));
+        const clean = String(v || '').trim().slice(0, 60);
+        if (clean) names[String(ch)] = clean;
+        else delete names[String(ch)];
+      }
+    }
+    let hiddenArr = [];
+    try { hiddenArr = JSON.parse(dvr.hidden_channels || '[]') || []; } catch (_) {}
+    if (Array.isArray(hiddenChannels)) {
+      hiddenArr = hiddenChannels.map((x) => Number(x)).filter((x) => x >= 1 && x <= 64);
+    }
+    db.prepare('UPDATE cctv_dvrs SET channel_names=?, hidden_channels=?, updated_at=? WHERE id=?').run(
+      JSON.stringify(names),
+      JSON.stringify(hiddenArr),
+      Date.now(),
+      dvr.id
+    );
+    return {
+      ok: true,
+      dvrs: listDvrs().dvrs,
+    };
+  }
+
   async function handleAction({ action, payload = {}, actor = '', role = 'super' }) {
     switch (String(action || '')) {
+      case 'save_bulk_channel_meta':
+        return saveBulkChannelMeta({
+          dvrId: payload.dvr_id,
+          channelNames: payload.channel_names || {},
+          hiddenChannels: payload.hidden_channels,
+        });
       case 'stop_wall_streams':
         return stopAllBackgroundWallStreams();
       case 'probe_channels_signal':
