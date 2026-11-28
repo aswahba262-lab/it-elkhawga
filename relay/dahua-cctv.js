@@ -3535,6 +3535,19 @@ export function createDahuaCctvManager({ db }) {
       );
 
       let carry = Buffer.alloc(0);
+      const tileKey = `${dvr.id}:${ch}`;
+      const initWatchdog = setTimeout(() => {
+        if (!hub.initBuf && activeFmp4Hubs.get(hubKey) === hub) {
+          deadChannelUntil.set(tileKey, {
+            until: Date.now() + 45_000,
+            error: 'لا توجد صورة في هذه الكاميرا حالياً (No Signal)',
+          });
+          for (const muxCb of hub.muxClients) {
+            try { muxCb({ type: 'no_signal', hub }); } catch (_) {}
+          }
+          try { proc.kill(); } catch (_) {}
+        }
+      }, 5800);
 
       proc.stdout.on('data', (chunk) => {
         hub.lastDataAt = Date.now();
@@ -3546,6 +3559,9 @@ export function createDahuaCctvManager({ db }) {
           const ftyp = boxes.find((b) => b.type === 'ftyp');
           const moov = boxes.find((b) => b.type === 'moov');
           if (ftyp && moov) {
+            clearTimeout(initWatchdog);
+            deadChannelUntil.delete(tileKey);
+            channelFailCounts.delete(tileKey);
             const initEnd = moov.end;
             hub.initBuf = Buffer.from(carry.subarray(0, initEnd));
             const det = detectFmp4CodecMime(hub.initBuf);
@@ -3611,12 +3627,29 @@ export function createDahuaCctvManager({ db }) {
       });
 
       proc.on('close', () => {
+        clearTimeout(initWatchdog);
+        const hadInit = Boolean(hub.initBuf);
+        if (!hadInit) {
+          deadChannelUntil.set(tileKey, {
+            until: Date.now() + 45_000,
+            error: 'لا توجد صورة في هذه الكاميرا حالياً (No Signal)',
+          });
+        }
         activeFmp4Hubs.delete(hubKey);
         for (const clientRes of hub.clients) {
           try {
             if (!clientRes.headersSent) {
-              clientRes.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
-              clientRes.end(JSON.stringify({ ok: false, error: 'انقطع اتصال RTSP بكاميرا الفرع' }));
+              clientRes.writeHead(502, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Access-Control-Allow-Origin': '*',
+                'Access-Control-Expose-Headers': 'X-Cctv-No-Signal',
+                'X-Cctv-No-Signal': hadInit ? '0' : '1',
+              });
+              clientRes.end(JSON.stringify({
+                ok: false,
+                no_signal: !hadInit,
+                error: hadInit ? 'انقطع اتصال RTSP بكاميرا الفرع' : 'لا توجد صورة في هذه الكاميرا حالياً',
+              }));
             } else if (!clientRes.writableEnded) {
               clientRes.end();
             }
@@ -3624,7 +3657,7 @@ export function createDahuaCctvManager({ db }) {
         }
         hub.clients.clear();
         for (const muxCb of hub.muxClients) {
-          try { muxCb({ type: 'close', hub }); } catch (_) {}
+          try { muxCb({ type: hadInit ? 'close' : 'no_signal', hub }); } catch (_) {}
         }
         hub.muxClients.clear();
       });
@@ -3874,8 +3907,20 @@ export function createDahuaCctvManager({ db }) {
           } else if (evt.type === 'chunk') {
             if (!sentMeta) sendMetaOnce();
             writeMuxPacket(slotIdx, 2, evt.data);
+          } else if (evt.type === 'no_signal') {
+            writeMuxPacket(slotIdx, 3, JSON.stringify({
+              error: 'لا توجد صورة في هذه الكاميرا حالياً',
+              code: 'no_signal',
+              dvr_id: dvr.id,
+              channel,
+            }));
           } else if (evt.type === 'close') {
-            writeMuxPacket(slotIdx, 3, JSON.stringify({ error: 'انقطع اتصال RTSP بكاميرا الفرع' }));
+            writeMuxPacket(slotIdx, 3, JSON.stringify({
+              error: 'انقطع اتصال RTSP بكاميرا الفرع',
+              code: sentMeta ? 'stream_closed' : 'no_signal',
+              dvr_id: dvr.id,
+              channel,
+            }));
           }
         };
 
@@ -4036,8 +4081,96 @@ export function createDahuaCctvManager({ db }) {
     };
   }
 
+  async function probeChannelsSignal({ skipped = [] } = {}) {
+    const dvrs = db.prepare('SELECT * FROM cctv_dvrs WHERE enabled=1').all();
+    const videoLossMap = new Map(); // `${dvrId}:${ch}` -> true
+    const videoLossList = [];
+
+    // 1. Fast query of Dahua Hardware VideoLoss indexes per DVR (2.5s timeout, non-blocking)
+    await Promise.all(
+      dvrs.map(async (dvr) => {
+        try {
+          resolveActiveBridgeDevice(dvr);
+          const resp = await executeDvrCgi(
+            dvr,
+            '/cgi-bin/eventManager.cgi?action=getEventIndexes&code=VideoLoss',
+            { timeoutMs: 2600 }
+          );
+          if (resp && resp.statusCode === 200 && resp.body) {
+            const txt = resp.body.toString('utf8');
+            const totalCh = Math.max(1, Number(dvr.channels_count || 8));
+            for (const ln of txt.split(/\r?\n/)) {
+              const m = ln.match(/channels\[\d+\]=(\d+)/i);
+              if (m) {
+                const ch1 = parseInt(m[1], 10) + 1;
+                if (ch1 >= 1 && ch1 <= totalCh) {
+                  const key = `${dvr.id}:${ch1}`;
+                  videoLossMap.set(key, true);
+                  videoLossList.push({ dvr_id: dvr.id, channel: ch1 });
+                  deadChannelUntil.set(key, {
+                    until: Date.now() + 45_000,
+                    error: 'لا توجد إشارة فيديو من الكاميرا (Video Loss)',
+                  });
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      })
+    );
+
+    // 2. Check all currently skipped channels to see if any camera signal came back online!
+    const candMap = new Map();
+    if (Array.isArray(skipped)) {
+      for (const s of skipped) {
+        const dvrId = String((s && s.dvr_id) || '').trim();
+        const ch = Number((s && s.channel) || 0);
+        if (dvrId && ch >= 1) candMap.set(`${dvrId}:${ch}`, { dvr_id: dvrId, channel: ch });
+      }
+    }
+    for (const [k] of deadChannelUntil.entries()) {
+      const idx = k.lastIndexOf(':');
+      if (idx > 0 && !candMap.has(k)) {
+        candMap.set(k, { dvr_id: k.slice(0, idx), channel: Number(k.slice(idx + 1)) });
+      }
+    }
+
+    const restored = [];
+    const candidates = Array.from(candMap.values()).slice(0, 16);
+    await Promise.all(
+      candidates.map(async (item) => {
+        const key = `${item.dvr_id}:${item.channel}`;
+        if (videoLossMap.has(key)) return; // Hardware still reports VideoLoss
+        const dvr = getRawDvr(item.dvr_id);
+        if (!dvr || !dvr.enabled) return;
+        try {
+          const frame = await getFrame({
+            dvrId: item.dvr_id,
+            channel: item.channel,
+            hd: false,
+            waitMs: 3600,
+          });
+          if (frame && frame.buf && frame.buf.length > 400) {
+            deadChannelUntil.delete(key);
+            channelFailCounts.delete(key);
+            restored.push({ dvr_id: item.dvr_id, channel: item.channel });
+          }
+        } catch (_) {}
+      })
+    );
+
+    return {
+      ok: true,
+      video_loss: videoLossList,
+      restored,
+      dvrs: listDvrs().dvrs,
+    };
+  }
+
   async function handleAction({ action, payload = {}, actor = '', role = 'super' }) {
     switch (String(action || '')) {
+      case 'probe_channels_signal':
+        return probeChannelsSignal({ skipped: payload.skipped || [] });
       case 'poll_wall_frames':
         return pollWallFrames({
           items: payload.items || [],

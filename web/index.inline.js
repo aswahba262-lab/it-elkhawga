@@ -2954,6 +2954,42 @@
     relay: 'أجهزة متصلة عبر Relay'
   };
 
+  function describeCommandTypeAr(cmd) {
+    const s = String(cmd || '').trim();
+    if (s === 'update_client') return '⬆️ تحديث برنامج الكلاينت';
+    if (s === 'block') return '🔒 قفل الإنترنت';
+    if (s === 'unblock') return '🔓 فتح الإنترنت';
+    if (s === 'usb_block') return '🚫 قفل منافذ الفلاشات USB';
+    if (s === 'usb_unblock') return '🟢 فتح منافذ الفلاشات USB';
+    if (s === 'usb_inherit') return '🔄 وراثة سياسة الفلاشات من المجموعة';
+    if (s === 'optimize_pc') return '🧹 تنظيف وتسريع الجهاز';
+    if (s === 'fix_printers') return '🖨️ إصلاح الطابعات والسبولر';
+    if (s === 'scan_startup') return '🚀 فحص برامج بدء التشغيل';
+    if (s === 'refresh_health') return '💓 فحص الحالة الصحية والقرص';
+    if (s === 'collect_inventory') return '📋 سحب بطاقة مواصفات الجهاز (Inventory)';
+    if (s === 'restart') return '🔄 إعادة تشغيل الجهاز';
+    if (s === 'shutdown') return '⏻ إيقاف تشغيل الجهاز';
+    if (s === 'cancel_power') return '✋ إلغاء إيقاف/إعادة التشغيل';
+    if (s.startsWith('throttle:')) {
+      const kb = Number(s.slice(9)) || 0;
+      return kb > 0 ? ('🐢 تحديد السرعة (' + kb + ' kbps)') : '⚡ إلغاء تحديد السرعة';
+    }
+    if (s.startsWith('remove_startup:')) return '🗑 تعطيل برنامج بدء تشغيل (' + s.slice(15) + ')';
+    if (s.startsWith('msg:')) return '📢 رسالة إدارية: ' + s.slice(4, 48);
+    return s || 'أمر إداري';
+  }
+
+  async function cancelPendingOrders(targetDeviceId) {
+    try {
+      await api.sendRelayCommand(targetDeviceId, 'clear_pending', currentAdminUser, currentAdminRole);
+      toast(targetDeviceId === '*' ? '✓ تم إلغاء جميع الأوامر المعلقة' : (targetDeviceId === 'offline' ? '✓ تم مسح الأوامر المعلقة للأجهزة المغلقة' : '✓ تم إلغاء الأمر المعلق للجهاز'));
+      await loadKpis();
+      await openKpi('orders');
+    } catch (e) {
+      toast('تعذر إلغاء الأمر: ' + (e.message || e), 'error');
+    }
+  }
+
   async function openKpi(key) {
     $('kpiModalTitle').textContent = KPI_TITLES[key] || 'التفاصيل';
     const body = $('kpiModalBody');
@@ -2981,10 +3017,75 @@
         }
       } else if (key === 'orders') {
         const r = await api.getDashboardStats();
-        const statsObj = (r && (r.stats || r.kpis)) || {};
-        const n = statsObj.orders ? statsObj.orders.value : 0;
-        html = '<div class="list-item"><span>أوامر معلّقة غير مؤكَّدة</span><b>' + n + '</b></div>' +
-          '<div class="hint">أوامر القفل/الفتح التي لم يؤكّدها الجهاز بعد.</div>';
+        const statsObj = (r && (r.stats || r.kpis || r)) || {};
+        let items = (statsObj.orders && Array.isArray(statsObj.orders.items) && statsObj.orders.items) ||
+          (Array.isArray(statsObj.pending_items) && statsObj.pending_items) ||
+          [];
+        if (!items.length) {
+          // Fallback: check devices with pending_command from getRelayDevices
+          try {
+            const devRes = await api.getRelayDevices();
+            const devList = Array.isArray(devRes) ? devRes : ((devRes && devRes.devices) || []);
+            items = devList
+              .filter((d) => d.pending_command)
+              .map((d) => ({
+                id: 'cmd_' + d.device_id,
+                device_id: d.device_id,
+                device_name: d.label || d.hostname || d.device_id,
+                type: d.pending_command,
+                created_at: d.last_seen || Date.now(),
+                online: Boolean(d.online),
+              }));
+          } catch (_) {}
+        }
+        const n = items.length || (statsObj.orders ? Number(statsObj.orders.value || 0) : 0);
+        const offlinePendingCount = items.filter((it) => !it.online).length;
+
+        html =
+          '<div class="list-item" style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.22);margin-bottom:10px;">' +
+            '<span>إجمالي الطلبات والأوامر النشطة في الطابور</span>' +
+            '<b style="font-size:15px;color:#60a5fa;">' + n + '</b>' +
+          '</div>';
+
+        if (items.length > 0) {
+          html +=
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">' +
+              (offlinePendingCount > 0
+                ? '<button type="button" class="btn btn-ghost btn-sm" data-cancel-pending="offline" style="font-size:11.5px;color:#fbbf24;border-color:rgba(245,158,11,0.35);">🧹 مسح أوامر الأجهزة المغلقة (' + offlinePendingCount + ')</button>'
+                : '') +
+              '<button type="button" class="btn btn-danger btn-sm" data-cancel-pending="*" style="font-size:11.5px;">🗑 إلغاء جميع الأوامر المعلقة (' + items.length + ')</button>' +
+            '</div>' +
+            '<div style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;padding-left:2px;">' +
+            items.map((it) => {
+              const ageSec = it.created_at ? Math.max(0, Math.round((Date.now() - Number(it.created_at)) / 1000)) : 0;
+              const ageTxt = ageSec < 60
+                ? 'منذ لحظات'
+                : (ageSec < 3600
+                  ? ('منذ ' + Math.round(ageSec / 60) + ' دقيقة')
+                  : (ageSec < 86400 ? ('منذ ' + Math.round(ageSec / 3600) + ' ساعة') : ('منذ ' + Math.round(ageSec / 86400) + ' يوم')));
+              return (
+                '<div class="list-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;">' +
+                  '<div style="display:flex;flex-direction:column;gap:3px;min-width:0;">' +
+                    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                      '<strong style="font-size:13px;">💻 ' + esc(it.device_name || it.device_id) + '</strong>' +
+                      '<span class="badge ' + (it.online ? 'green' : 'gray') + '" style="font-size:10.5px;">' +
+                        (it.online ? '🟢 متصل (قيد التنفيذ)' : '⚪ مغلق (يُنفّذ فور الفتح)') +
+                      '</span>' +
+                    '</div>' +
+                    '<div style="font-size:12px;color:#93c5fd;font-weight:600;">' +
+                      esc(describeCommandTypeAr(it.type)) +
+                      ' <span style="color:var(--muted);font-weight:400;font-size:11px;">· ' + esc(ageTxt) + '</span>' +
+                    '</div>' +
+                  '</div>' +
+                  '<button type="button" class="btn btn-ghost btn-sm" data-cancel-pending="' + esc(it.device_id) + '" title="إلغاء هذا الأمر" style="color:#fca5a5;border-color:rgba(239,68,68,0.3);padding:3px 9px;font-size:11.5px;flex-shrink:0;">✕ إلغاء</button>' +
+                '</div>'
+              );
+            }).join('') +
+            '</div>';
+        } else {
+          html += '<div class="empty" style="padding:18px;">✓ لا توجد أي أوامر معلّقة حالياً — جميع الأجهزة استلمت ونفّذت الأوامر</div>';
+        }
+        html += '<div class="hint" style="margin-top:10px;">الأوامر المعلّقة للأجهزة المغلقة تبقى في الطابور ليتم تنفيذها تلقائياً فور فتح الموظف للجهاز، أو يمكنك إلغاؤها من الأعلى.</div>';
       } else if (key === 'allowed' || key === 'blocked') {
         const sites = key === 'allowed' ? await api.getAllowedSites() : await api.getBlockedSites();
         html = sites.length
@@ -3006,6 +3107,17 @@
   }
 
   document.addEventListener('click', (e) => {
+    const cancelBtn = e.target.closest('[data-cancel-pending]');
+    if (cancelBtn) {
+      const targetDid = cancelBtn.getAttribute('data-cancel-pending');
+      if (targetDid) cancelPendingOrders(targetDid);
+      return;
+    }
+    const recheckCctvBtn = e.target.closest('[data-cctv-recheck-skipped]');
+    if (recheckCctvBtn) {
+      probeSkippedCctvChannelsNow(true);
+      return;
+    }
     const c = e.target.closest('[data-kpi]');
     if (c) { openKpi(c.dataset.kpi); }
   });
@@ -5203,12 +5315,162 @@
     return '/api/cctv/frame?' + qs.toString();
   }
 
+  // Smart Auto-Skip & Auto-Restore state for No-Signal / Video-Loss CCTV Channels
+  const cctvAutoSkippedChannels = new Map(); // `${dvrId}:${channel}` -> { dvrId, channel, branchName, camLabel, reason, at }
+  let cctvAutoSkipRerenderTimer = null;
+  let cctvSignalMonitorTimer = null;
+  let cctvSignalProbeBusy = false;
+
+  function scheduleCctvAutoSkipRerender() {
+    if (cctvAutoSkipRerenderTimer) clearTimeout(cctvAutoSkipRerenderTimer);
+    cctvAutoSkipRerenderTimer = setTimeout(() => {
+      cctvAutoSkipRerenderTimer = null;
+      renderCctvHealthBar();
+      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
+      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
+      if (camOpen && !hdOpen) {
+        renderCctvWall();
+      }
+    }, 420);
+  }
+
+  function markCctvChannelNoSignal(dvrId, channel, reason) {
+    if (cctvSettings.auto_hide_empty === false) return false;
+    const dvr = cctvDvrs.find((d) => d.id === dvrId);
+    if (!dvr) return false;
+    const ch = Number(channel || 1);
+    const totalCh = Math.max(1, Number(dvr.channels_count || 8));
+
+    // Count how many channels would still remain visible on this DVR so we never hide 100% of a branch if its router is temporarily rebooting
+    let currentlySkippedForDvr = 0;
+    for (let i = 1; i <= totalCh; i++) {
+      if (i === ch) continue;
+      if (isChannelSkipped(dvr, i)) currentlySkippedForDvr++;
+    }
+    if (currentlySkippedForDvr >= totalCh - 1 && totalCh > 1) {
+      return false;
+    }
+
+    const key = dvr.id + ':' + ch;
+    const customTitle = (dvr.channel_names && dvr.channel_names[String(ch)]) || '';
+    const camLabel = customTitle ? ('كاميرا ' + ch + ' · ' + customTitle) : ('كاميرا ' + ch);
+    const alreadySkipped = cctvAutoSkippedChannels.has(key) || (Array.isArray(dvr.dead_channels) && dvr.dead_channels.includes(ch));
+
+    cctvAutoSkippedChannels.set(key, {
+      dvrId: dvr.id,
+      channel: ch,
+      branchName: dvr.name || dvr.id,
+      camLabel,
+      reason: reason || 'لا توجد صورة حالياً',
+      at: Date.now(),
+    });
+    if (!Array.isArray(dvr.dead_channels)) dvr.dead_channels = [];
+    if (!dvr.dead_channels.includes(ch)) dvr.dead_channels.push(ch);
+
+    if (!alreadySkipped) {
+      scheduleCctvAutoSkipRerender();
+    } else {
+      renderCctvHealthBar();
+    }
+    return true;
+  }
+
+  async function probeSkippedCctvChannelsNow(manualNotify) {
+    if (cctvSignalProbeBusy) return;
+    if (!cctvDvrs.length) return;
+    cctvSignalProbeBusy = true;
+    try {
+      const skippedMap = new Map();
+      for (const [k, v] of cctvAutoSkippedChannels.entries()) {
+        skippedMap.set(k, { dvr_id: v.dvrId, channel: v.channel });
+      }
+      for (const d of cctvDvrs) {
+        if (Array.isArray(d.dead_channels)) {
+          for (const ch of d.dead_channels) {
+            const k = d.id + ':' + Number(ch);
+            if (!skippedMap.has(k)) skippedMap.set(k, { dvr_id: d.id, channel: Number(ch) });
+          }
+        }
+      }
+      const skippedArr = Array.from(skippedMap.values());
+      if (manualNotify) {
+        toast('🔄 جاري فحص الكاميرات المتخطاة وإشارات الـ DVR...');
+      }
+
+      const res = await callCctvApi('cctvAction', 'cctv_action', {
+        action: 'probe_channels_signal',
+        payload: { skipped: skippedArr },
+      });
+      if (!res || !res.ok) return;
+
+      let changed = false;
+      const restoredLabels = [];
+
+      // 1. Restore channels whose video signal returned
+      if (Array.isArray(res.restored) && res.restored.length > 0) {
+        for (const r of res.restored) {
+          const dvrId = String(r.dvr_id || '');
+          const ch = Number(r.channel || 0);
+          const key = dvrId + ':' + ch;
+          const prevInfo = cctvAutoSkippedChannels.get(key);
+          const dvr = cctvDvrs.find((d) => d.id === dvrId);
+          if (cctvAutoSkippedChannels.delete(key)) changed = true;
+          if (dvr && Array.isArray(dvr.dead_channels)) {
+            const idx = dvr.dead_channels.indexOf(ch);
+            if (idx !== -1) {
+              dvr.dead_channels.splice(idx, 1);
+              changed = true;
+            }
+          }
+          const bName = (prevInfo && prevInfo.branchName) || (dvr && dvr.name) || dvrId;
+          const cLbl = (prevInfo && prevInfo.camLabel) || ('كاميرا ' + ch);
+          restoredLabels.push(bName + ' (' + cLbl + ')');
+        }
+      }
+
+      // 2. Skip channels newly reporting hardware VideoLoss on the DVR
+      if (cctvSettings.auto_hide_empty !== false && Array.isArray(res.video_loss) && res.video_loss.length > 0) {
+        for (const vl of res.video_loss) {
+          if (markCctvChannelNoSignal(vl.dvr_id, vl.channel, 'فقدان إشارة الكاميرا على الـ DVR (Video Loss)')) {
+            changed = true;
+          }
+        }
+      }
+
+      if (restoredLabels.length > 0) {
+        toast('🎥 عادت الصورة وتم إرجاع: ' + restoredLabels.join(' ، '));
+      } else if (manualNotify && !changed) {
+        toast('لا تزال الكاميرات المتخطاة بدون إشارة صورة حالياً');
+      }
+
+      renderCctvHealthBar();
+      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
+      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
+      if (changed && camOpen && !hdOpen) {
+        renderCctvWall();
+      }
+    } catch (_) {
+    } finally {
+      cctvSignalProbeBusy = false;
+    }
+  }
+
+  function ensureCctvAutoSignalLoop() {
+    if (cctvSignalMonitorTimer) return;
+    cctvSignalMonitorTimer = setInterval(() => {
+      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
+      if (!camOpen || document.hidden) return;
+      probeSkippedCctvChannelsNow(false);
+    }, 35_000);
+  }
+
   function isChannelSkipped(dvr, ch) {
     const manualHidden = Array.isArray(dvr.hidden_channels) && dvr.hidden_channels.includes(Number(ch));
     if (manualHidden) return true;
     if (cctvSettings.auto_hide_empty !== false) {
       const deadArr = Array.isArray(dvr.dead_channels) ? dvr.dead_channels : [];
       if (deadArr.includes(Number(ch))) return true;
+      if (cctvAutoSkippedChannels.has(dvr.id + ':' + Number(ch))) return true;
     }
     return false;
   }
@@ -5699,6 +5961,36 @@
       }
       return '<span class="badge blue">🏢 ' + esc(d.name) + (h.device_model ? (' · ' + esc(h.device_model)) : '') + '</span>';
     });
+
+    if (cctvSettings.auto_hide_empty !== false) {
+      const skippedKeys = new Set();
+      const skippedNames = [];
+      for (const [k, v] of cctvAutoSkippedChannels.entries()) {
+        skippedKeys.add(k);
+        skippedNames.push((v.branchName || v.dvrId) + ' (' + v.camLabel + ')');
+      }
+      for (const d of cctvDvrs) {
+        if (Array.isArray(d.dead_channels)) {
+          for (const ch of d.dead_channels) {
+            const k = d.id + ':' + Number(ch);
+            if (!skippedKeys.has(k)) {
+              skippedKeys.add(k);
+              skippedNames.push(d.name + ' (كاميرا ' + ch + ')');
+            }
+          }
+        }
+      }
+      if (skippedKeys.size > 0) {
+        badges.push(
+          '<button type="button" class="badge amber" data-cctv-recheck-skipped="1" ' +
+            'style="cursor:pointer;border:1px solid rgba(245,158,11,0.45);display:inline-flex;align-items:center;gap:5px;" ' +
+            'title="الكاميرات المتخطاة حالياً: ' + esc(skippedNames.join(' ، ')) + ' — اضغط لإعادة فحصها فوراً">' +
+            '🙈 تم تخطي ' + skippedKeys.size + ' كاميرا بلا صورة (تعود تلقائياً فور عملها · 🔄 فحص الآن)' +
+          '</button>'
+        );
+      }
+    }
+
     bar.innerHTML = badges.join('');
     bar.style.display = 'flex';
   }
@@ -6051,6 +6343,9 @@
       clearTimeout(fetchTimer);
 
       if (!resp.ok || !resp.body) {
+        if (resp.headers && resp.headers.get('X-Cctv-No-Signal') === '1') {
+          markCctvChannelNoSignal(dvrId, channel, 'لا توجد صورة في هذه الكاميرا حالياً');
+        }
         throw new Error('MSE HTTP ' + resp.status);
       }
 
@@ -6577,10 +6872,15 @@
               }
               pumpSlot(st);
             } else if (pktType === 3) {
-              // ERROR JSON -> fallback this slot to individual session/WebRTC/retry
+              // ERROR JSON -> if channel has no signal, auto-skip it and compact grid
               let errObj = {};
               try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) {}
               st.failed = true;
+              if (errObj && errObj.code === 'no_signal' && !st.startedPlayback) {
+                if (markCctvChannelNoSignal(st.dvrId, st.channel, errObj.error || 'لا توجد صورة في هذه الكاميرا حالياً')) {
+                  continue;
+                }
+              }
               if (st.statusDotEl) st.statusDotEl.style.background = '#ef4444';
               if (st.statusOverlayEl && !st.startedPlayback) {
                 st.statusOverlayEl.style.display = 'flex';
@@ -7644,6 +7944,11 @@
   async function openCamerasView() {
     await loadCctvDvrs(false);
     renderCctvWall();
+    ensureCctvAutoSignalLoop();
+    setTimeout(() => {
+      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
+      if (camOpen) probeSkippedCctvChannelsNow(false);
+    }, 1800);
     // Auto-discover microphone-enabled channels once in the background so `🎙️` badges appear automatically
     for (const d of cctvDvrs) {
       if (d && d.enabled !== false && !d.audio_scanned && !cctvAudioScanAttempted.has(d.id)) {

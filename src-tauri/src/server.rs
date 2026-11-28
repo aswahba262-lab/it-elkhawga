@@ -4115,15 +4115,46 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
     if method == &Method::Get && path == "stats" {
         let reg = registry.lock().unwrap();
         let total = reg.devices.len() as u64;
-        let online = reg.devices.values().filter(|d| now_ms().saturating_sub(d.last_seen) < ONLINE_WINDOW_MS).count() as u64;
+        let now = now_ms();
+        let online = reg.devices.values().filter(|d| now.saturating_sub(d.last_seen) < ONLINE_WINDOW_MS).count() as u64;
         let pending = reg.pending.len() as u64;
+        let pending_items: Vec<Value> = reg
+            .pending
+            .iter()
+            .map(|(did, cmd)| {
+                let dev = reg.devices.get(did);
+                let name = dev
+                    .map(|d| {
+                        if !d.label.trim().is_empty() {
+                            d.label.clone()
+                        } else if !d.hostname.trim().is_empty() {
+                            d.hostname.clone()
+                        } else {
+                            did.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| did.clone());
+                let is_online = dev
+                    .map(|d| now.saturating_sub(d.last_seen) < ONLINE_WINDOW_MS)
+                    .unwrap_or(false);
+                json!({
+                    "id": format!("lan_{}", did),
+                    "device_id": did,
+                    "device_name": name,
+                    "type": cmd,
+                    "created_at": now,
+                    "online": is_online
+                })
+            })
+            .collect();
         let engagement = if total > 0 { (online as f64 / total as f64 * 1000.0).round() / 10.0 } else { 0.0 };
         let _ = req.respond(json_response(json!({
             "ok": true,
             "stats": {
                 "users": { "value": total, "growth": 12.5 },
                 "profit": { "value": 128450, "growth": 8.2 },
-                "orders": { "value": pending, "growth": -3.1 },
+                "orders": { "value": pending, "growth": -3.1, "items": pending_items },
+                "pending_items": pending_items,
                 "engagement": { "value": engagement, "growth": 4.4 }
             }
         }), 200));

@@ -1319,13 +1319,33 @@ const server = http.createServer(async (req, res) => {
         .get(now() - 120_000).n;
       const commands = db.prepare('SELECT COUNT(*) AS n FROM commands').get().n;
       const pending = db.prepare('SELECT COUNT(*) AS n FROM commands WHERE acked_at IS NULL').get().n;
+      const pendingItems = db.prepare(`
+        SELECT c.id, c.device_id, c.type, c.created_at,
+               COALESCE(NULLIF(d.label, ''), NULLIF(d.hostname, ''), c.device_id) AS device_name,
+               d.last_seen, d.app_version, d.ip
+        FROM commands c
+        LEFT JOIN devices d ON d.device_id = c.device_id
+        WHERE c.acked_at IS NULL
+        ORDER BY c.created_at DESC
+        LIMIT 100
+      `).all().map((r) => ({
+        id: r.id,
+        device_id: r.device_id,
+        device_name: r.device_name || r.device_id,
+        type: r.type || '',
+        created_at: r.created_at || 0,
+        app_version: r.app_version || '',
+        ip: r.ip || '',
+        online: Boolean(r.last_seen && (now() - r.last_seen < 120_000)),
+      }));
       const engagement = totalUsers ? Math.round((onlineUsers / totalUsers) * 1000) / 10 : 0;
       return json(res, 200, {
         ok: true,
         stats: {
           users: { value: totalUsers, growth: 12.5 },
           profit: { value: 128450, growth: 8.2 },     // mock placeholder
-          orders: { value: pending, growth: -3.1 },   // active (unacked) commands
+          orders: { value: pending, growth: -3.1, items: pendingItems },   // active (unacked) commands
+          pending_items: pendingItems,
           engagement: { value: engagement, growth: 4.4 }
         }
       });
@@ -2095,12 +2115,28 @@ const server = http.createServer(async (req, res) => {
         : raw === 'usb_inherit' ? 'usb_inherit'
         : /^throttle:\d{1,7}$/.test(raw) ? raw
         : (raw === 'restart' || raw === 'shutdown' || raw === 'cancel_power' || raw === 'update_client') ? raw
-        : (raw === 'optimize_pc' || raw === 'fix_printers' || raw === 'scan_startup' || raw === 'refresh_health' || raw === 'collect_inventory') ? raw
+        : (raw === 'optimize_pc' || raw === 'fix_printers' || raw === 'scan_startup' || raw === 'refresh_health' || raw === 'collect_inventory' || raw === 'clear_pending') ? raw
         : /^remove_startup:.{1,120}$/.test(raw) ? raw.slice(0, 140)
         : /^msg:.{1,420}$/s.test(raw) ? raw.slice(0, 420)
         : null;
       if (!type) return json(res, 400, {ok:false,error:'invalid command'});
       const did = decodeURIComponent(cmdMatch[1]);
+      if (type === 'clear_pending') {
+        let info;
+        if (did === '*') {
+          info = db.prepare('DELETE FROM commands WHERE acked_at IS NULL').run();
+        } else if (did === 'offline') {
+          info = db.prepare(`
+            DELETE FROM commands
+            WHERE acked_at IS NULL
+              AND device_id IN (SELECT device_id FROM devices WHERE last_seen IS NULL OR last_seen <= ?)
+          `).run(now() - 120_000);
+        } else {
+          info = db.prepare('DELETE FROM commands WHERE device_id=? AND acked_at IS NULL').run(did);
+        }
+        audit('admin', 'clear_pending', did, 'ok', { cleared: info.changes });
+        return json(res, 200, { ok: true, cleared: info.changes });
+      }
       // Power commands target one device only, never "*".
       if (did === '*' && (type === 'restart' || type === 'shutdown')) {
         return json(res, 400, {ok:false,error:'power commands require a single device'});
