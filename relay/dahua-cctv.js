@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
+import path from 'node:path';
 
 const CCTV_LOG_PATHS = [
   'C:\\Users\\IT APP\\Desktop\\blockwebsite\\cctv-cameras.log',
@@ -96,48 +97,84 @@ function isH264AnnexB(buf) {
   );
 }
 
-function remuxDavBufferToMp4(davBuf) {
+function runFfmpegAsync(bin, args, timeoutMs = 45000) {
+  return new Promise((resolve) => {
+    let finished = false;
+    let proc = null;
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      try { if (proc) proc.kill('SIGKILL'); } catch (_) { }
+      resolve({ ok: false, timedOut: true });
+    }, timeoutMs);
+    try {
+      proc = spawn(bin, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+      proc.once('exit', (code) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve({ ok: code === 0, code });
+      });
+      proc.once('error', () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve({ ok: false });
+      });
+    } catch (_) {
+      if (!finished) {
+        finished = true;
+        clearTimeout(timer);
+        resolve({ ok: false });
+      }
+    }
+  });
+}
+
+async function remuxDavBufferToMp4(davBuf) {
   if (!davBuf || davBuf.length < 1024) return null;
   if (davBuf.slice(4, 8).toString('ascii') === 'ftyp') return davBuf;
   const tmpId = crypto.randomUUID().replace(/-/g, '');
-  const inPath = `${os.tmpdir()}\\itk_clip_${tmpId}.dav`;
-  const outPath = `${os.tmpdir()}\\itk_clip_${tmpId}.mp4`;
+  const inPath = path.join(os.tmpdir(), `itk_clip_${tmpId}.dav`);
+  const outPath = path.join(os.tmpdir(), `itk_clip_${tmpId}.mp4`);
   try {
-    fs.writeFileSync(inPath, davBuf);
+    await fs.promises.writeFile(inPath, davBuf);
     const bin = resolveFfmpegBin();
-    // 1) Try fast stream copy (-c:v copy) first
-    let res = spawnSync(
+    // 1) Try fast non-blocking stream copy (-c:v copy) first
+    await runFfmpegAsync(
       bin,
       ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'copy', '-c:a', 'aac', '-movflags', '+faststart', outPath],
-      { timeout: 30000, windowsHide: true }
+      28000
     );
     let needH264Transcode = !fs.existsSync(outPath) || fs.statSync(outPath).size < 1024;
     if (!needH264Transcode) {
-      // If the copied MP4 contains H.265 / Smart H.265+ (hvcC / hev1 from Imou IP or Maadi XVR),
-      // transcode to universal H.264 baseline so Chrome/Edge/Safari plays it 100% without a black screen!
-      const checkBuf = fs.readFileSync(outPath);
+      // If the copied MP4 contains H.265 / Smart H.265+ (hvcC / hev1 from Imou IP or Maadi/Talaat XVR),
+      // transcode asynchronously to universal H.264 baseline so Chrome/Edge/Safari plays it 100% without freezing Node!
+      const checkBuf = await fs.promises.readFile(outPath);
       if (checkBuf.indexOf(Buffer.from('hvcC')) !== -1 || checkBuf.indexOf(Buffer.from('hev1')) !== -1) {
         needH264Transcode = true;
+      } else if (checkBuf.length > 1024 && checkBuf.slice(4, 8).toString('ascii') === 'ftyp') {
+        return checkBuf;
       }
     }
     if (needH264Transcode) {
-      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) { }
-      res = spawnSync(
+      try { if (fs.existsSync(outPath)) await fs.promises.unlink(outPath); } catch (_) { }
+      await runFfmpegAsync(
         bin,
-        ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-c:v', 'libx264', '-preset', 'ultrafast', '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', outPath],
-        { timeout: 55000, windowsHide: true }
+        ['-hide_banner', '-loglevel', 'error', '-y', '-i', inPath, '-threads', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', outPath],
+        52000
       );
     }
     if (fs.existsSync(outPath)) {
-      const mp4Buf = fs.readFileSync(outPath);
+      const mp4Buf = await fs.promises.readFile(outPath);
       if (mp4Buf && mp4Buf.length > 1024 && mp4Buf.slice(4, 8).toString('ascii') === 'ftyp') {
         return mp4Buf;
       }
     }
   } catch (_) {
   } finally {
-    try { if (fs.existsSync(inPath)) fs.unlinkSync(inPath); } catch (_) { }
-    try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) { }
+    try { if (fs.existsSync(inPath)) await fs.promises.unlink(inPath); } catch (_) { }
+    try { if (fs.existsSync(outPath)) await fs.promises.unlink(outPath); } catch (_) { }
   }
   return null;
 }
@@ -356,8 +393,19 @@ export function createDahuaCctvManager({ db }) {
 
   // Latest frames cached in memory: key = `${dvrId}:${channel}:${hd ? 1 : 0}` -> { buf, mime, at, error, transport }
   const frameCache = new Map();
-  // Continuous 3.2-second RTSP Ring Buffer per `${dvrId}:${channel}:${hd ? 1 : 0}` -> { seq: number, frames: Array<{ seq, at, b64 }> }
-  // Ensures zero dropped frames and silky-smooth 3-second buffered playback over fluctuating branch VDSL lines!
+  // Live Binary JPEG Multiplexer subscribers: tileKey (`${dvrId}:${channel}`) -> Set<(buf, at, hd, transport) => void>
+  const jpegMuxListeners = new Map();
+
+  function emitLiveJpegFrame(dvrId, ch, hd, buf, at, transport) {
+    if (!buf || !buf.length) return;
+    const subs = jpegMuxListeners.get(`${dvrId}:${ch}`);
+    if (!subs || subs.size === 0) return;
+    for (const fn of subs) {
+      try { fn(buf, at, Boolean(hd), transport || 'rtsp_router'); } catch (_) { }
+    }
+  }
+
+  // Lightweight Ring Buffer storing raw Buffers (zero Base64 CPU overhead unless explicitly requested)
   const frameRingBuffers = new Map();
 
   function pushToFrameRingBuffer(cacheKey, buf, ts) {
@@ -365,7 +413,7 @@ export function createDahuaCctvManager({ db }) {
     if (!ring) {
       ring = { seq: 0, frames: [] };
       frameRingBuffers.set(cacheKey, ring);
-      if (frameRingBuffers.size > 96) {
+      if (frameRingBuffers.size > 72) {
         const oldest = frameRingBuffers.keys().next().value;
         frameRingBuffers.delete(oldest);
       }
@@ -374,10 +422,10 @@ export function createDahuaCctvManager({ db }) {
     ring.frames.push({
       seq: ring.seq,
       at: ts,
-      b64: buf.toString('base64'),
+      rawBuf: buf,
     });
-    if (ring.frames.length > 48) {
-      ring.frames.splice(0, ring.frames.length - 48);
+    if (ring.frames.length > 28) {
+      ring.frames.splice(0, ring.frames.length - 28);
     }
     return ring.seq;
   }
@@ -957,16 +1005,21 @@ export function createDahuaCctvManager({ db }) {
     }
 
     const existing = activeRtspStreams.get(cacheKey);
-    if (hd && (!existing || existing.frameCount === 0)) {
-      const subExisting = activeRtspStreams.get(`${dvr.id}:${ch}:0`);
-      if (subExisting) {
-        subExisting.until = Math.max(subExisting.until, nowMs + 12_000);
-        subExisting.lastPolledAt = nowMs;
-      }
+    const altKey = `${dvr.id}:${ch}:${hd ? 0 : 1}`;
+    const altExisting = activeRtspStreams.get(altKey);
+    // While switching between SD (:0) and HD (:1), keep the warm stream alive ONLY until the new stream locks its first frame!
+    if (altExisting && (!existing || existing.frameCount === 0)) {
+      altExisting.until = Math.max(altExisting.until, nowMs + 10_000);
+      altExisting.lastPolledAt = nowMs;
     }
     if (existing) {
-      existing.until = nowMs + 14_000;
+      existing.until = nowMs + 18_000;
       existing.lastPolledAt = nowMs;
+      // If the new stream already locked frames, retire the duplicate opposite-tier worker on the same channel to halve router load!
+      if (existing.frameCount > 0 && altExisting && (nowMs - (altExisting.lastPolledAt || 0) > 1500)) {
+        try { if (altExisting.proc) altExisting.proc.kill(); } catch (_) { }
+        activeRtspStreams.delete(altKey);
+      }
       return existing.frameCount > 0;
     }
 
@@ -979,15 +1032,15 @@ export function createDahuaCctvManager({ db }) {
     if (dvrStreamCount >= 16) return false;
 
     const lastSpawn = dvrLastRtspSpawnAt.get(dvr.id) || 0;
-    const minStaggerMs = dvrStreamCount < 4 ? 35 : 110;
+    const minStaggerMs = dvrStreamCount < 4 ? 30 : 95;
     const nextAllowedAt = Math.max(nowMs, lastSpawn + minStaggerMs);
     dvrLastRtspSpawnAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowMs);
 
     const userEnc = encodeURIComponent(String(dvr.username || 'admin'));
     const passEnc = encodeURIComponent(String(dvr.password || ''));
-    // Over branch VDSL routers, only request Main Stream (subtype=0) when viewing a single/enlarged camera (allowMainSubtype=true).
-    // In 4/9/16/25 multi-camera grids, always pull Sub Stream (subtype=1) from the branch router so its upload link never saturates!
+    // Over branch VDSL routers, only request Main Stream (subtype=0) when viewing <= 4 cameras or enlarged Theater Mode (allowMainSubtype=true).
+    // In 9/16/25 multi-camera grids, pull crisp scaled Sub Stream (subtype=1) so branch upload links stay fast and never saturate!
     const useMainSub = Boolean(hd && allowMainSubtype && !rtspMainStreamFallbackChannels.has(tileKey));
     const sub = useMainSub ? 0 : 1;
     const customRtspPath = dvr.rtsp_path ? String(dvr.rtsp_path).trim() : '';
@@ -996,8 +1049,8 @@ export function createDahuaCctvManager({ db }) {
       : `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}/cam/realmonitor?channel=${ch}&subtype=${sub}`;
     // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen
     const vf = hd
-      ? (allowMainSubtype ? 'fps=15,scale=1280:720:flags=fast_bilinear' : 'fps=12,scale=854:480:flags=fast_bilinear')
-      : 'fps=12,scale=640:360:flags=fast_bilinear';
+      ? (allowMainSubtype ? 'fps=15,scale=1280:720:flags=fast_bilinear' : 'fps=14,scale=854:480:flags=fast_bilinear')
+      : 'fps=13,scale=640:360:flags=fast_bilinear';
     const qv = hd ? '3' : '5';
 
     const state = {
@@ -1014,7 +1067,7 @@ export function createDahuaCctvManager({ db }) {
       lastPolledAt: nowMs,
       lastFrameAt: 0,
       frameCount: 0,
-      until: nowMs + 14_000,
+      until: nowMs + 18_000,
     };
     activeRtspStreams.set(cacheKey, state);
 
@@ -1027,15 +1080,15 @@ export function createDahuaCctvManager({ db }) {
       state.startedAt = Date.now();
       let proc;
       try {
-        // Low-latency nobuffer + 320KB probesize gives ~1.1s lock time, while `jpg.length >= 6200` below
-        // guarantees any 3KB-5KB pre-keyframe P-frame is discarded before touching frameCache!
+        // `-flags2 -showall` prevents FFmpeg from outputting gray/corrupt H.265 P-frames before the first IDR keyframe!
         proc = spawn(
           resolveFfmpegBin(),
           [
             '-hide_banner',
             '-loglevel', 'error',
-            '-fflags', 'nobuffer',
+            '-fflags', 'nobuffer+discardcorrupt',
             '-flags', 'low_delay',
+            '-flags2', '-showall',
             '-probesize', '160000',
             '-analyzeduration', '600000',
             '-rtsp_transport', 'tcp',
@@ -1094,29 +1147,39 @@ export function createDahuaCctvManager({ db }) {
           }
           const jpg = Buffer.from(carry.subarray(soi, eoi + 2));
           carry = carry.subarray(eoi + 2);
-          // Reject corrupt or tiny blank frames (< 2,800 bytes).
-          if (jpg.length >= 2800) {
-            const ts = Date.now();
+          const ts = Date.now();
+          // During the first 2.2s, require >= 5,600B so pre-IDR gray HEVC frames (~3KB) are discarded; afterwards allow >= 3,000B for dark night scenes.
+          const minValidBytes = (state.frameCount === 0 && (ts - state.startedAt < 2200)) ? 5600 : 3000;
+          if (jpg.length >= minValidBytes) {
             if (state.frameCount === 0) {
               writeCctvLog(
                 'INFO',
                 'RTSP_LOCKED',
-                `استلام أول إطار RTSP بنجاح خلال ${ts - state.startedAt}ms — فرع=${state.dvrName} كاميرا=${ch} (${Math.round(jpg.length / 1024)}KB)`,
+                `استلام أول إطار RTSP نقي خلال ${ts - state.startedAt}ms — فرع=${state.dvrName} كاميرا=${ch} (${Math.round(jpg.length / 1024)}KB)`,
                 `rtsp_lock_${cacheKey}`,
                 15_000
               );
+              // Retire opposite SD/HD worker on the same channel once the newly requested tier is locked (unless exclusive warm pool holds Sub)
+              const oppKey = `${dvr.id}:${ch}:${hd ? 0 : 1}`;
+              const oppSt = activeRtspStreams.get(oppKey);
+              if (oppSt && !hd) {
+                try { if (oppSt.proc) oppSt.proc.kill(); } catch (_) { }
+                activeRtspStreams.delete(oppKey);
+              }
             }
             state.lastFrameAt = ts;
             state.frameCount += 1;
             verifiedWorkingChannels.add(tileKey);
             channelFailCounts.delete(tileKey);
             deadChannelUntil.delete(tileKey);
-            const rec = { buf: jpg, mime: 'image/jpeg', at: ts, error: '', transport: transportTag === 'router' ? 'rtsp_router' : 'rtsp_direct' };
+            const trName = transportTag === 'router' ? 'rtsp_router' : 'rtsp_direct';
+            const rec = { buf: jpg, mime: 'image/jpeg', at: ts, error: '', transport: trName, hd: Boolean(hd) };
             frameCache.set(cacheKey, rec);
             pushToFrameRingBuffer(cacheKey, jpg, ts);
             if (hd) {
               frameCache.set(`${dvr.id}:${ch}:0`, rec);
             }
+            emitLiveJpegFrame(dvr.id, ch, Boolean(hd), jpg, ts, trName);
           }
         }
       });
@@ -1515,7 +1578,9 @@ export function createDahuaCctvManager({ db }) {
         const directIpSkipUntil = ipCamDirectFailUntil.get(chKey) || 0;
         const parentDvrFailedForIpCam = (dvrIpChannelFallbackUntil.get(chKey) || 0) > nowMs || dvr.connection_mode === 'router';
         const hasValidRemPass = Boolean(remCam && remCam.password && !/^\*+$/.test(String(remCam.password)));
-        if (dvr.connection_mode === 'router' && !(remCam && remCam.host && hasValidRemPass)) {
+        const rProbeInfo = routerReachabilityCache.get(dvr.id);
+        const routerCompletelyClosed = Boolean(rProbeInfo && rProbeInfo.tcpOpen === false && rProbeInfo.rtspOpen === false);
+        if (dvr.connection_mode === 'router' && !routerCompletelyClosed && !(remCam && remCam.host && hasValidRemPass)) {
           map.delete(k);
           continue;
         }
@@ -1686,9 +1751,10 @@ export function createDahuaCctvManager({ db }) {
     verifiedWorkingChannels.add(chKey);
     bridgeLastFrameAt.set(deviceId, Date.now());
     const mime = buf[0] === 0x89 ? 'image/png' : 'image/jpeg';
-    const record = { buf, mime, at: Date.now(), error: '', transport: 'bridge' };
+    const record = { buf, mime, at: Date.now(), error: '', transport: 'bridge', hd: Boolean(hd) };
     frameCache.set(key, record);
     if (hd) frameCache.set(fallbackKey, record);
+    emitLiveJpegFrame(dvr.id, ch, Boolean(hd), buf, record.at, 'bridge');
     if (frameCache.size > 160) {
       const oldestKey = frameCache.keys().next().value;
       frameCache.delete(oldestKey);
@@ -2011,9 +2077,10 @@ export function createDahuaCctvManager({ db }) {
       inflightDirect.set(cacheKey, p);
       try {
         const res = await p;
-        const rec = { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router' };
+        const rec = { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router', hd: Boolean(hd) };
         verifiedWorkingChannels.add(tileKey);
         frameCache.set(cacheKey, rec);
+        emitLiveJpegFrame(dvr.id, ch, Boolean(hd), res.buf, res.at, 'router');
         return rec;
       } catch (httpErr) {
         if (hasValidRemCam) {
@@ -2108,8 +2175,9 @@ export function createDahuaCctvManager({ db }) {
       try {
         const res = await fetchDirectSnapshot(dvr, ch, hd);
         verifiedWorkingChannels.add(`${dvr.id}:${ch}`);
-        const rec = { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'direct' };
+        const rec = { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'direct', hd: Boolean(hd) };
         frameCache.set(cacheKey, rec);
+        emitLiveJpegFrame(dvr.id, ch, Boolean(hd), res.buf, res.at, 'direct');
         return rec;
       } finally {
         inflightDirect.delete(cacheKey);
@@ -2129,21 +2197,28 @@ export function createDahuaCctvManager({ db }) {
     const dvrCache = new Map();
     const visibleItems = items.slice(0, 36);
 
-    // Prune any background RTSP streams that are no longer on the user's screen!
-    // When `exclusive` is true (Enlarged Cinema View) or when the user switches branches/pages,
-    // immediately free all other channels' RTSP connections so 100% of DVR & router bandwidth goes to the visible camera(s)!
+    // Warm Sub-Stream Pool:
+    // - When enlarging 1 camera (`exclusive === true`), keep the current grid's Sub-Streams (`!st.hd`) warm for 30s
+    //   so returning to the camera wall is 100% instant (`0ms`) without any RTSP cold-start!
+    // - Prune unused HD Main-Streams (`st.hd`) after 2.5s and switched-away branch streams after 4.5s.
     const requestedTileKeys = new Set();
     for (const it of visibleItems) {
       const dId = String((it && it.dvr_id) || '').trim();
       const cNum = Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1));
       if (dId) requestedTileKeys.add(`${dId}:${cNum}`);
     }
-    const pruneGraceMs = (exclusive || visibleItems.length === 1) ? 0 : 1800;
     for (const [k, st] of activeRtspStreams.entries()) {
       const tk = `${st.dvrId}:${st.ch}`;
-      if (!requestedTileKeys.has(tk) && (nowMs - (st.lastPolledAt || st.startedAt || 0) >= pruneGraceMs)) {
-        try { if (st.proc) st.proc.kill(); } catch (_) { }
-        activeRtspStreams.delete(k);
+      if (!requestedTileKeys.has(tk)) {
+        const idleMs = nowMs - (st.lastPolledAt || st.startedAt || 0);
+        const graceMs = (exclusive && !st.hd && activeRtspStreams.size <= 20) ? 30_000 : (st.hd ? 2500 : 4500);
+        if (idleMs >= graceMs) {
+          try { if (st.proc) st.proc.kill(); } catch (_) { }
+          activeRtspStreams.delete(k);
+        } else if (exclusive && !st.hd) {
+          // Extend warm lease so proc.stdout doesn't self-terminate during the 30s Theater Mode window
+          st.until = Math.max(st.until, nowMs + 8_000);
+        }
       }
     }
 
@@ -2201,13 +2276,20 @@ export function createDahuaCctvManager({ db }) {
             const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
             const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
             if (rHost) {
-              const allowMainSub = Boolean(exclusive || visibleItems.length <= 2);
+              const allowMainSub = Boolean(exclusive || visibleItems.length <= 4);
               const canTryRtsp = !rCached || rCached.rtspOpen !== false;
               const rtspStreaming = canTryRtsp
                 ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router', allowMainSub)
                 : false;
               const cur = frameCache.get(cacheKey);
               const canTryHttp = !rCached || rCached.tcpOpen !== false;
+              if (!canTryRtsp && !canTryHttp) {
+                // Both router ports (8085 & 554) are closed (e.g. 4G CGNAT failover): auto-failover to online LAN branch PC if available!
+                const activeDev = resolveActiveBridgeDevice(dvr);
+                if (activeDev && activeDev.last_seen && (nowMs - Number(activeDev.last_seen) < 120_000)) {
+                  registerBridgeLease({ ...dvr, bridge_device_id: activeDev.device_id }, ch, hd, 14_000);
+                }
+              }
               const needHttpFallback = !cur || (nowMs - cur.at > 1100);
               if (canTryHttp && !rtspStreaming && needHttpFallback && !inflightDirect.has(cacheKey)) {
                 const p = fetchDirectSnapshot(
@@ -2221,6 +2303,7 @@ export function createDahuaCctvManager({ db }) {
                     const latest = frameCache.get(cacheKey);
                     if (!latest || !String(latest.transport || '').includes('rtsp') || (nowMs - latest.at > 1500)) {
                       frameCache.set(cacheKey, { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router', hd: Boolean(hd) });
+                      emitLiveJpegFrame(dvr.id, ch, Boolean(hd), res.buf, res.at, 'router');
                     }
                   })
                   .catch(() => {
@@ -2252,9 +2335,14 @@ export function createDahuaCctvManager({ db }) {
       const deadInfo = deadChannelUntil.get(tileKey);
       if (hit && hit.buf) {
         if (wantBatch && ring && ring.frames.length > 0) {
-          const newBatch = sinceSeq > 0
+          const rawSlice = sinceSeq > 0
             ? ring.frames.filter((fr) => fr.seq > sinceSeq).slice(-15)
             : ring.frames.slice(-10);
+          const newBatch = rawSlice.map((fr) => ({
+            seq: fr.seq,
+            at: fr.at,
+            b64: fr.b64 || (fr.rawBuf ? fr.rawBuf.toString('base64') : ''),
+          }));
           outFrames[tileKey] = {
             ok: true,
             changed: newBatch.length > 0,
@@ -2295,18 +2383,21 @@ export function createDahuaCctvManager({ db }) {
         };
       } else {
         const remCam = parseRemoteChannelsMap(dvr)[String(ch)];
-        const activeDev = dvr.connection_mode === 'bridge'
-          ? resolveActiveBridgeDevice(dvr)
-          : null;
+        const activeDev = resolveActiveBridgeDevice(dvr);
         const devOnline = Boolean(activeDev && activeDev.last_seen && (nowMs - Number(activeDev.last_seen) < 120_000));
+        const rInfo = dvr.connection_mode === 'router' ? routerReachabilityCache.get(dvr.id) : null;
+        const routerOffline = Boolean(rInfo && rInfo.tcpOpen === false && rInfo.rtspOpen === false && !devOnline);
         outFrames[tileKey] = {
           ok: false,
-          waiting: true,
+          waiting: !routerOffline,
+          offline: routerOffline,
           error: (remCam && remCam.host)
             ? `📵 كاميرا IP داخلية (${remCam.model || 'IPC'} · ${remCam.host}) غير متصلة حالياً بجهاز الـ DVR في فرع ${dvr.name}`
-            : ((dvr.connection_mode === 'bridge' && !devOnline)
-              ? `كمبيوتر الفرع (${(activeDev && (activeDev.label || activeDev.hostname)) || dvr.name}) غير متصل حالياً`
-              : ((hit && hit.error) || `⏳ جاري استلام البث المباشر من راوتر الفرع (${dvr.router_host || dvr.host}:${dvr.router_http_port || dvr.http_port})...`)),
+            : (routerOffline
+              ? `🔌 راوتر فرع «${dvr.name}» غير متصل حالياً (مغلق أو خارج الخدمة)`
+              : ((dvr.connection_mode === 'bridge' && !devOnline)
+                ? `كمبيوتر الفرع (${(activeDev && (activeDev.label || activeDev.hostname)) || dvr.name}) غير متصل حالياً`
+                : ((hit && hit.error) || `⏳ جاري استلام البث المباشر من راوتر الفرع (${dvr.router_host || dvr.host})...`))),
         };
       }
     }
@@ -2953,7 +3044,7 @@ export function createDahuaCctvManager({ db }) {
     return { ok: true, items };
   }
 
-  function pullRtspPlaybackClipToMp4(dvr, ch, startTime, endTime) {
+  async function pullRtspPlaybackClipToMp4(dvr, ch, startTime, endTime) {
     const targetHost = dvr.connection_mode === 'router'
       ? String(dvr.router_host || dvr.host || '').trim()
       : String(dvr.host || '').trim();
@@ -2978,7 +3069,7 @@ export function createDahuaCctvManager({ db }) {
     const outPath = path.join(os.tmpdir(), `dahua_rtsp_pb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.mp4`);
     try {
       const bin = resolveFfmpegBin();
-      spawnSync(
+      await runFfmpegAsync(
         bin,
         [
           '-hide_banner',
@@ -2988,6 +3079,7 @@ export function createDahuaCctvManager({ db }) {
           '-timeout', '8000000',
           '-i', rtspUrl,
           '-t', String(durSec),
+          '-threads', '2',
           '-c:v', 'libx264',
           '-preset', 'ultrafast',
           '-profile:v', 'baseline',
@@ -2996,17 +3088,17 @@ export function createDahuaCctvManager({ db }) {
           '-movflags', '+faststart',
           outPath,
         ],
-        { timeout: 65000, windowsHide: true }
+        60000
       );
       if (fs.existsSync(outPath)) {
-        const buf = fs.readFileSync(outPath);
+        const buf = await fs.promises.readFile(outPath);
         if (buf && buf.length > 1024 && buf.slice(4, 8).toString('ascii') === 'ftyp') {
           return buf;
         }
       }
     } catch (_) {
     } finally {
-      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (_) { }
+      try { if (fs.existsSync(outPath)) await fs.promises.unlink(outPath); } catch (_) { }
     }
     return null;
   }
@@ -3037,7 +3129,7 @@ export function createDahuaCctvManager({ db }) {
           const resp = await executeDvrCgi(dvr, loadPath, { timeoutMs: 45_000, maxBytes: 45 * 1024 * 1024 });
           if (resp && resp.statusCode === 200 && resp.body && resp.body.length > 1024) {
             let outBuf = resp.body;
-            const converted = remuxDavBufferToMp4(outBuf);
+            const converted = await remuxDavBufferToMp4(outBuf);
             if (converted) {
               outBuf = converted;
             }
@@ -3054,8 +3146,8 @@ export function createDahuaCctvManager({ db }) {
       }
     }
 
-    // 2. Fallback to Direct RTSP Playback over Port 554 (/cam/playback) -> Universal H.264 MP4
-    const rtspMp4 = pullRtspPlaybackClipToMp4(dvr, ch, st, et);
+    // 2. Fallback to Direct Async RTSP Playback over Port 554 (/cam/playback) -> Universal H.264 MP4
+    const rtspMp4 = await pullRtspPlaybackClipToMp4(dvr, ch, st, et);
     if (rtspMp4) {
       return {
         buf: rtspMp4,
@@ -4423,9 +4515,172 @@ export function createDahuaCctvManager({ db }) {
     res.on('error', cleanup);
   }
 
+  // Single-Socket Binary JPEG Push Multiplexer (`format === 'mjpeg-mux'` on `/api/cctv/mse-mux`):
+  // Pushes raw JPEG frames directly over 1 TCP socket with 0% Base64 overhead, 0% JSON.parse overhead, and 0 polling requests!
+  async function subscribeClientToBinaryJpegMux({ items = [], exclusive = false, actor = '', role = 'super', req, res }) {
+    const validItems = Array.isArray(items) ? items.slice(0, 36) : [];
+    if (!validItems.length) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+      res.end(JSON.stringify({ ok: false, error: 'قائمة الكاميرات فارغة' }));
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': '*',
+    });
+
+    if (res.socket && typeof res.socket.setNoDelay === 'function') {
+      try { res.socket.setNoDelay(true); } catch (_) { }
+    }
+
+    let closed = false;
+    const FLUSH_PAD = Buffer.alloc(8192);
+    const writePacket = (slotIdx, pktType, payloadBuf, forceFlush = false) => {
+      if (closed || res.writableEnded) return;
+      const body = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
+      const hdr = Buffer.allocUnsafe(6);
+      hdr[0] = slotIdx & 0xff;
+      hdr[1] = pktType & 0xff; // 0 = FLUSH_NOOP, 3 = STATUS/ERROR JSON, 4 = RAW JPEG FRAME ([8B float64BE ts + 1B flags] + jpegBytes)
+      hdr.writeUInt32BE(body.length, 2);
+      try {
+        res.write(hdr);
+        if (body.length > 0) res.write(body);
+        if (forceFlush && body.length < 8192) {
+          const noopHdr = Buffer.allocUnsafe(6);
+          noopHdr[0] = 0xff;
+          noopHdr[1] = 0;
+          noopHdr.writeUInt32BE(FLUSH_PAD.length, 2);
+          res.write(noopHdr);
+          res.write(FLUSH_PAD);
+        }
+      } catch (_) { }
+    };
+
+    const writeJpegFramePacket = (slotIdx, jpgBuf, frameAt, isHd, transport) => {
+      if (closed || !jpgBuf || jpgBuf.length < 256) return;
+      const metaAndJpg = Buffer.allocUnsafe(9 + jpgBuf.length);
+      metaAndJpg.writeDoubleBE(Number(frameAt || Date.now()), 0);
+      const isRtsp = String(transport || '').includes('rtsp') ? 2 : 0;
+      metaAndJpg[8] = (isHd ? 1 : 0) | isRtsp;
+      jpgBuf.copy(metaAndJpg, 9);
+      // Every JPEG is ~12KB-65KB (>8KB), so it flushes immediately through any chunked proxy!
+      writePacket(slotIdx, 4, metaAndJpg, jpgBuf.length < 8192);
+    };
+
+    const cleanups = [];
+    let keepAliveTimer = null;
+
+    const detachAll = () => {
+      if (closed) return;
+      closed = true;
+      if (keepAliveTimer) {
+        clearInterval(keepAliveTimer);
+        keepAliveTimer = null;
+      }
+      for (const fn of cleanups) {
+        try { fn(); } catch (_) { }
+      }
+      cleanups.length = 0;
+    };
+
+    req.on('close', detachAll);
+    res.on('close', detachAll);
+    res.on('error', detachAll);
+
+    // Trigger initial pollWallFrames once to warm/prune RTSP streams cleanly (respecting the 30s Warm Sub-Stream Pool!)
+    const pollItems = validItems.map((it) => ({
+      dvr_id: String((it && it.dvr_id) || '').trim(),
+      channel: Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1)),
+      hd: Boolean(it && it.hd),
+      since_at: 0,
+    }));
+
+    // Subscribe each slot to live JPEG emissions and immediately push any warm cached frame at 0ms!
+    validItems.forEach((it, slotIdx) => {
+      const dvrId = String((it && it.dvr_id) || '').trim();
+      const ch = Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1));
+      const wantHd = Boolean(it && it.hd);
+      const dvr = getRawDvr(dvrId);
+      if (!dvr || !canAdminAccessDvr(dvr, actor, role)) {
+        writePacket(slotIdx, 3, JSON.stringify({ dead: false, error: 'لا تملك صلاحية الوصول لهذا الفرع' }), true);
+        return;
+      }
+      const tileKey = `${dvr.id}:${ch}`;
+      const deadInfo = deadChannelUntil.get(tileKey);
+      if (deadInfo && deadInfo.until > Date.now() && !verifiedWorkingChannels.has(tileKey)) {
+        writePacket(slotIdx, 3, JSON.stringify({ dead: true, error: deadInfo.error || `القناة ${ch} غير متصلة` }), true);
+        return;
+      }
+
+      // 0ms Instant Warm Frame Push if cached in memory!
+      const warmHit = frameCache.get(`${dvr.id}:${ch}:${wantHd ? 1 : 0}`) || frameCache.get(`${dvr.id}:${ch}:${wantHd ? 0 : 1}`);
+      if (warmHit && warmHit.buf && (Date.now() - warmHit.at < 30_000)) {
+        writeJpegFramePacket(slotIdx, warmHit.buf, warmHit.at, Boolean(warmHit.hd), warmHit.transport || dvr.connection_mode);
+      }
+
+      let lastSentAt = 0;
+      const minGapMs = validItems.length > 16 ? 115 : (validItems.length > 9 ? 85 : 55);
+      const onFrame = (buf, at, frameHd, transport) => {
+        if (closed) return;
+        // If we want HD and HD worker is already delivering frames, ignore lower-res Sub frames
+        if (wantHd && !frameHd) {
+          const hdSt = activeRtspStreams.get(`${dvr.id}:${ch}:1`);
+          if (hdSt && hdSt.frameCount > 0) return;
+        }
+        const nowT = Date.now();
+        if (nowT - lastSentAt < minGapMs) return;
+        lastSentAt = nowT;
+        writeJpegFramePacket(slotIdx, buf, at, frameHd, transport);
+      };
+
+      let set = jpegMuxListeners.get(tileKey);
+      if (!set) {
+        set = new Set();
+        jpegMuxListeners.set(tileKey, set);
+      }
+      set.add(onFrame);
+      cleanups.push(() => {
+        const s = jpegMuxListeners.get(tileKey);
+        if (s) {
+          s.delete(onFrame);
+          if (s.size === 0) jpegMuxListeners.delete(tileKey);
+        }
+      });
+    });
+
+    // Activate RTSP / HTTP / Bridge workers immediately
+    pollWallFrames({ items: pollItems, exclusive: Boolean(exclusive), actor, role }).catch(() => { });
+
+    // Renew worker leases every 2.2s while this single HTTP socket remains open
+    keepAliveTimer = setInterval(() => {
+      if (closed) return;
+      pollWallFrames({ items: pollItems, exclusive: Boolean(exclusive), actor, role })
+        .then((r) => {
+          if (closed || !r || !r.frames) return;
+          pollItems.forEach((it, slotIdx) => {
+            const tk = `${it.dvr_id}:${it.channel}`;
+            const f = r.frames[tk];
+            if (f && (f.dead || f.offline)) {
+              writePacket(slotIdx, 3, JSON.stringify({ dead: Boolean(f.dead), offline: Boolean(f.offline), error: f.error || 'غير متصل' }), true);
+            }
+          });
+        })
+        .catch(() => { });
+      // Send flushable keepalive packet so proxies never time out an idle socket
+      writePacket(0xff, 0, FLUSH_PAD, false);
+    }, 2200);
+  }
+
   // Single-Socket Multiplexed fMP4/MSE Stream for 4–36 Multi-Camera Grids (/api/cctv/mse-mux):
   // Combines all visible cameras onto 1 HTTP connection so the browser NEVER hits the 6-connection-per-origin limit!
-  async function subscribeClientToMultiplexedFmp4Stream({ items = [], actor = '', role = 'super', req, res }) {
+  async function subscribeClientToMultiplexedFmp4Stream({ items = [], format = '', exclusive = false, actor = '', role = 'super', req, res }) {
+    if (format === 'mjpeg-mux') {
+      return subscribeClientToBinaryJpegMux({ items, exclusive, actor, role, req, res });
+    }
     const validItems = Array.isArray(items) ? items.slice(0, 36) : [];
     if (!validItems.length) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });

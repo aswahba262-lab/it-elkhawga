@@ -5093,12 +5093,23 @@
       try { if (p && typeof p.stop === 'function') p.stop(); } catch (_) { }
     }
     cctvActiveTilePlayers.clear();
+    document.querySelectorAll('#cctvWallGrid img').forEach((imgEl) => {
+      if (imgEl._cctvObjUrl) {
+        try { URL.revokeObjectURL(imgEl._cctvObjUrl); } catch (_) { }
+        imgEl._cctvObjUrl = '';
+      }
+    });
   }
 
   function destroyHdActivePlayer() {
     if (cctvHdActivePlayer) {
       try { if (typeof cctvHdActivePlayer.stop === 'function') cctvHdActivePlayer.stop(); } catch (_) { }
       cctvHdActivePlayer = null;
+    }
+    const hdImg = $('cctvHdImg');
+    if (hdImg && hdImg._cctvObjUrl) {
+      try { URL.revokeObjectURL(hdImg._cctvObjUrl); } catch (_) { }
+      hdImg._cctvObjUrl = '';
     }
     const vid = $('cctvHdVideo');
     if (vid) {
@@ -5115,7 +5126,6 @@
         const c = document.createElement('canvas');
         const rawW = videoEl.videoWidth;
         const rawH = videoEl.videoHeight;
-        // Correct Dahua anamorphic 1080N (960x1080) to true 1920x1080 16:9 in screenshots!
         c.width = (rawW === 960 && rawH === 1080) ? 1920 : rawW;
         c.height = rawH;
         const ctx = c.getContext('2d');
@@ -5123,11 +5133,18 @@
         return c.toDataURL('image/jpeg', 0.94);
       } catch (_) { }
     }
+    if (imgFallbackEl && imgFallbackEl.complete && imgFallbackEl.naturalWidth > 0) {
+      try {
+        const c = document.createElement('canvas');
+        c.width = imgFallbackEl.naturalWidth;
+        c.height = imgFallbackEl.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(imgFallbackEl, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.94);
+      } catch (_) { }
+    }
     if (imgFallbackEl && imgFallbackEl.src && imgFallbackEl.src.startsWith('data:')) {
       return imgFallbackEl.src;
-    }
-    if (imgFallbackEl && imgFallbackEl.dataset && imgFallbackEl.dataset.lastSrc && imgFallbackEl.dataset.lastSrc.startsWith('data:')) {
-      return imgFallbackEl.dataset.lastSrc;
     }
     return '';
   }
@@ -5478,9 +5495,9 @@
   }
 
   // Enterprise VMS 100-300+ Camera Management State (Smart Zones, Instant Search, Branch Tree & Fleet Matrix)
-  let cctvActiveZone = 'all'; // 'all' | 'vip' | 'cashier' | 'entrance' | 'warehouse' | 'audio'
+  let cctvActiveZone = 'all'; // 'all' | 'overview' | 'vip' | 'cashier' | 'entrance' | 'warehouse' | 'audio'
   let cctvQuickSearchQuery = '';
-  let cctvTreeSidebarOpen = localStorage.getItem('ibp_cctv_tree_open') !== '0';
+  let cctvTreeSidebarOpen = localStorage.getItem('ibp_cctv_tree_open') === '1';
   const cctvTreeExpandedBranches = new Set();
 
   function dvrHasAnyZoneNamedChannel(dvr, regex) {
@@ -5568,11 +5585,13 @@
 
     if (cctvSelectedBranch === 'all') {
       const tiles = [];
-      let maxCh = 1;
-      enabledDvrs.forEach((d) => { if ((d.channels_count || 1) > maxCh) maxCh = d.channels_count || 1; });
-      for (let ch = 1; ch <= maxCh && tiles.length < 512; ch++) {
+      if (cctvActiveZone === 'overview') {
+        // Executive Overview Mode («🏢 نظرة الفروع»): pick the primary 2 active cameras from each branch side-by-side!
         for (const d of enabledDvrs) {
-          if (ch <= (d.channels_count || 8) && !isChannelSkipped(d, ch)) {
+          const totalCh = Math.max(1, Number(d.channels_count || 8));
+          let pickedForBranch = 0;
+          for (let ch = 1; ch <= totalCh && pickedForBranch < 2; ch++) {
+            if (isChannelSkipped(d, ch)) continue;
             const customTitle = (d.channel_names && d.channel_names[String(ch)]) || '';
             const item = {
               dvr: d,
@@ -5581,13 +5600,35 @@
               branchName: d.name,
               camLabel: customTitle ? ('ك' + ch + ' · ' + customTitle) : ('كاميرا ' + ch),
             };
-            if (filterTileByZoneAndSearch(item)) {
+            if (matchesCctvQuickSearch(d, ch, customTitle, item.camLabel, cctvQuickSearchQuery)) {
               tiles.push(item);
+              pickedForBranch += 1;
+            }
+          }
+        }
+      } else {
+        // Clean Logical Branch-by-Branch Ordering: keeps every branch's cameras grouped together in order (Ch 1..N)
+        // and prevents hammering all 6 branch routers simultaneously on a single page!
+        for (const d of enabledDvrs) {
+          const totalCh = Math.max(1, Number(d.channels_count || 8));
+          for (let ch = 1; ch <= totalCh && tiles.length < 512; ch++) {
+            if (!isChannelSkipped(d, ch)) {
+              const customTitle = (d.channel_names && d.channel_names[String(ch)]) || '';
+              const item = {
+                dvr: d,
+                dvrId: d.id,
+                channel: ch,
+                branchName: d.name,
+                camLabel: customTitle ? ('ك' + ch + ' · ' + customTitle) : ('كاميرا ' + ch),
+              };
+              if (filterTileByZoneAndSearch(item)) {
+                tiles.push(item);
+              }
             }
           }
         }
       }
-      if (cctvCustomLayoutOrder.length > 0) {
+      if (cctvCustomLayoutOrder.length > 0 && cctvActiveZone === 'all') {
         const orderMap = new Map(cctvCustomLayoutOrder.map((k, i) => [k, i]));
         tiles.sort((a, b) => {
           const ka = a.dvrId + ':' + a.channel;
@@ -7335,8 +7376,8 @@
     const isFs = Boolean(document.fullscreenElement);
     wall.style.gridTemplateColumns = 'repeat(' + cctvGridCols + ', minmax(0, 1fr))';
     wall.style.gridTemplateRows = 'repeat(' + rowsCount + ', minmax(0, 1fr))';
-    wall.style.height = isFs ? 'calc(100vh - 64px)' : 'calc(100vh - 195px)';
-    wall.style.minHeight = isFs ? 'calc(100vh - 64px)' : '460px';
+    wall.style.height = isFs ? 'calc(100vh - 54px)' : 'calc(100vh - 146px)';
+    wall.style.minHeight = isFs ? 'calc(100vh - 54px)' : '500px';
 
     const shouldUseHdForTile = (tileKey) => {
       const ov = cctvTileStreamOverride.get(tileKey);
@@ -7344,8 +7385,6 @@
       if (ov === 'sd') return false;
       if (cctvStreamQualityMode === 'main') return true;
       if (cctvStreamQualityMode === 'sub') return false;
-      // In 'auto' mode: use fast Sub Stream SD in multi-camera grids so any number of small cameras stream smoothly,
-      // and Main Stream HD when viewing 1x1 single camera (or when enlarged, which automatically forces HD!).
       if (pageTiles.length >= 2) {
         if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
         return false;
@@ -7353,21 +7392,15 @@
       return true;
     };
 
-    const engineBadgeTxt = cctvEngineMode === 'legacy'
-      ? 'Legacy MJPEG'
-      : (cctvEngineMode === 'webrtc' ? 'WebRTC WHEP' : (cctvEngineMode === 'hls' ? 'HLS' : 'Next-Gen WebRTC/MSE 0-Copy'));
-
     const qualitySummaryLabel = cctvStreamQualityMode === 'main'
       ? 'Main Stream HD'
-      : (cctvStreamQualityMode === 'sub'
-        ? 'Sub Stream SD'
-        : ((cctvGridCols === 1 || pageTiles.length === 1) ? 'Auto · Main HD' : 'Auto · Multi-Cam Sub'));
+      : 'Sub Stream SD';
 
     if ($('cctvActiveStatsBadge')) {
       $('cctvActiveStatsBadge').textContent =
         (cctvLivePlaying ? '● LIVE' : '⏸ متوقف') +
         ' · ' + pageTiles.length + '/' + allTiles.length + ' كاميرا (' + (cctvGridCols * cctvGridCols) + ' Grid)' +
-        ' · ' + engineBadgeTxt +
+        ' · Binary Push' +
         ' · ' + qualitySummaryLabel;
     }
 
@@ -7379,50 +7412,51 @@
       const isTileHd = shouldUseHdForTile(tileKey);
       const isFocused = cctvFocusedTileKey === tileKey && pageTiles.length > 1;
       const cachedFrame = cctvFrameVault.get(tileKey);
-      const hasCached = Boolean(cachedFrame && cachedFrame.src);
+      const hasCached = Boolean(cachedFrame && (cachedFrame.blob || cachedFrame.src));
       const isRec = cctvActiveRecorders.has(tileKey);
       const fav = isChannelFav(t.dvrId, t.channel);
       const hasMic = hasChannelAudio(t.dvr, t.channel);
       const playingAud = isAudioPlayingFor(t.dvrId, t.channel);
       const scannedNoMic = Boolean(t.dvr && t.dvr.audio_scanned && !hasMic);
-      const audBg = playingAud ? 'rgba(16,185,129,0.92)' : (hasMic ? 'rgba(15,23,42,0.84)' : 'rgba(15,23,42,0.75)');
+      const audBg = playingAud ? 'rgba(16,185,129,0.94)' : 'rgba(15,23,42,0.84)';
       const audClr = playingAud ? '#ffffff' : (hasMic ? '#34d399' : '#94a3b8');
-      const audBdr = playingAud ? '#34d399' : (hasMic ? 'rgba(52,211,153,0.55)' : 'rgba(148,163,184,0.28)');
-      const audTxt = playingAud ? '🔊 شغّال' : (hasMic ? '🔇 صوت' : '🔇');
+      const audBdr = playingAud ? '#34d399' : (hasMic ? 'rgba(52,211,153,0.45)' : 'rgba(148,163,184,0.24)');
+      const audTxt = playingAud ? '🔊' : '🔇';
       const audTitle = playingAud
         ? 'كتم الصوت المباشر لهذه الكاميرا'
-        : (hasMic ? 'تشغيل الصوت المباشر لهذه الكاميرا (مزوّدة بمايكروفون)' : (scannedNoMic ? 'هذه الكاميرا غير مزوّدة بمايكروفون' : 'تشغيل الصوت المباشر'));
+        : (hasMic ? 'تشغيل الصوت المباشر (مزوّدة بمايكروفون)' : (scannedNoMic ? 'غير مزوّدة بمايكروفون' : 'تشغيل الصوت المباشر'));
       const bdrStyle = isRec
         ? '2px solid #ef4444'
         : (isFocused
           ? '2px solid #38bdf8'
-          : (isTileHd ? '1px solid rgba(52,211,153,0.45)' : '1px solid rgba(148,163,184,0.18)'));
-      const streamTagBg = isTileHd ? 'linear-gradient(135deg,#059669,#10b981)' : 'rgba(30,41,59,0.88)';
-      const streamTagTxt = isTileHd ? 'MAIN HD ⚡' : 'SUB SD';
+          : (isTileHd ? '1px solid rgba(52,211,153,0.45)' : '1px solid rgba(148,163,184,0.16)'));
+      const streamTagBg = isTileHd ? 'linear-gradient(135deg,#059669,#10b981)' : 'rgba(15,23,42,0.86)';
+      const streamTagTxt = isTileHd ? 'HD' : 'SD';
       const minH = cctvGridCols >= 5 ? '95px' : (cctvGridCols === 4 ? '125px' : '170px');
+      const mediaActiveCls = (isRec || playingAud) ? ' cctv-tile-media-active' : '';
       return (
-        '<div class="cctv-tile" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);user-select:none;contain:layout paint style;" title="اسحب وأفلت لتبديل مكان الكاميرا · عجلة الماوس: Zoom · ضغطة أو Double Click: تكبير Main Stream HD">' +
+        '<div class="cctv-tile' + mediaActiveCls + '" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.42);user-select:none;contain:layout paint style;" title="اضغط للتكبير HD · عجلة الماوس للتقريب · اسحب وأفلت لتغيير الترتيب">' +
         '<video id="' + tileId + '_vid" data-tile-key="' + esc(tileKey) + '" muted playsinline autoplay style="position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
         '<img id="' + tileId + '_img" data-tile-key="' + esc(tileKey) + '" alt="cam" draggable="false" data-last-src="' + (hasCached ? '1' : '') + '" style="position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
-        '<div id="' + tileId + '_msg" style="position:absolute;inset:0;z-index:3;background:rgba(2,6,23,0.72);color:#94a3b8;font-size:12.5px;padding:16px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;">⚡ جاري فتح البث الحي المباشر...</div>' +
-        '<div class="cctv-tile-hud" style="position:absolute;top:0;right:0;left:0;z-index:4;padding:6px 10px;background:linear-gradient(180deg,rgba(2,6,23,0.9),rgba(2,6,23,0));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;transition:opacity 0.32s ease;">' +
-        '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
-        '<span id="' + tileId + '_dot" style="width:8px;height:8px;border-radius:50%;background:' + (hasCached ? '#10b981' : '#f59e0b') + ';box-shadow:0 0 8px ' + (hasCached ? '#10b981' : '#f59e0b') + ';flex-shrink:0;"></span>' +
-        '<span style="color:#f8fafc;font-weight:800;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(0,0,0,0.95);">' + esc(t.branchName) + ' · ' + esc(t.camLabel) + (hasMic ? ' <span title="كاميرا بصوت" style="color:#34d399;">🎙️</span>' : '') + '</span>' +
+        '<div id="' + tileId + '_msg" style="position:absolute;inset:0;z-index:3;background:rgba(2,6,23,0.74);color:#94a3b8;font-size:12px;padding:14px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:5px;pointer-events:none;">⚡ جاري الاتصال بالكاميرا...</div>' +
+        /* شارة الاسم الدائمة الأنيقة أعلى اليمين بدون حجب الصورة */
+        '<div class="cctv-tile-hud cctv-tile-title-pill">' +
+        '<span id="' + tileId + '_dot" style="width:7px;height:7px;border-radius:50%;background:' + (hasCached ? '#10b981' : '#f59e0b') + ';box-shadow:0 0 7px ' + (hasCached ? '#10b981' : '#f59e0b') + ';flex-shrink:0;"></span>' +
+        '<span style="color:#f8fafc;font-weight:800;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(t.branchName) + ' · ' + esc(t.camLabel) + (hasMic ? ' <span style="color:#34d399;font-size:10.5px;">🎙️</span>' : '') + '</span>' +
         '</div>' +
-        '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0;pointer-events:auto;">' +
-        '<button type="button" id="' + tileId + '_qbadge" data-cctv-toggle-q="' + idx + '" style="padding:1px 7px;border-radius:5px;font-size:10px;font-weight:800;color:#ffffff;background:' + streamTagBg + ';border:1px solid rgba(255,255,255,0.22);cursor:pointer;" title="اضغط للتبديل الفوري بين البث الرئيسي Main HD والبث الفرعي Sub SD">' + streamTagTxt + '</button>' +
-        '<span id="' + tileId + '_fps" class="mono" style="padding:1px 6px;border-radius:5px;font-size:10px;font-weight:700;color:#38bdf8;background:rgba(2,6,23,0.75);border:1px solid rgba(56,189,248,0.28);">LIVE</span>' +
-        '<span id="' + tileId + '_time" class="mono" style="color:#e2e8f0;font-size:10.5px;text-shadow:0 1px 2px rgba(0,0,0,0.95);"></span>' +
+        /* معلومات التدفق أعلى اليسار (تظهر فقط عند تمرير الماوس) */
+        '<div class="cctv-tile-hud cctv-tile-hover-hud" data-hud-interactive="1" style="position:absolute;top:7px;left:8px;z-index:4;display:flex;align-items:center;gap:4px;">' +
+        '<button type="button" id="' + tileId + '_qbadge" data-cctv-toggle-q="' + idx + '" style="padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;color:#ffffff;background:' + streamTagBg + ';border:1px solid rgba(255,255,255,0.22);cursor:pointer;" title="تبديل SD / HD لهذه الكاميرا">' + streamTagTxt + '</button>' +
+        '<span id="' + tileId + '_fps" class="mono" style="padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:700;color:#38bdf8;background:rgba(2,6,23,0.78);border:1px solid rgba(56,189,248,0.25);">LIVE</span>' +
+        '<span id="' + tileId + '_time" class="mono" style="padding:1px 6px;border-radius:999px;color:#cbd5e1;font-size:9.5px;background:rgba(2,6,23,0.72);"></span>' +
         '</div>' +
-        '</div>' +
-        '<div class="cctv-tile-hud" data-hud-interactive="1" style="position:absolute;bottom:6px;left:7px;z-index:4;display:flex;gap:4px;transition:opacity 0.32s ease;">' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-audio="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + audBg + ';color:' + audClr + ';border-color:' + audBdr + ';opacity:' + (scannedNoMic && !playingAud ? '0.52' : '1') + ';" title="' + audTitle + '">' + audTxt + '</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" id="' + tileId + '_recbtn" data-cctv-rec="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + (isRec ? 'rgba(239,68,68,0.92)' : 'rgba(15,23,42,0.82)') + ';color:' + (isRec ? '#ffffff' : '#fca5a5') + ';border-color:' + (isRec ? '#ef4444' : 'rgba(248,113,113,0.35)') + ';" title="تسجيل فيديو مباشر من هذه الكاميرا وتنزيله فوراً">' + (isRec ? '⏹ حفظ' : '🔴 REC') + '</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pip="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.3);" title="نافذة عائمة فوق البرامج (Picture-in-Picture)">⧉</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-fav="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:' + (fav ? '#fbbf24' : '#cbd5e1') + ';border-color:rgba(148,163,184,0.3);" title="تثبيت في شاشة الإدارة المفضّلة VIP">' + (fav ? '⭐' : '☆') + '</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-snap="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#f8fafc;border-color:rgba(148,163,184,0.3);" title="حفظ لقطة صورة فورية">📸</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-hd="' + idx + '" style="padding:2px 7px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.4);font-weight:800;" title="تكبير Main Stream HD كامل + تقريب Zoom + PTZ">⛶ HD</button>' +
+        /* شريط الأدوات السريع أسفل الكاميرا (يظهر بانسيابية عند تمرير الماوس فقط) */
+        '<div class="cctv-tile-hud cctv-tile-hover-hud" data-hud-interactive="1" style="position:absolute;bottom:7px;left:8px;z-index:4;display:flex;gap:4px;padding:3px 5px;border-radius:9px;background:rgba(2,6,23,0.74);backdrop-filter:blur(6px);border:1px solid rgba(148,163,184,0.2);">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-hd="' + idx + '" style="height:24px;padding:1px 8px;font-size:10.5px;background:rgba(14,165,233,0.2);color:#38bdf8;border-color:rgba(56,189,248,0.45);font-weight:800;" title="تكبير سينمائي Full HD">⛶ تكبير</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-audio="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;font-weight:800;background:' + audBg + ';color:' + audClr + ';border-color:' + audBdr + ';opacity:' + (scannedNoMic && !playingAud ? '0.48' : '1') + ';" title="' + audTitle + '">' + audTxt + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-snap="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#f8fafc;border-color:rgba(148,163,184,0.25);" title="حفظ لقطة صورة فورية">📸</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" id="' + tileId + '_recbtn" data-cctv-rec="' + idx + '" style="height:24px;padding:1px 6px;font-size:10.5px;font-weight:800;background:' + (isRec ? 'rgba(239,68,68,0.92)' : 'rgba(15,23,42,0.82)') + ';color:' + (isRec ? '#ffffff' : '#fca5a5') + ';border-color:' + (isRec ? '#ef4444' : 'rgba(248,113,113,0.3)') + ';" title="تسجيل فيديو مباشر وتنزيله">' + (isRec ? '⏹ حفظ' : '🔴') + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-fav="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:' + (fav ? '#fbbf24' : '#cbd5e1') + ';border-color:rgba(148,163,184,0.25);" title="إضافة/إزالة من المفضلة">' + (fav ? '⭐' : '☆') + '</button>' +
         '</div>' +
         '</div>'
       );
@@ -7435,7 +7469,12 @@
       const imgEl = $(tileId + '_img');
       if (imgEl) {
         const cFr = cctvFrameVault.get(tileInfo.dvrId + ':' + tileInfo.channel);
-        if (cFr && cFr.src) {
+        if (cFr && cFr.blob) {
+          const warmObjUrl = URL.createObjectURL(cFr.blob);
+          imgEl._cctvObjUrl = warmObjUrl;
+          imgEl.src = warmObjUrl;
+          imgEl.dataset.lastSrc = '1';
+        } else if (cFr && cFr.src) {
           imgEl.src = cFr.src;
           imgEl.dataset.lastSrc = '1';
         }
@@ -7541,10 +7580,230 @@
 
     if (!cctvLivePlaying) return;
 
-    // Ultra-Fast Server-Decoded Live Frame Engine (`startUnifiedWallStreamLoop`):
-    // - Delivers first live camera frame in <200ms via HTTP snapshot + continuous 12-15 FPS RTSP Sub-Stream workers
-    // - 0% browser MSE <video> decoder overhead, 0% H.265 codec failures, and 0 "جاري إعادة الاتصال التلقائي" loops!
-    startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
+    // Single-Socket Zero-Base64 Binary JPEG Multiplexer (`startWallBinaryStreamSession`)
+    // with automatic off-main-thread GPU `img.decode()` and seamless `poll_wall_frames` fallback!
+    cctvActiveWallMuxSession = startWallBinaryStreamSession(pageTiles, shouldUseHdForTile, myEpoch);
+  }
+
+  function paintBlobToImgAsync(imgEl, blob, onPainted) {
+    if (!imgEl || !blob) return;
+    if (imgEl._cctvDecoding) {
+      // Drop intermediate frames if rasterizer is still busy decoding the previous frame — 0ms UI lag!
+      imgEl._cctvPendingBlob = { blob, onPainted };
+      return;
+    }
+    imgEl._cctvDecoding = true;
+    const nextUrl = URL.createObjectURL(blob);
+    const prevUrl = imgEl._cctvObjUrl || '';
+    imgEl._cctvObjUrl = nextUrl;
+    imgEl.src = nextUrl;
+    if (imgEl.dataset.lastSrc !== '1') imgEl.dataset.lastSrc = '1';
+    imgEl.style.display = 'block';
+
+    const finishDecode = () => {
+      if (prevUrl && prevUrl !== nextUrl) {
+        try { URL.revokeObjectURL(prevUrl); } catch (_) { }
+      }
+      if (typeof onPainted === 'function') {
+        try { onPainted(); } catch (_) { }
+      }
+      imgEl._cctvDecoding = false;
+      const pend = imgEl._cctvPendingBlob;
+      if (pend) {
+        imgEl._cctvPendingBlob = null;
+        paintBlobToImgAsync(imgEl, pend.blob, pend.onPainted);
+      }
+    };
+
+    if (typeof imgEl.decode === 'function') {
+      imgEl.decode().then(finishDecode).catch(finishDecode);
+    } else {
+      setTimeout(finishDecode, 16);
+    }
+  }
+
+  function startWallBinaryStreamSession(pageTiles, shouldUseHdFn, boundEpoch) {
+    if (!Array.isArray(pageTiles) || !pageTiles.length) return null;
+    let cancelled = false;
+    let abortCtrl = new AbortController();
+    let fallbackStarted = false;
+
+    const triggerPollingFallback = () => {
+      if (cancelled || fallbackStarted || boundEpoch !== cctvStreamEpoch) return;
+      fallbackStarted = true;
+      startUnifiedWallStreamLoop(pageTiles, shouldUseHdFn, boundEpoch);
+    };
+
+    (async () => {
+      const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
+      const baseOrigin = resolveCctvRelayOrigin();
+      const muxUrl = `${baseOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+      const reqItems = pageTiles.map((t) => {
+        const key = t.dvrId + ':' + t.channel;
+        return {
+          dvr_id: t.dvrId,
+          channel: t.channel,
+          hd: typeof shouldUseHdFn === 'function' ? Boolean(shouldUseHdFn(key)) : false,
+        };
+      });
+
+      try {
+        const resp = await fetch(muxUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(tok ? { Authorization: 'Bearer ' + tok } : {}),
+          },
+          body: JSON.stringify({ format: 'mjpeg-mux', exclusive: false, items: reqItems }),
+          signal: abortCtrl.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          triggerPollingFallback();
+          return;
+        }
+        const reader = resp.body.getReader();
+        const textDec = new TextDecoder('utf-8');
+        let acc = new Uint8Array(0);
+
+        while (!cancelled && boundEpoch === cctvStreamEpoch) {
+          const { done, value } = await reader.read();
+          if (done || cancelled) break;
+          if (!value || !value.byteLength) continue;
+
+          if (acc.byteLength === 0) {
+            acc = value;
+          } else {
+            const merged = new Uint8Array(acc.byteLength + value.byteLength);
+            merged.set(acc, 0);
+            merged.set(value, acc.byteLength);
+            acc = merged;
+          }
+
+          let off = 0;
+          while (off + 6 <= acc.byteLength) {
+            const slotIdx = acc[off];
+            const pktType = acc[off + 1];
+            const len =
+              ((acc[off + 2] << 24) >>> 0) +
+              ((acc[off + 3] << 16) >>> 0) +
+              ((acc[off + 4] << 8) >>> 0) +
+              (acc[off + 5] >>> 0);
+            if (off + 6 + len > acc.byteLength) break;
+
+            if (pktType === 4 && len > 9 && slotIdx < pageTiles.length) {
+              const dv = new DataView(acc.buffer, acc.byteOffset + off + 6, 9);
+              const frameAt = dv.getFloat64(0, false);
+              const flags = dv.getUint8(8);
+              const isHd = (flags & 1) === 1;
+              const isRtsp = (flags & 2) === 2;
+              const jpgSlice = acc.slice(off + 15, off + 6 + len);
+              const tileInfo = pageTiles[slotIdx];
+              if (tileInfo) {
+                const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
+                const dom = findTileDomByKey(tileKey);
+                const byteLen = jpgSlice.byteLength;
+                const blob = new Blob([jpgSlice], { type: 'image/jpeg' });
+                let trk = cctvTileFpsTracker.get(tileKey);
+                const nowSec = Date.now();
+                if (!trk) {
+                  trk = { count: 1, bytes: byteLen, winStart: nowSec, fps: 13, kbps: Math.round((byteLen * 8) / 1000) };
+                  cctvTileFpsTracker.set(tileKey, trk);
+                } else {
+                  trk.count += 1;
+                  trk.bytes += byteLen;
+                  const elapsed = nowSec - trk.winStart;
+                  if (elapsed >= 1000) {
+                    trk.fps = Math.min(25, Math.max(1, Math.round((trk.count * 1000) / elapsed)));
+                    trk.kbps = Math.max(32, Math.round((trk.bytes * 8) / elapsed));
+                    trk.count = 0;
+                    trk.bytes = 0;
+                    trk.winStart = nowSec;
+                  }
+                }
+                cctvFrameVault.set(tileKey, {
+                  blob,
+                  at: frameAt || nowSec,
+                  transport: isRtsp ? 'rtsp_router' : 'router',
+                  hd: isHd,
+                  fps: trk.fps,
+                  kbps: trk.kbps,
+                });
+                if (cctvFrameVault.size > 64) {
+                  const oldestK = cctvFrameVault.keys().next().value;
+                  cctvFrameVault.delete(oldestK);
+                }
+                if (dom && dom.imgEl && !document.hidden) {
+                  paintBlobToImgAsync(dom.imgEl, blob, () => {
+                    if (dom.msgEl) dom.msgEl.style.display = 'none';
+                    if (dom.dotEl) {
+                      dom.dotEl.style.background = '#10b981';
+                      dom.dotEl.style.boxShadow = '0 0 7px #10b981';
+                    }
+                    if (dom.fpsEl) dom.fpsEl.textContent = trk.fps + ' FPS';
+                    if (dom.qEl) {
+                      dom.qEl.textContent = isHd ? 'HD ⚡' : 'SD';
+                      dom.qEl.style.background = isHd ? 'linear-gradient(135deg,#059669,#10b981)' : 'rgba(15,23,42,0.86)';
+                    }
+                    if (dom.timeEl) {
+                      dom.timeEl.textContent = new Date(Number(frameAt || nowSec)).toLocaleTimeString('en-GB', { hour12: false });
+                    }
+                    const activeRec = cctvActiveRecorders.get(tileKey);
+                    if (activeRec && activeRec.ctx && activeRec.canvas) {
+                      try { activeRec.ctx.drawImage(dom.imgEl, 0, 0, activeRec.canvas.width, activeRec.canvas.height); } catch (_) { }
+                    }
+                  });
+                }
+              }
+            } else if (pktType === 3 && slotIdx < pageTiles.length) {
+              const tileInfo = pageTiles[slotIdx];
+              let stObj = {};
+              try { stObj = JSON.parse(textDec.decode(acc.subarray(off + 6, off + 6 + len))); } catch (_) { }
+              if (tileInfo && stObj.dead) {
+                if (cctvSettings.auto_hide_empty !== false) {
+                  markCctvChannelNoSignal(tileInfo.dvrId, tileInfo.channel, stObj.error);
+                } else {
+                  const dom = findTileDomByKey(tileInfo.dvrId + ':' + tileInfo.channel);
+                  if (dom && dom.dotEl) dom.dotEl.style.background = '#ef4444';
+                  if (dom && dom.msgEl && (!dom.imgEl || !dom.imgEl.dataset.lastSrc)) {
+                    dom.msgEl.style.display = 'flex';
+                    dom.msgEl.textContent = '📵 ' + (stObj.error || 'بلا إشارة');
+                  }
+                }
+              } else if (tileInfo && stObj.offline) {
+                const dom = findTileDomByKey(tileInfo.dvrId + ':' + tileInfo.channel);
+                if (dom && dom.dotEl) {
+                  dom.dotEl.style.background = '#ef4444';
+                  dom.dotEl.style.boxShadow = '0 0 7px #ef4444';
+                }
+                if (dom && dom.msgEl && (!dom.imgEl || !dom.imgEl.dataset.lastSrc)) {
+                  dom.msgEl.style.display = 'flex';
+                  dom.msgEl.textContent = stObj.error || '🔌 راوتر الفرع غير متصل حالياً';
+                }
+              }
+            }
+            off += 6 + len;
+          }
+
+          if (off > 0) {
+            acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);
+          }
+        }
+        if (!cancelled && boundEpoch === cctvStreamEpoch) {
+          triggerPollingFallback();
+        }
+      } catch (_) {
+        if (!cancelled && boundEpoch === cctvStreamEpoch) {
+          triggerPollingFallback();
+        }
+      }
+    })();
+
+    return {
+      stop: () => {
+        cancelled = true;
+        try { abortCtrl.abort(); } catch (_) { }
+      },
+    };
   }
 
   function findTileDomByKey(tileKey) {
@@ -7901,12 +8160,18 @@
     const fitCss = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
     img.style.objectFit = fitCss;
     if (vid) vid.style.objectFit = fitCss;
-    if (warmCached && warmCached.src) {
-      cctvHdLastDataUrl = warmCached.src;
-      img.src = warmCached.src;
+    if (warmCached && (warmCached.blob || warmCached.src)) {
+      if (warmCached.blob) {
+        const wUrl = URL.createObjectURL(warmCached.blob);
+        img._cctvObjUrl = wUrl;
+        img.src = wUrl;
+      } else {
+        cctvHdLastDataUrl = warmCached.src;
+        img.src = warmCached.src;
+      }
       img.style.display = 'block';
       if (empty) empty.style.display = 'none';
-      if (badge) { badge.className = 'badge green'; badge.textContent = '● LIVE · جاري التدفق المباشر...'; }
+      if (badge) { badge.className = 'badge green'; badge.textContent = '● LIVE · ترقية تلقائية إلى HD...'; }
     } else {
       img.style.display = 'none';
       if (empty) {
@@ -7914,6 +8179,29 @@
         empty.textContent = '⚡ جاري فتح البث المباشر للكاميرا...';
       }
     }
+
+    // Populate Quick Camera Filmstrip Bar (`#cctvHdQuickStrip`) for 1-click camera switching inside HD Theater Mode!
+    const quickStrip = $('cctvHdQuickStrip');
+    if (quickStrip) {
+      quickStrip.innerHTML = tilesList.map((tl, tIdx) => {
+        const isCur = tIdx === safeIdx;
+        const shortLbl = (cctvSelectedBranch === 'all' || tilesList.length > 10)
+          ? (tl.branchName + ' · ' + tl.camLabel)
+          : tl.camLabel;
+        return (
+          '<button type="button" class="cctv-quick-pill' + (isCur ? ' active' : '') + '" data-hd-strip-idx="' + tIdx + '">' +
+          (isCur ? '● ' : '🎥 ') + esc(shortLbl) +
+          '</button>'
+        );
+      }).join('');
+      setTimeout(() => {
+        const actPill = quickStrip.querySelector('.cctv-quick-pill.active');
+        if (actPill && typeof actPill.scrollIntoView === 'function') {
+          try { actPill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (_) { }
+        }
+      }, 30);
+    }
+
     modal.classList.add('show');
     const isFsNow = Boolean(document.fullscreenElement);
     modal.style.display = 'flex';
@@ -7935,123 +8223,166 @@
     let hdFrameCounter = 0;
     let hdFpsWinStart = Date.now();
     let hdMeasuredFps = 15;
-    const hdPlayQueue = [];
-    let hdBufferReady = false;
-    const hdCreatedAt = Date.now();
     let hdMime = 'image/jpeg';
     let hdTransport = 'rtsp_router';
     let hdFallbackStarted = false;
-    let hdMseVideoReady = false;
 
-    const paintHdFrame = (b64Str, frameAt, bufLabel) => {
-      if (!b64Str || hdMseVideoReady) return;
-      const dUrl = 'data:' + hdMime + ';base64,' + b64Str;
-      cctvHdLastDataUrl = dUrl;
-      hdFrameCounter += 1;
-      const nowT = Date.now();
-      if (nowT - hdFpsWinStart >= 1000) {
-        hdMeasuredFps = Math.min(25, Math.max(1, Math.round((hdFrameCounter * 1000) / (nowT - hdFpsWinStart))));
-        hdFrameCounter = 0;
-        hdFpsWinStart = nowT;
-      }
-      // Also keep cctvFrameVault updated so returning to the grid has the latest frame!
-      cctvFrameVault.set(tileKey, { src: dUrl, at: frameAt || nowT, transport: hdTransport, hd: wantHd, fps: hdMeasuredFps });
-      if (vid) vid.style.display = 'none';
-      img.src = dUrl;
-      img.style.display = 'block';
-      if (empty) empty.style.display = 'none';
-      if (badge) {
-        const isRtsp = String(hdTransport || '').includes('rtsp');
-        badge.className = 'badge green';
-        badge.textContent = (bufLabel ? (bufLabel + ' · ') : '') + (isRtsp ? '● LIVE RTSP ⚡ ' : '● LIVE ') + hdMeasuredFps + ' FPS · ' + new Date(Number(frameAt || nowT)).toLocaleTimeString('en-GB', { hour12: false });
-      }
-    };
-
-    const tickHdPlayout = () => {
-      if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
-      if (!modal.classList.contains('show')) return;
-      if (cctvBufferMode === 'smooth3s' && !document.hidden && hdPlayQueue.length > 0) {
-        const isRtsp = String(hdTransport || '').includes('rtsp');
-        if (!hdBufferReady) {
-          if (!isRtsp || hdPlayQueue.length >= 16 || (Date.now() - hdCreatedAt >= 2800)) {
-            hdBufferReady = true;
-          } else {
-            const pct = Math.min(99, Math.round((hdPlayQueue.length / 16) * 100));
-            if (badge) badge.textContent = '🌊 جاري ملء بفرنج السلاسة (' + pct + '%)...';
-            setTimeout(tickHdPlayout, 66);
-            return;
-          }
-        }
-        const nextFr = hdPlayQueue.shift();
-        if (hdPlayQueue.length > 44) hdPlayQueue.shift();
-        const bufSec = (hdPlayQueue.length / 14).toFixed(1) + 's';
-        paintHdFrame(nextFr.b64, nextFr.at, '🌊 Buffer ' + bufSec);
-      }
-      setTimeout(tickHdPlayout, 66);
-    };
-
-    const loopHd = async () => {
-      if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
-      if (!modal.classList.contains('show')) return;
-      if (document.hidden) {
-        setTimeout(loopHd, 350);
-        return;
-      }
-      const useBuffered = cctvBufferMode === 'smooth3s';
-      try {
-        const res = await callCctvApi('cctvAction', 'cctv_action', {
-          action: 'poll_wall_frames',
-          payload: {
-            exclusive: true,
-            items: [{ dvr_id: item.dvrId, channel: item.channel, hd: wantHd, buffered: useBuffered, since_at: hdSinceAt, since_seq: hdSinceSeq }],
-          },
-        });
-        if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
-        const f = res && res.frames && res.frames[tileKey];
-        if (f && f.ok) {
-          hdMime = f.mime || hdMime;
-          hdTransport = f.transport || hdTransport;
-          if (f.latest_seq) hdSinceSeq = Number(f.latest_seq);
-          if (f.at) hdSinceAt = Number(f.at);
-
-          if (useBuffered && Array.isArray(f.batch) && f.batch.length > 0) {
-            if (!cctvHdLastDataUrl) {
-              paintHdFrame(f.batch[0].b64, f.batch[0].at, '🌊 بفرنج...');
-            }
-            for (const fr of f.batch) {
-              if (fr && fr.b64) hdPlayQueue.push(fr);
-            }
-            if (hdPlayQueue.length > 52) {
-              hdPlayQueue.splice(0, hdPlayQueue.length - 52);
-            }
-          } else if (f.changed && f.image) {
-            paintHdFrame(f.image, f.at, '');
-          }
-        } else if (!cctvHdLastDataUrl && empty) {
-          empty.textContent = (f && f.error) || '⏳ جاري جلب البث المباشر...';
-        }
-        setTimeout(loopHd, useBuffered ? 180 : 75);
-      } catch (e) {
-        if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
-        if (badge) { badge.className = 'badge amber'; badge.textContent = '⏳ إعادة المحاولة...'; }
-        setTimeout(loopHd, 600);
-      }
-    };
-
-    const startHdSnapshotLoop = () => {
-      if (hdFallbackStarted || hdMseVideoReady || myHdEpoch !== cctvHdEpoch) return;
+    const startHdPollingFallback = () => {
+      if (hdFallbackStarted || myHdEpoch !== cctvHdEpoch) return;
       hdFallbackStarted = true;
-      if (codecBadge) {
-        codecBadge.textContent = '⚡ Cinema Turbo · ' + (wantHd ? 'Main Stream HD 720p' : 'Instant Stream 15FPS');
-      }
-      tickHdPlayout();
+      const loopHd = async () => {
+        if (myHdEpoch !== cctvHdEpoch || !modal.classList.contains('show')) return;
+        if (document.hidden) {
+          setTimeout(loopHd, 350);
+          return;
+        }
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'poll_wall_frames',
+            payload: {
+              exclusive: true,
+              items: [{ dvr_id: item.dvrId, channel: item.channel, hd: wantHd, buffered: false, since_at: hdSinceAt, since_seq: hdSinceSeq }],
+            },
+          });
+          if (myHdEpoch !== cctvHdEpoch) return;
+          const f = res && res.frames && res.frames[tileKey];
+          if (f && f.ok && f.changed && f.image) {
+            hdMime = f.mime || hdMime;
+            hdTransport = f.transport || hdTransport;
+            if (f.latest_seq) hdSinceSeq = Number(f.latest_seq);
+            if (f.at) hdSinceAt = Number(f.at);
+            const dUrl = 'data:' + hdMime + ';base64,' + f.image;
+            cctvHdLastDataUrl = dUrl;
+            img.src = dUrl;
+            img.style.display = 'block';
+            if (empty) empty.style.display = 'none';
+            hdFrameCounter += 1;
+            const nowT = Date.now();
+            if (nowT - hdFpsWinStart >= 1000) {
+              hdMeasuredFps = Math.min(25, Math.max(1, Math.round((hdFrameCounter * 1000) / (nowT - hdFpsWinStart))));
+              hdFrameCounter = 0;
+              hdFpsWinStart = nowT;
+            }
+            if (badge) {
+              badge.className = 'badge green';
+              badge.textContent = '● LIVE · ' + hdMeasuredFps + ' FPS · ' + new Date(Number(f.at || nowT)).toLocaleTimeString('en-GB', { hour12: false });
+            }
+          } else if (!img.src && empty) {
+            empty.textContent = (f && f.error) || '⏳ جاري جلب البث المباشر...';
+          }
+          setTimeout(loopHd, 75);
+        } catch (_) {
+          if (myHdEpoch === cctvHdEpoch) setTimeout(loopHd, 500);
+        }
+      };
       loopHd();
     };
 
-    // Instant Zero-Lag Enlarged Cinema Player (#cctvHdModal):
-    // Immediately plays the live stream in Main Stream HD 720p/1080p via `startHdSnapshotLoop()` (backed by exclusive server RTSP worker)
-    // with 0ms freeze, 100% H.264/H.265/Imou IP compatibility, and zero MSE reconnect loops!
-    startHdSnapshotLoop();
+    // Primary HD Theater Binary Streamer (`mjpeg-mux` with `exclusive: true`, keeping the grid's Sub-Streams warm for 30s!)
+    const hdAbort = new AbortController();
+    cctvHdActivePlayer = {
+      stop: () => {
+        try { hdAbort.abort(); } catch (_) { }
+      },
+      kind: 'binary-hd',
+      hd: wantHd,
+    };
+
+    if (codecBadge) {
+      codecBadge.textContent = wantHd ? '✨ Main Stream HD · Binary Direct' : '⚡ Sub Stream Turbo · Binary Direct';
+    }
+
+    (async () => {
+      const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
+      const baseOrigin = resolveCctvRelayOrigin();
+      const muxUrl = `${baseOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+      try {
+        const resp = await fetch(muxUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(tok ? { Authorization: 'Bearer ' + tok } : {}),
+          },
+          body: JSON.stringify({
+            format: 'mjpeg-mux',
+            exclusive: true,
+            items: [{ dvr_id: item.dvrId, channel: item.channel, hd: wantHd }],
+          }),
+          signal: hdAbort.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          startHdPollingFallback();
+          return;
+        }
+        const reader = resp.body.getReader();
+        let acc = new Uint8Array(0);
+        while (myHdEpoch === cctvHdEpoch && modal.classList.contains('show')) {
+          const { done, value } = await reader.read();
+          if (done || myHdEpoch !== cctvHdEpoch) break;
+          if (!value || !value.byteLength) continue;
+          if (acc.byteLength === 0) {
+            acc = value;
+          } else {
+            const merged = new Uint8Array(acc.byteLength + value.byteLength);
+            merged.set(acc, 0);
+            merged.set(value, acc.byteLength);
+            acc = merged;
+          }
+          let off = 0;
+          while (off + 6 <= acc.byteLength) {
+            const pktType = acc[off + 1];
+            const len =
+              ((acc[off + 2] << 24) >>> 0) +
+              ((acc[off + 3] << 16) >>> 0) +
+              ((acc[off + 4] << 8) >>> 0) +
+              (acc[off + 5] >>> 0);
+            if (off + 6 + len > acc.byteLength) break;
+            if (pktType === 4 && len > 9) {
+              const dv = new DataView(acc.buffer, acc.byteOffset + off + 6, 9);
+              const frameAt = dv.getFloat64(0, false);
+              const flags = dv.getUint8(8);
+              const isHdFrame = (flags & 1) === 1;
+              const isRtsp = (flags & 2) === 2;
+              const jpgSlice = acc.slice(off + 15, off + 6 + len);
+              const blob = new Blob([jpgSlice], { type: 'image/jpeg' });
+              hdFrameCounter += 1;
+              const nowT = Date.now();
+              if (nowT - hdFpsWinStart >= 1000) {
+                hdMeasuredFps = Math.min(25, Math.max(1, Math.round((hdFrameCounter * 1000) / (nowT - hdFpsWinStart))));
+                hdFrameCounter = 0;
+                hdFpsWinStart = nowT;
+              }
+              cctvFrameVault.set(tileKey, {
+                blob,
+                at: frameAt || nowT,
+                transport: isRtsp ? 'rtsp_router' : 'router',
+                hd: isHdFrame,
+                fps: hdMeasuredFps,
+              });
+              paintBlobToImgAsync(img, blob, () => {
+                if (vid) vid.style.display = 'none';
+                if (empty) empty.style.display = 'none';
+                if (badge) {
+                  badge.className = 'badge green';
+                  badge.textContent = (isHdFrame ? '● LIVE HD ⚡ ' : '● LIVE ') + hdMeasuredFps + ' FPS · ' + new Date(Number(frameAt || nowT)).toLocaleTimeString('en-GB', { hour12: false });
+                }
+              });
+            }
+            off += 6 + len;
+          }
+          if (off > 0) {
+            acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);
+          }
+        }
+        if (myHdEpoch === cctvHdEpoch && modal.classList.contains('show')) {
+          startHdPollingFallback();
+        }
+      } catch (_) {
+        if (myHdEpoch === cctvHdEpoch && modal.classList.contains('show')) {
+          startHdPollingFallback();
+        }
+      }
+    })();
   }
 
   function closeCctvHdModal() {
@@ -9591,6 +9922,13 @@
         return;
       }
 
+      const hdStripBtn = e.target.closest('[data-hd-strip-idx]');
+      if (hdStripBtn && cctvHdTarget && Array.isArray(cctvHdTarget.tilesList)) {
+        const jumpIdx = Number(hdStripBtn.getAttribute('data-hd-strip-idx') || 0);
+        openCctvHdModal(cctvHdTarget.tilesList, jumpIdx, cctvHdTarget.hd);
+        return;
+      }
+
       const branchPillBtn = e.target.closest('[data-cctv-branch-pill]');
       if (branchPillBtn) {
         const bId = branchPillBtn.getAttribute('data-cctv-branch-pill') || 'all';
@@ -9888,15 +10226,19 @@
         const tDomId = buildCctvTileDomId(tile.dvrId, tile.channel);
         const vidEl = $(tDomId + '_vid');
         const imgEl = $(tDomId + '_img');
+        const tileEl = $(tDomId);
         const tk = tile.dvrId + ':' + tile.channel;
         if (cctvActiveRecorders.has(tk)) {
           const recState = cctvActiveRecorders.get(tk);
           cctvActiveRecorders.delete(tk);
           try { if (recState.timer) clearInterval(recState.timer); } catch (_) { }
           try { if (recState.recorder && recState.recorder.state !== 'inactive') recState.recorder.stop(); } catch (_) { }
-          recBtn.textContent = '🔴 REC';
+          recBtn.textContent = '🔴';
           recBtn.style.background = 'rgba(15,23,42,0.82)';
           recBtn.style.color = '#fca5a5';
+          if (tileEl && !isAudioPlayingFor(tile.dvrId, tile.channel)) {
+            tileEl.classList.remove('cctv-tile-media-active');
+          }
           return;
         }
         const hasVid = Boolean(vidEl && vidEl.style.display !== 'none' && vidEl.readyState >= 2 && vidEl.videoWidth > 0);
@@ -9945,6 +10287,7 @@
           recBtn.textContent = '⏹ حفظ';
           recBtn.style.background = 'rgba(239,68,68,0.92)';
           recBtn.style.color = '#ffffff';
+          if (tileEl) tileEl.classList.add('cctv-tile-media-active');
           toast('🔴 بدأ تسجيل البث الحي للكاميرا — اضغط «⏹ حفظ» في أي وقت لتنزيل الفيديو');
         } catch (err) {
           toast('تعذر بدء تسجيل الفيديو: ' + (err.message || err), 'error');
@@ -10066,7 +10409,7 @@
             toast((dlRes && dlRes.error) || 'تعذر سحب المقطع', 'error');
           }
         } else {
-          window.open(buildCctvClipUrl(dvrId, ch, st, safeEt), '_blank');
+          window.open(buildCctvClipUrl(dvrId, ch, st, safeEt) + '&download=1', '_blank');
         }
         return;
       }
@@ -10298,7 +10641,55 @@
             toast((dlRes && dlRes.error) || 'تعذر سحب المقطع', 'error');
           }
         } else {
-          window.open(buildCctvClipUrl(c.dvrId, c.ch, c.startTime, c.endTime), '_blank');
+          window.open(buildCctvClipUrl(c.dvrId, c.ch, c.startTime, c.endTime) + '&download=1', '_blank');
+        }
+      });
+    }
+    if ($('cctvSmartPbSnapBtn')) {
+      $('cctvSmartPbSnapBtn').addEventListener('click', async () => {
+        const pbVid = $('cctvSmartPbVideo');
+        if (!pbVid || pbVid.style.display === 'none' || pbVid.readyState < 2) {
+          toast('شغّل مقطع التسجيل أولاً لأخذ لقطة صورة منه', 'error');
+          return;
+        }
+        const snapUrl = captureVideoElementDataUrl(pbVid, null);
+        const c = cctvSmartPbCurrentClip;
+        const fname = 'Dahua_Playback_' + ((c && c.branchName) || 'DVR') + '_CH' + ((c && c.ch) || 1) + '_' + Date.now() + '.jpg';
+        await downloadCctvSnapshotUrl(snapUrl, fname);
+      });
+    }
+    if ($('cctvNamingBranchSelect')) {
+      $('cctvNamingBranchSelect').addEventListener('change', (e) => {
+        renderCctvBulkNamingTable(e.target.value);
+      });
+    }
+    if ($('cctvSaveBulkNamesBtn')) {
+      $('cctvSaveBulkNamesBtn').addEventListener('click', saveCctvBulkChannelNames);
+    }
+    if ($('cctvNamingPullFromDvrBtn')) {
+      $('cctvNamingPullFromDvrBtn').addEventListener('click', async () => {
+        const sel = $('cctvNamingBranchSelect');
+        const id = sel && sel.value;
+        if (!id) return;
+        const btn = $('cctvNamingPullFromDvrBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري السحب...';
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', { action: 'pull_names', payload: { dvr_id: id } });
+          if (res && res.ok) {
+            if (Array.isArray(res.dvrs)) cctvDvrs = res.dvrs;
+            renderCctvBulkNamingTable(id);
+            renderCctvSavedList();
+            toast(res.message || '✓ تم سحب أسماء الكاميرات من الـ DVR بنجاح');
+          } else {
+            toast((res && res.error) || 'تعذر سحب الأسماء من الـ DVR', 'error');
+          }
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
         }
       });
     }

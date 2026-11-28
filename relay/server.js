@@ -1393,9 +1393,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 403, { ok: false, error: 'تم حصر مشاهدة الكاميرات بحساب السوبر أدمن فقط' });
       }
       let items = [];
+      let format = String(url.searchParams.get('format') || '').trim();
+      let exclusive = url.searchParams.get('exclusive') === '1';
       if (req.method === 'POST') {
         const body = await readBody(req).catch(() => ({}));
         if (Array.isArray(body.items)) items = body.items;
+        if (body && body.format) format = String(body.format).trim();
+        if (body && body.exclusive !== undefined) exclusive = Boolean(body.exclusive);
       } else {
         try {
           const rawItems = url.searchParams.get('items') || '[]';
@@ -1403,7 +1407,7 @@ const server = http.createServer(async (req, res) => {
           if (Array.isArray(parsed)) items = parsed;
         } catch (_) {}
       }
-      cctv.subscribeClientToMultiplexedFmp4Stream({ items, actor, role, req, res });
+      cctv.subscribeClientToMultiplexedFmp4Stream({ items, format, exclusive, actor, role, req, res });
       return;
     }
 
@@ -1517,10 +1521,13 @@ const server = http.createServer(async (req, res) => {
           startTime: String(url.searchParams.get('start_time') || ''),
           endTime: String(url.searchParams.get('end_time') || ''),
         });
+        const forceDl = url.searchParams.get('download') === '1';
+        const safeDispName = clip.fileName.replace(/[^\x20-\x7E]/g, '_');
         res.writeHead(200, {
           'Content-Type': clip.mime,
           'Content-Length': clip.buf.length,
-          'Content-Disposition': `attachment; filename="${clip.fileName.replace(/[^\x20-\x7E]/g, '_')}"`,
+          'Accept-Ranges': 'bytes',
+          'Content-Disposition': `${forceDl ? 'attachment' : 'inline'}; filename="${safeDispName}"`,
           'Access-Control-Allow-Origin': CORS_ORIGIN,
         });
         return res.end(clip.buf);
