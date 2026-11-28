@@ -1638,7 +1638,7 @@
             <div id="cctvTopControlCard" class="cctv-filter-strip">
               <div id="cctvEnterpriseVmsBar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1;min-width:240px;">
-                  <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeToggleBtn" style="height:28px;padding:2px 9px;font-size:11.5px;font-weight:800;border:1px solid rgba(56,189,248,0.35);color:#38bdf8;" title="إظهار أو إخفاء شجرة الفروع الجانبية">📂 الشجرة</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="cctvTreeToggleBtn" style="height:31px;padding:3px 12px;font-size:12px;font-weight:800;border-radius:8px;border:1px solid rgba(56,189,248,0.55);background:linear-gradient(135deg,#0f172a,#1e293b);color:#38bdf8;box-shadow:0 2px 10px rgba(2,132,199,0.2);" title="فتح لوحة اختيار الفروع الـ 6 وكاميراتها في شاشة واحدة">🏢 الفروع والكاميرات ▾</button>
                   <div id="cctvBranchPillsBar" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;"></div>
                 </div>
 
@@ -1689,21 +1689,24 @@
               <div id="cctvStreamStatusHint" style="display:none;"><span id="cctvActiveStatsBadge"></span></div>
             </div>
 
-            <!-- مساحة العمل المقسمة: شجرة الفروع الجانبية الاختيارية + شاشة العرض الجدارية 88% -->
-            <div id="cctvWorkspaceSplit" style="display:flex;gap:8px;width:100%;align-items:stretch;">
-              <aside id="cctvVmsTreeSidebar" class="card" style="display:none;flex-direction:column;width:250px;min-width:235px;max-width:270px;margin-bottom:0;padding:9px;background:var(--surface-1);border:1px solid var(--border);border-radius:12px;max-height:calc(100vh - 150px);overflow:hidden;flex-shrink:0;">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:7px;border-bottom:1px solid var(--border);margin-bottom:7px;">
-                  <strong style="font-size:12px;display:flex;align-items:center;gap:5px;">📂 الفروع والكاميرات</strong>
-                  <div style="display:flex;gap:4px;">
-                    <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeExpandAllBtn" style="padding:1px 6px;font-size:10.5px;" title="فتح/طي الكل">▾ الكل</button>
-                    <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeCloseBtn" style="padding:1px 6px;font-size:10.5px;" title="إغلاق الشجرة">✕</button>
+            <!-- مساحة العمل الكاملة 100% + لوحة اختيار الفروع والكاميرات المنبثقة العريضة (Mega Grid Switcher) -->
+            <div id="cctvWorkspaceSplit" style="position:relative;display:flex;gap:8px;width:100%;align-items:stretch;">
+              <aside id="cctvVmsTreeSidebar" class="card" style="display:none;position:absolute;top:0;right:0;left:0;z-index:38;flex-direction:column;width:100%;margin-bottom:0;padding:12px 14px;background:rgba(8,13,26,0.97);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(56,189,248,0.45);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,0.78);">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-bottom:9px;border-bottom:1px solid rgba(148,163,184,0.18);margin-bottom:10px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <strong style="font-size:13.5px;color:#f8fafc;display:flex;align-items:center;gap:6px;">🏢 لوحة الفروع والكاميرات السريعة</strong>
+                    <span style="font-size:11.5px;color:#94a3b8;">اضغط على الفرع لعرض شبكته، أو اضغط على أي كاميرا لتكبيرها فوراً</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button type="button" id="cctvTreeExpandAllBtn" style="display:none;"></button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cctvTreeCloseBtn" style="height:27px;padding:2px 10px;font-size:11.5px;font-weight:800;color:#cbd5e1;border-color:rgba(148,163,184,0.3);" title="إغلاق اللوحة (Esc)">✕ إغلاق</button>
                   </div>
                 </div>
-                <div id="cctvVmsTreeList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding-left:2px;"></div>
+                <div id="cctvVmsTreeList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:10px;width:100%;align-items:start;"></div>
               </aside>
 
-              <!-- شاشة العرض الجدارية السينمائية للكاميرات -->
-              <div id="cctvWallGrid" style="flex:1;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;background:#020617;padding:6px;border-radius:12px;border:1px solid rgba(56,189,248,0.16);min-height:calc(100vh - 150px);align-content:stretch;"></div>
+              <!-- شاشة العرض الجدارية السينمائية للكاميرات (تأخذ 100% من عرض الشاشة دائماً) -->
+              <div id="cctvWallGrid" style="flex:1;min-width:0;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;background:#020617;padding:6px;border-radius:12px;border:1px solid rgba(56,189,248,0.16);min-height:calc(100vh - 150px);align-content:stretch;"></div>
             </div>
           </div>
 
@@ -2347,7 +2350,7 @@
     </div>
   </div>
 
-  <script src="tauri-shim.js?v=549"></script>
-  <script src="index.inline.js?v=549"></script>
+  <script src="tauri-shim.js?v=550"></script>
+  <script src="index.inline.js?v=550"></script>
 </body>
 </html>
