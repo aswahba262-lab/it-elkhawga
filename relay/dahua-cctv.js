@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -465,7 +466,6 @@ export function createDahuaCctvManager({ db }) {
           emptyList = [4, 16];
         }
         for (const ch of activeList) {
-          verifiedWorkingChannels.add(`${r.id}:${ch}`);
           deadChannelUntil.delete(`${r.id}:${ch}`);
         }
         for (const ch of emptyList) {
@@ -3782,10 +3782,80 @@ export function createDahuaCctvManager({ db }) {
     return `cam_${cleanId}_${ch}_${hd ? 'main' : 'sub'}`;
   }
 
+  // Firewall-Safe WebRTC ICE UDP Bridge (:8794 in node.exe <-> 127.0.0.1:8189 MediaMTX):
+  // Allows external/VPN browsers to stream native low-latency UDP WebRTC through node.exe's allowed firewall profile!
+  const WEBRTC_BRIDGE_UDP_PORT = 8794;
+  const webrtcUdpSessions = new Map(); // `${rinfo.address}:${rinfo.port}` -> { upstreamSock, lastAt }
+  let webrtcBridgeSock = null;
+  function ensureWebRtcUdpBridge() {
+    if (webrtcBridgeSock) return;
+    try {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      sock.on('error', () => {
+        try { sock.close(); } catch (_) { }
+        webrtcBridgeSock = null;
+      });
+      sock.on('message', (msg, rinfo) => {
+        const peerKey = `${rinfo.address}:${rinfo.port}`;
+        let sess = webrtcUdpSessions.get(peerKey);
+        if (!sess) {
+          if (webrtcUdpSessions.size > 120) {
+            const oldestKey = webrtcUdpSessions.keys().next().value;
+            const oldS = webrtcUdpSessions.get(oldestKey);
+            if (oldS) { try { oldS.upstreamSock.close(); } catch (_) { } }
+            webrtcUdpSessions.delete(oldestKey);
+          }
+          const up = dgram.createSocket('udp4');
+          up.on('message', (backMsg) => {
+            if (sess) sess.lastAt = Date.now();
+            try { sock.send(backMsg, rinfo.port, rinfo.address); } catch (_) { }
+          });
+          up.on('error', () => {
+            try { up.close(); } catch (_) { }
+            webrtcUdpSessions.delete(peerKey);
+          });
+          sess = { upstreamSock: up, lastAt: Date.now() };
+          webrtcUdpSessions.set(peerKey, sess);
+        } else {
+          sess.lastAt = Date.now();
+        }
+        try { sess.upstreamSock.send(msg, 8189, '127.0.0.1'); } catch (_) { }
+      });
+      sock.bind(WEBRTC_BRIDGE_UDP_PORT, '0.0.0.0');
+      webrtcBridgeSock = sock;
+      setInterval(() => {
+        const nowT = Date.now();
+        for (const [k, v] of webrtcUdpSessions.entries()) {
+          if (nowT - v.lastAt > 25000) {
+            try { v.upstreamSock.close(); } catch (_) { }
+            webrtcUdpSessions.delete(k);
+          }
+        }
+      }, 10000).unref();
+    } catch (_) { }
+  }
+  ensureWebRtcUdpBridge();
+
+  function getServerLanIpv4() {
+    try {
+      const nets = os.networkInterfaces() || {};
+      for (const list of Object.values(nets)) {
+        for (const ni of list || []) {
+          if (ni && ni.family === 'IPv4' && !ni.internal && !String(ni.address).startsWith('169.254.') && !String(ni.address).startsWith('100.')) {
+            return ni.address;
+          }
+        }
+      }
+    } catch (_) { }
+    return '192.168.20.164';
+  }
+
   function syncAndEnsureMediaMtxGateway(forceReload = false) {
     try {
       if (!fs.existsSync(MEDIAMTX_EXE)) return false;
       const rows = db.prepare('SELECT * FROM cctv_dvrs WHERE enabled=1 ORDER BY created_at ASC').all();
+      const ffBin = resolveFfmpegBin().replace(/\\/g, '/');
+      const lanIp = getServerLanIpv4();
       const yamlLines = [
         'logLevel: warn',
         'logDestinations: [stdout]',
@@ -3804,14 +3874,16 @@ export function createDahuaCctvManager({ db }) {
         'hlsAllowOrigins: ["*"]',
         'webrtc: yes',
         'webrtcAddress: 127.0.0.1:8889',
-        'webrtcLocalUDPAddress: :8189',
-        'webrtcIPsFromInterfaces: yes',
+        'webrtcLocalUDPAddress: 127.0.0.1:8189',
+        `webrtcAdditionalHosts: ["${lanIp}", "127.0.0.1"]`,
+        'webrtcIPsFromInterfaces: no',
         'webrtcAllowOrigins: ["*"]',
         'paths:',
       ];
       let hasAnyPath = false;
       for (const dvr of rows) {
         const totalCh = Math.max(1, Math.min(64, Number(dvr.channels_count || 8) || 8));
+        const dvrNm = String(dvr.name || '');
         for (let ch = 1; ch <= totalCh; ch++) {
           for (const hd of [true, false]) {
             const rtspUrl = buildDvrRtspUrl(dvr, ch, hd);
@@ -3819,12 +3891,24 @@ export function createDahuaCctvManager({ db }) {
             hasAnyPath = true;
             const pName = buildMediaMtxPathName(dvr.id, ch, hd);
             const escapedUrl = rtspUrl.replace(/"/g, '\\"');
+            const isH265Path = /talaat|طلعت/i.test(dvrNm) || (hd && /maadi|معادي|helwan|حلوان/i.test(dvrNm));
             yamlLines.push(`  ${pName}:`);
-            yamlLines.push(`    source: "${escapedUrl}"`);
-            yamlLines.push(`    sourceProtocol: tcp`);
-            yamlLines.push(`    sourceOnDemand: yes`);
-            yamlLines.push(`    sourceOnDemandStartTimeout: 8s`);
-            yamlLines.push(`    sourceOnDemandCloseAfter: 10s`);
+            if (isH265Path) {
+              const vf = hd ? 'scale=1280:720:flags=fast_bilinear' : 'scale=640:360:flags=fast_bilinear';
+              const mr = hd ? '1000k' : '360k';
+              const cmd = `"${ffBin}" -hide_banner -loglevel error -fflags +nobuffer+discardcorrupt+genpts -flags low_delay -probesize 96000 -analyzeduration 300000 -rtsp_transport tcp -i "${escapedUrl}" -an -vsync 0 -threads 1 -vf ${vf} -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -level:v 3.1 -maxrate ${mr} -bufsize 900k -pix_fmt yuv420p -g 12 -bf 0 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/${pName}`;
+              yamlLines.push('    source: publisher');
+              yamlLines.push(`    runOnDemand: '${cmd.replace(/'/g, "''")}'`);
+              yamlLines.push('    runOnDemandRestart: yes');
+              yamlLines.push('    runOnDemandStartTimeout: 8s');
+              yamlLines.push('    runOnDemandCloseAfter: 6s');
+            } else {
+              yamlLines.push(`    source: "${escapedUrl}"`);
+              yamlLines.push('    sourceProtocol: tcp');
+              yamlLines.push('    sourceOnDemand: yes');
+              yamlLines.push('    sourceOnDemandStartTimeout: 7s');
+              yamlLines.push('    sourceOnDemandCloseAfter: 6s');
+            }
           }
         }
       }
@@ -3832,9 +3916,14 @@ export function createDahuaCctvManager({ db }) {
         yamlLines.push('  all_others:');
       }
       const yamlText = yamlLines.join('\n') + '\n';
-      if (yamlText !== mediaMtxConfigSig || forceReload || !fs.existsSync(MEDIAMTX_CFG)) {
+      const sigChanged = yamlText !== mediaMtxConfigSig || forceReload || !fs.existsSync(MEDIAMTX_CFG);
+      if (sigChanged) {
         fs.writeFileSync(MEDIAMTX_CFG, yamlText, 'utf8');
         mediaMtxConfigSig = yamlText;
+        if (mediaMtxProc && !mediaMtxProc.killed && mediaMtxProc.exitCode === null) {
+          try { mediaMtxProc.kill(); } catch (_) { }
+          mediaMtxProc = null;
+        }
       }
       if (!mediaMtxProc || mediaMtxProc.killed || mediaMtxProc.exitCode !== null) {
         mediaMtxProc = spawn(MEDIAMTX_EXE, [MEDIAMTX_CFG], {
@@ -4112,8 +4201,7 @@ export function createDahuaCctvManager({ db }) {
         let isConfirmedNoSignal = false;
         if (!hadInit && !useHd && !hasValidRemCam && !verifiedWorkingChannels.has(tileKey)) {
           channelFailCounts.set(tileKey, failCnt);
-          const dvrHasAnyWorking = Array.from(verifiedWorkingChannels).some((k) => k.startsWith(`${dvr.id}:`));
-          if (failCnt >= 2 && dvrHasAnyWorking) {
+          if (failCnt >= 2) {
             isConfirmedNoSignal = true;
             deadChannelUntil.set(tileKey, {
               until: Date.now() + 180_000,
@@ -4160,7 +4248,7 @@ export function createDahuaCctvManager({ db }) {
         hub.muxClients.clear();
       };
 
-      const watchdogTimeoutMs = useHd ? 6500 : 8500;
+      const watchdogTimeoutMs = useHd ? 5500 : 6200;
       initWatchdog = setTimeout(() => {
         if (!hub.initBuf && !closed) {
           try { if (ffProc) ffProc.kill(); } catch (_) { }
@@ -4879,12 +4967,17 @@ export function createDahuaCctvManager({ db }) {
     );
   }
 
-  async function negotiateWebRtcWhep({ dvrId, channel = 1, hd = false, offerSdp = '', actor = '', role = 'super' }) {
+  async function negotiateWebRtcWhep({ dvrId, channel = 1, hd = false, offerSdp = '', hostHint = '', actor = '', role = 'super' }) {
     const dvr = getRawDvr(dvrId);
     if (!dvr) throw new Error('جهاز الـ DVR غير موجود');
     resolveActiveBridgeDevice(dvr);
     if (!canAdminAccessDvr(dvr, actor, role)) {
       throw new Error('لا تملك صلاحية الوصول إلى كاميرات هذا الفرع');
+    }
+    const tileKey = `${dvr.id}:${Math.max(1, Number(channel || 1))}`;
+    const deadInfo = deadChannelUntil.get(tileKey);
+    if (deadInfo && deadInfo.until > Date.now() && !verifiedWorkingChannels.has(tileKey)) {
+      throw new Error(deadInfo.error || 'لا توجد صورة في هذه الكاميرا حالياً');
     }
     const isRouterMode = dvr.connection_mode === 'router' && dvr.router_host;
     const rtspHost = isRouterMode ? String(dvr.router_host).trim() : String(dvr.host || '').trim();
@@ -4896,9 +4989,11 @@ export function createDahuaCctvManager({ db }) {
     if (!offerSdp || !String(offerSdp).includes('v=0')) {
       throw new Error('SDP Offer غير صالح');
     }
+    ensureWebRtcUdpBridge();
     syncAndEnsureMediaMtxGateway(false);
     const pName = buildMediaMtxPathName(dvr.id, channel, hd);
     const whepPath = `/${pName}/whep`;
+    const cleanHint = String(hostHint || '').trim().replace(/[^A-Za-z0-9.:-]/g, '');
 
     return new Promise((resolve, reject) => {
       const req = http.request(
@@ -4911,18 +5006,28 @@ export function createDahuaCctvManager({ db }) {
             'Content-Type': 'application/sdp',
             'Content-Length': Buffer.byteLength(offerSdp, 'utf8'),
           },
-          timeout: 9000,
+          timeout: 8000,
         },
         (res) => {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => {
-            const answerSdp = Buffer.concat(chunks).toString('utf8');
+            let answerSdp = Buffer.concat(chunks).toString('utf8');
             if (res.statusCode === 201 || res.statusCode === 200) {
+              // Rewrite MediaMTX local UDP port 8189 -> node.exe firewall-allowed UDP bridge port 8794
+              answerSdp = answerSdp.replace(/(\ba=candidate:\S+\s+\d+\s+udp\s+\d+\s+\S+\s+)8189(\b)/gi, `$1${WEBRTC_BRIDGE_UDP_PORT}$2`);
+              if (cleanHint && cleanHint !== '127.0.0.1' && cleanHint !== 'localhost' && !answerSdp.includes(` ${cleanHint} `)) {
+                answerSdp = answerSdp.replace(
+                  /(a=candidate:(\S+)\s+1\s+udp\s+(\d+)\s+)127\.0\.0\.1(\s+8794\s+typ\s+host[^\r\n]*)/i,
+                  `$1127.0.0.1$4\r\na=candidate:$2h 1 udp $3 ${cleanHint}$4`
+                );
+              }
+              verifiedWorkingChannels.add(tileKey);
+              channelFailCounts.delete(tileKey);
               writeCctvLog(
                 'INFO',
                 'WEBRTC_WHEP_OK',
-                `نجاح اتصال WebRTC WHEP مباشر: فرع=${dvr.name} كاميرا=${channel} (${hd ? 'Main HD' : 'Sub SD'})`,
+                `نجاح اتصال WebRTC UDP مباشر: فرع=${dvr.name} كاميرا=${channel} (${hd ? 'Main HD' : 'Sub SD'})`,
                 `whep_ok_${pName}`,
                 8000
               );
@@ -5242,6 +5347,7 @@ export function createDahuaCctvManager({ db }) {
           channel: payload.channel,
           hd: Boolean(payload.hd),
           offerSdp: payload.offer_sdp || '',
+          hostHint: payload.host_hint || '',
           actor,
           role,
         });

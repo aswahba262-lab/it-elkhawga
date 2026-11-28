@@ -5105,6 +5105,102 @@
     return '';
   }
 
+  // Dedicated Off-Main-Thread Stream Demuxer Worker (isolates network stream IO & binary framing from UI thread!)
+  let cctvMuxWorkerBlobUrl = '';
+  function spawnCctvMuxWorker() {
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined') return null;
+    try {
+      if (!cctvMuxWorkerBlobUrl) {
+        const workerCode = [
+          'let ctrl = null;',
+          'let slots = new Map();',
+          'let flushTimer = null;',
+          'function flushChunks() {',
+          '  flushTimer = null;',
+          '  if (!slots.size) return;',
+          '  const batch = [];',
+          '  const transfers = [];',
+          '  for (const [slotIdx, arr] of slots.entries()) {',
+          '    if (!arr.length) continue;',
+          '    let total = 0;',
+          '    for (let i = 0; i < arr.length; i++) total += arr[i].byteLength;',
+          '    const merged = new Uint8Array(total);',
+          '    let off = 0;',
+          '    for (let i = 0; i < arr.length; i++) { merged.set(arr[i], off); off += arr[i].byteLength; }',
+          '    arr.length = 0;',
+          '    batch.push({ slotIdx, buf: merged.buffer });',
+          '    transfers.push(merged.buffer);',
+          '  }',
+          '  if (batch.length) self.postMessage({ type: "chunks", batch }, transfers);',
+          '}',
+          'self.onmessage = async (ev) => {',
+          '  const msg = ev.data || {};',
+          '  if (msg.cmd === "stop") {',
+          '    if (ctrl) { try { ctrl.abort(); } catch (_) {} ctrl = null; }',
+          '    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }',
+          '    slots.clear();',
+          '    self.close();',
+          '    return;',
+          '  }',
+          '  if (msg.cmd === "start") {',
+          '    ctrl = new AbortController();',
+          '    const dec = new TextDecoder("utf-8");',
+          '    try {',
+          '      const hdrs = { "Content-Type": "application/json" };',
+          '      if (msg.token) hdrs["Authorization"] = "Bearer " + msg.token;',
+          '      const resp = await fetch(msg.url, { method: "POST", headers: hdrs, body: JSON.stringify(msg.body), signal: ctrl.signal });',
+          '      if (!resp.ok || !resp.body) { self.postMessage({ type: "fatal", status: resp.status }); return; }',
+          '      const reader = resp.body.getReader();',
+          '      let acc = new Uint8Array(0);',
+          '      while (true) {',
+          '        const { done, value } = await reader.read();',
+          '        if (done) break;',
+          '        if (!value || !value.byteLength) continue;',
+          '        if (acc.byteLength === 0) acc = value;',
+          '        else { const m = new Uint8Array(acc.byteLength + value.byteLength); m.set(acc, 0); m.set(value, acc.byteLength); acc = m; }',
+          '        let off = 0;',
+          '        while (off + 6 <= acc.byteLength) {',
+          '          const slotIdx = acc[off];',
+          '          const pktType = acc[off + 1];',
+          '          const len = ((acc[off + 2] << 24) >>> 0) + ((acc[off + 3] << 16) >>> 0) + ((acc[off + 4] << 8) >>> 0) + (acc[off + 5] >>> 0);',
+          '          if (off + 6 + len > acc.byteLength) break;',
+          '          if (slotIdx !== 0xff && pktType !== 0) {',
+          '            const slice = acc.slice(off + 6, off + 6 + len);',
+          '            if (pktType === 1) {',
+          '              let meta = {}; try { meta = JSON.parse(dec.decode(slice)); } catch (_) {}',
+          '              self.postMessage({ type: "meta", slotIdx, meta });',
+          '            } else if (pktType === 2) {',
+          '              let q = slots.get(slotIdx); if (!q) { q = []; slots.set(slotIdx, q); }',
+          '              q.push(slice);',
+          '              if (!flushTimer) flushTimer = setTimeout(flushChunks, 55);',
+          '            } else if (pktType === 3) {',
+          '              let err = {}; try { err = JSON.parse(dec.decode(slice)); } catch (_) {}',
+          '              self.postMessage({ type: "slot_err", slotIdx, err });',
+          '            }',
+          '          }',
+          '          off += 6 + len;',
+          '        }',
+          '        if (off > 0) acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);',
+          '      }',
+          '      flushChunks();',
+          '      self.postMessage({ type: "ended" });',
+          '    } catch (e) {',
+          '      self.postMessage({ type: "fatal", error: String((e && e.message) || e) });',
+          '    }',
+          '  }',
+          '};',
+        ].join('\n');
+        cctvMuxWorkerBlobUrl = URL.createObjectURL(new Blob([workerCode], { type: 'application/javascript' }));
+      }
+      return new Worker(cctvMuxWorkerBlobUrl);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  let cctvWebRtcAvailableState = 'unknown'; // 'unknown' | 'ok' | 'blocked'
+  let cctvWebRtcCheckedAt = 0;
+
   function buildCctvTileDomId(dvrId, channel) {
     const safeDvr = String(dvrId || '').replace(/[^A-Za-z0-9_-]/g, '_');
     return 'cctvTile_' + safeDvr + '_' + Number(channel || 1);
@@ -6656,22 +6752,23 @@
       });
 
       const localSdp = (pc && pc.localDescription && pc.localDescription.sdp) || offer.sdp;
+      const hostHint = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
       const res = await callCctvApi('cctvAction', 'cctv_action', {
         action: 'webrtc_whep',
-        payload: { dvr_id: dvrId, channel, hd: Boolean(hd), offer_sdp: localSdp },
+        payload: { dvr_id: dvrId, channel, hd: Boolean(hd), offer_sdp: localSdp, host_hint: hostHint },
       });
       if (cancelled) return;
       if (!res || !res.ok || !res.answer_sdp) {
-        throw new Error((res && res.error) || 'WebRTC WHEP rejected (likely H.265 codec)');
+        throw new Error((res && res.error) || 'WebRTC WHEP rejected');
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: res.answer_sdp });
       await trackReadyPromise;
 
-      // Wait for first decoded video frame dimensions
+      // Verify actual UDP RTP packets arrive within 2.0s (confirms UDP 8794 is reachable across LAN/VPN!)
       await new Promise((resolve, reject) => {
         if (!videoEl) return reject(new Error('no video element'));
         if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) return resolve();
-        const tm = setTimeout(() => reject(new Error('WebRTC first frame timeout')), 3800);
+        const tm = setTimeout(() => reject(new Error('WebRTC UDP unreachable')), 2100);
         const onLoaded = () => {
           clearTimeout(tm);
           videoEl.removeEventListener('loadeddata', onLoaded);
@@ -6680,7 +6777,9 @@
         videoEl.addEventListener('loadeddata', onLoaded);
       });
 
-      markVideoPlaying('WebRTC', 'H.264 0-Copy');
+      cctvWebRtcAvailableState = 'ok';
+      cctvWebRtcCheckedAt = Date.now();
+      markVideoPlaying('WebRTC UDP', hd ? 'HD Live' : 'SD Live');
     };
 
     // 2. Direct Zero-Transcode fMP4 over MSE (Supports both H.264 AND H.265/HEVC at 0% Server CPU!)
@@ -6909,7 +7008,24 @@
       }
 
       try {
-        // Always request 'h264': server uses 0-Copy (-c:v copy) for all H.264 streams and Direct Turbo H.264 on 1st try for H.265 (zero double-open delay!)
+        const canTryWebRtc =
+          cctvWebRtcAvailableState === 'ok' &&
+          typeof RTCPeerConnection !== 'undefined' &&
+          window.location &&
+          window.location.protocol === 'http:';
+        if (canTryWebRtc) {
+          try {
+            await tryWebRtcWhep();
+            return;
+          } catch (wErr) {
+            const wMsg = String((wErr && wErr.message) || '');
+            if (wMsg.includes('UDP unreachable') || wMsg.includes('ICE disconnected') || wMsg.includes('track timeout')) {
+              cctvWebRtcAvailableState = 'blocked';
+              cctvWebRtcCheckedAt = Date.now();
+            }
+            if (cancelled) return;
+          }
+        }
         await tryFmp4MseStream('h264');
         return;
       } catch (err) {
@@ -7197,18 +7313,73 @@
       }
     }, 1250);
 
+    let muxWorker = null;
+    const handleSlotError = (st, errObj) => {
+      if (!st || cancelled || boundEpoch !== cctvStreamEpoch) return;
+      st.failed = true;
+      if (errObj && errObj.code === 'no_signal' && !st.startedPlayback) {
+        if (markCctvChannelNoSignal(st.dvrId, st.channel, errObj.error || 'لا توجد صورة في هذه الكاميرا حالياً')) {
+          return;
+        }
+      }
+      if (errObj && errObj.code === 'bridge_fallback' && st.tileInfo && boundEpoch === cctvStreamEpoch) {
+        st.fallbackPlayer = startWallBinaryStreamSession([st.tileInfo], shouldUseHdFn, boundEpoch);
+        return;
+      }
+      if (st.statusDotEl) st.statusDotEl.style.background = '#ef4444';
+      if (st.statusOverlayEl && !st.startedPlayback) {
+        st.statusOverlayEl.style.display = 'flex';
+        st.statusOverlayEl.innerHTML =
+          '<div style="font-size:18px;">📵</div>' +
+          '<div style="font-weight:800;font-size:11.5px;color:#fca5a5;">' + esc((errObj && errObj.error) || 'بلا إشارة حالياً') + '</div>';
+      }
+    };
+
     (async () => {
-      abortCtrl = new AbortController();
       const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
       const baseOrigin = resolveCctvRelayOrigin();
+      const absOrigin = baseOrigin || (window.location ? window.location.origin : '');
       const reqItems = slotStates.map((st) => ({
         dvr_id: st.dvrId,
         channel: st.channel,
         hd: st.hd,
         mode: 'h264',
       }));
-      const muxUrl = `${baseOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+      const muxUrl = `${absOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
 
+      // Offload all HTTP stream reading, binary framing, and 55ms chunk coalescing to a Dedicated Web Worker Thread!
+      muxWorker = spawnCctvMuxWorker();
+      if (muxWorker) {
+        muxWorker.onmessage = (ev) => {
+          if (cancelled || boundEpoch !== cctvStreamEpoch) return;
+          const msg = ev.data || {};
+          if (msg.type === 'meta') {
+            const st = slotStates[msg.slotIdx];
+            if (st && !st.failed) initSlotMediaSource(st, msg.meta || {});
+          } else if (msg.type === 'chunks' && Array.isArray(msg.batch)) {
+            for (let i = 0; i < msg.batch.length; i++) {
+              const item = msg.batch[i];
+              const st = slotStates[item.slotIdx];
+              if (!st || st.failed || !item.buf) continue;
+              const u8 = new Uint8Array(item.buf);
+              st.bytesCounter += u8.byteLength;
+              st.pendingChunks.push(u8);
+              pumpSlot(st);
+            }
+          } else if (msg.type === 'slot_err') {
+            handleSlotError(slotStates[msg.slotIdx], msg.err || {});
+          }
+        };
+        muxWorker.postMessage({
+          cmd: 'start',
+          url: muxUrl,
+          token: tok,
+          body: { exclusive: true, items: reqItems },
+        });
+        return;
+      }
+
+      abortCtrl = new AbortController();
       try {
         const resp = await fetch(muxUrl, {
           method: 'POST',
@@ -7259,58 +7430,17 @@
             if (!st || st.failed) continue;
 
             if (pktType === 1) {
-              // META JSON
               let meta = {};
               try { meta = JSON.parse(textDec.decode(payload)); } catch (_) { }
               initSlotMediaSource(st, meta);
             } else if (pktType === 2) {
-              // fMP4 INIT or CHUNK
               st.bytesCounter += payload.byteLength;
               st.pendingChunks.push(payload);
               pumpSlot(st);
             } else if (pktType === 3) {
-              // ERROR JSON -> bridge fallback for hybrid LAN IP cams, or reconnect <video>, or handle confirmed no_signal
               let errObj = {};
               try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) { }
-              st.failed = true;
-              if (errObj && errObj.code === 'no_signal' && !st.startedPlayback) {
-                if (markCctvChannelNoSignal(st.dvrId, st.channel, errObj.error || 'لا توجد صورة في هذه الكاميرا حالياً')) {
-                  continue;
-                }
-              }
-              if (errObj && errObj.code === 'bridge_fallback' && st.tileInfo && boundEpoch === cctvStreamEpoch) {
-                st.fallbackPlayer = startWallBinaryStreamSession([st.tileInfo], shouldUseHdFn, boundEpoch);
-                continue;
-              }
-              if (!st.startedPlayback && !st.fallbackPlayer && boundEpoch === cctvStreamEpoch) {
-                st.fallbackPlayer = startNextGenVideoStreamSession({
-                  dvrId: st.dvrId,
-                  channel: st.channel,
-                  hd: st.hd,
-                  staggerMs: 350 + (st.idx % 4) * 150,
-                  videoEl: st.videoEl,
-                  imgFallbackEl: st.imgFallbackEl,
-                  statusOverlayEl: st.statusOverlayEl,
-                  statusDotEl: st.statusDotEl,
-                  fpsBadgeEl: st.fpsBadgeEl,
-                  timeBadgeEl: st.timeBadgeEl,
-                  codecBadgeEl: null,
-                  onReady: null,
-                  onOffline: () => {
-                    if (st.tileInfo && boundEpoch === cctvStreamEpoch) {
-                      st.fallbackPlayer = startWallBinaryStreamSession([st.tileInfo], shouldUseHdFn, boundEpoch);
-                    }
-                  },
-                });
-                continue;
-              }
-              if (st.statusDotEl) st.statusDotEl.style.background = '#ef4444';
-              if (st.statusOverlayEl && !st.startedPlayback) {
-                st.statusOverlayEl.style.display = 'flex';
-                st.statusOverlayEl.innerHTML =
-                  '<div style="font-size:20px;">📵</div>' +
-                  '<div style="font-weight:800;font-size:12px;color:#fca5a5;">' + esc(errObj.error || 'تعذر الاتصال بالكاميرا') + '</div>';
-              }
+              handleSlotError(st, errObj);
             }
           }
 
@@ -7318,26 +7448,7 @@
             acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);
           }
         }
-      } catch (e) {
-        if (cancelled || boundEpoch !== cctvStreamEpoch) return;
-        // Fallback to individual staggered sessions if mux endpoint isn't reachable
-        slotStates.forEach((st, idx) => {
-          if (st.startedPlayback || st.fallbackPlayer) return;
-          st.fallbackPlayer = startNextGenVideoStreamSession({
-            dvrId: st.dvrId,
-            channel: st.channel,
-            hd: st.hd,
-            staggerMs: idx * 140,
-            videoEl: st.videoEl,
-            imgFallbackEl: st.imgFallbackEl,
-            statusOverlayEl: st.statusOverlayEl,
-            statusDotEl: st.statusDotEl,
-            fpsBadgeEl: st.fpsBadgeEl,
-            timeBadgeEl: st.timeBadgeEl,
-            codecBadgeEl: null,
-          });
-        });
-      }
+      } catch (_) { }
     })();
 
     return {
@@ -7346,6 +7457,11 @@
         if (telemetryTimer) {
           clearInterval(telemetryTimer);
           telemetryTimer = null;
+        }
+        if (muxWorker) {
+          try { muxWorker.postMessage({ cmd: 'stop' }); } catch (_) { }
+          try { muxWorker.terminate(); } catch (_) { }
+          muxWorker = null;
         }
         if (abortCtrl) {
           try { abortCtrl.abort(); } catch (_) { }
@@ -7652,9 +7768,98 @@
 
     if (!cctvLivePlaying) return;
 
-    // Zero-Copy H.264 fMP4 over Single-Socket MSE (`startMultiplexedWallMseSession`):
-    // - Ideal for watching FROM OUTSIDE THE SERVER: uses only ~0.4 Mbps per camera (10x less upload than MJPEG!)
-    // - Delivers 100% original uncompressed Dahua H.264 sharpness decoded on the viewer's Hardware GPU <video> at 1.0x natural speed!
+    // Background 1-time non-blocking WebRTC UDP capability probe (never delays initial wall paint or opens multiple :8787 TCP threads!)
+    if (
+      cctvWebRtcAvailableState === 'unknown' &&
+      typeof RTCPeerConnection !== 'undefined' &&
+      window.location &&
+      window.location.protocol === 'http:' &&
+      pageTiles.length > 0
+    ) {
+      cctvWebRtcAvailableState = 'probing';
+      cctvWebRtcCheckedAt = Date.now();
+      (async () => {
+        let testPc = null;
+        try {
+          const t0Tile = pageTiles[0];
+          testPc = new RTCPeerConnection({ iceServers: [] });
+          testPc.addTransceiver('video', { direction: 'recvonly' });
+          const connectedP = new Promise((resolve, reject) => {
+            const tm = setTimeout(() => reject(new Error('udp_blocked')), 2200);
+            testPc.ontrack = () => { clearTimeout(tm); resolve(true); };
+            testPc.oniceconnectionstatechange = () => {
+              if (!testPc) return;
+              if (testPc.iceConnectionState === 'connected' || testPc.iceConnectionState === 'completed') {
+                clearTimeout(tm);
+                resolve(true);
+              } else if (testPc.iceConnectionState === 'failed') {
+                clearTimeout(tm);
+                reject(new Error('ice_failed'));
+              }
+            };
+          });
+          const off = await testPc.createOffer();
+          await testPc.setLocalDescription(off);
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'webrtc_whep',
+            payload: {
+              dvr_id: t0Tile.dvrId,
+              channel: t0Tile.channel,
+              hd: false,
+              offer_sdp: (testPc.localDescription && testPc.localDescription.sdp) || off.sdp,
+              host_hint: window.location.hostname || '',
+            },
+          });
+          if (!res || !res.ok || !res.answer_sdp) throw new Error('whep_err');
+          await testPc.setRemoteDescription({ type: 'answer', sdp: res.answer_sdp });
+          await connectedP;
+          cctvWebRtcAvailableState = 'ok';
+          cctvWebRtcCheckedAt = Date.now();
+          try { testPc.close(); } catch (_) { }
+          testPc = null;
+          // Upgrade live wall seamlessly to native UDP WebRTC!
+          if ($('view-cameras') && $('view-cameras').classList.contains('active') && cctvActiveSubTab === 'live' && !($('cctvHdModal') && $('cctvHdModal').classList.contains('show'))) {
+            renderCctvWall();
+          }
+        } catch (_) {
+          cctvWebRtcAvailableState = 'blocked';
+          cctvWebRtcCheckedAt = Date.now();
+          if (testPc) { try { testPc.close(); } catch (__) { } }
+        }
+      })();
+    }
+
+    // Smart Dual-Engine Dispatch:
+    // 1. When WebRTC UDP (:8794) is verified reachable (`cctvWebRtcAvailableState === 'ok'`), run native C++ WebRTC (UDP) (~200ms latency, 0 :8787 proxy hops)!
+    // 2. Otherwise (or while probing), run our Dedicated Background Web Worker 1-Socket MSE Engine!
+    if (cctvWebRtcAvailableState === 'ok' && pageTiles.length <= 9) {
+      pageTiles.forEach((tileInfo, idx) => {
+        const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
+        const tileId = buildCctvTileDomId(tileInfo.dvrId, tileInfo.channel);
+        const wantHd = Boolean(shouldUseHdForTile(tileKey));
+        const p = startNextGenVideoStreamSession({
+          dvrId: tileInfo.dvrId,
+          channel: tileInfo.channel,
+          hd: wantHd,
+          staggerMs: idx * 60,
+          videoEl: $(tileId + '_vid'),
+          imgFallbackEl: $(tileId + '_img'),
+          statusOverlayEl: $(tileId + '_msg'),
+          statusDotEl: $(tileId + '_dot'),
+          fpsBadgeEl: $(tileId + '_fps'),
+          timeBadgeEl: $(tileId + '_time'),
+          codecBadgeEl: null,
+          onOffline: () => {
+            if (myEpoch === cctvStreamEpoch) {
+              startWallBinaryStreamSession([tileInfo], shouldUseHdForTile, myEpoch);
+            }
+          },
+        });
+        cctvActiveTilePlayers.set(tileKey, p);
+      });
+      return;
+    }
+
     cctvActiveWallMuxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
   }
 
