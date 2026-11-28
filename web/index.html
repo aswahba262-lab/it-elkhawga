@@ -1974,6 +1974,79 @@
             </div>
           </div>
 
+          <!-- المشغل السينمائي المكبر (مدمج داخل #cctvTheaterStage ليعمل في الوضع العادي ووضع ملء الشاشة Fullscreen 100% بدون تعليق أو الحاجة لضغط Esc) -->
+          <div class="modal-overlay" id="cctvHdModal" style="padding:0;background:#000000;z-index:99999;">
+            <div class="modal" id="cctvHdModalCard" style="width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;padding:0;border:none;border-radius:0;display:flex;flex-direction:column;background:#000000;color:#f8fafc;position:relative;overflow:hidden;animation:none;">
+              <!-- شريط علوي عائم شفاف فوق الكاميرا المكبرة -->
+              <div id="cctvHdTopHud" style="position:absolute;top:0;left:0;right:0;z-index:20;padding:10px 16px;background:linear-gradient(180deg,rgba(2,6,23,0.92) 0%,rgba(2,6,23,0.55) 70%,rgba(2,6,23,0) 100%);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;transition:opacity 0.32s ease,transform 0.32s ease;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  <button class="btn btn-ghost btn-sm" id="cctvHdCloseBtnTop" type="button" style="background:rgba(239,68,68,0.92);color:#ffffff;border:none;font-weight:800;padding:5px 14px;border-radius:8px;cursor:pointer;" title="إغلاق والعودة لشبكة الكاميرات (Esc)">✕ رجوع للشبكة</button>
+                  <div>
+                    <h3 id="cctvHdTitle" style="margin:0;color:#f8fafc;font-size:16px;text-shadow:0 2px 6px rgba(0,0,0,0.9);">بث مباشر سينمائي</h3>
+                    <div id="cctvHdSub" style="font-size:11.5px;color:#cbd5e1;margin-top:1px;text-shadow:0 1px 4px rgba(0,0,0,0.9);">مشغل البث المباشر الفوري · عجلة الماوس للـ Zoom · الأسهم للتنقل بين الكاميرات</div>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="badge green" id="cctvHdLiveBadge" style="font-size:11.5px;padding:4px 10px;">● LIVE</span>
+                  <span class="badge blue mono" id="cctvHdCodecBadge" style="font-size:11px;padding:4px 9px;">⚡ 15 FPS Turbo</span>
+                  <button class="btn btn-primary btn-sm" id="cctvHdTrueFullscreenBtn" type="button" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);border:none;font-weight:800;padding:5px 12px;" title="ملء الشاشة بالكامل 100% (اختصار F)">⛶ شاشة كاملة</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdPipBtn" type="button" style="display:none;">⧉ PiP</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdAudioBtn" type="button" style="background:rgba(15,23,42,0.82);color:#34d399;border-color:rgba(52,211,153,0.45);font-weight:800;" title="تشغيل أو كتم الصوت (اختصار M)">🔇 تشغيل الصوت</button>
+                  <input type="range" id="cctvHdVolumeSlider" min="20" max="250" value="135" style="width:74px;accent-color:#10b981;cursor:pointer;display:none;" title="مستوى وتكبير صوت المايك (حتى 250%)">
+                  <button class="btn btn-ghost btn-sm" id="cctvHdStreamSwitchBtn" type="button" style="background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.4);font-weight:800;" title="التبديل بين البث الفوري السريع والدقة العالية Main HD">⚡ بث سريع / HD</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdFitToggleBtn" type="button" style="background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.35);" title="تبديل Fit to Screen أو Fill Screen">🖼️ Fill Screen</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdZoomOutBtn" type="button" style="background:rgba(15,23,42,0.82);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">🔍−</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdZoomResetBtn" type="button" style="background:rgba(15,23,42,0.82);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">1x</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdZoomInBtn" type="button" style="background:rgba(15,23,42,0.82);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">🔍+</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdPtzToggleBtn" type="button" style="background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.35);">🕹️ PTZ</button>
+                </div>
+              </div>
+
+              <!-- مساحة عرض الكاميرا المكبرة -->
+              <div id="cctvHdViewport" style="position:relative;width:100vw;height:100vh;flex:1;background:#000000;overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;touch-action:none;">
+                <video id="cctvHdVideo" muted playsinline autoplay style="width:100%;height:100%;display:none;object-fit:fill;background:#000000;transform-origin:center center;transition:transform 0.08s ease-out;"></video>
+                <img id="cctvHdImg" alt="CCTV HD" draggable="false" style="width:100%;height:100%;display:none;object-fit:fill;transform-origin:center center;transition:transform 0.08s ease-out;">
+                <div id="cctvHdEmpty" style="color:#94a3b8;font-size:14px;padding:48px;text-align:center;">⚡ جاري فتح البث الحي المباشر...</div>
+
+                <!-- لوحة تحكم الكاميرات المتحركة PTZ العائمة -->
+                <div id="cctvPtzPad" style="display:none;position:absolute;bottom:64px;right:18px;z-index:25;padding:10px;border-radius:12px;background:rgba(15,23,42,0.9);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(8px);">
+                  <div style="font-size:11px;color:#38bdf8;font-weight:800;text-align:center;margin-bottom:6px;">🕹️ تحريك وتكبير PTZ</div>
+                  <div style="display:grid;grid-template-columns:repeat(3,36px);gap:4px;justify-content:center;margin-bottom:6px;">
+                    <span></span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Up" style="padding:6px 0;color:#f8fafc;">⬆</button>
+                    <span></span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Left" style="padding:6px 0;color:#f8fafc;">⬅</button>
+                    <span style="display:flex;align-items:center;justify-content:center;font-size:11px;color:#94a3b8;">PTZ</span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Right" style="padding:6px 0;color:#f8fafc;">➡</button>
+                    <span></span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Down" style="padding:6px 0;color:#f8fafc;">⬇</button>
+                    <span></span>
+                  </div>
+                  <div style="display:flex;gap:4px;justify-content:center;">
+                    <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="ZoomTele" style="padding:4px 8px;font-size:11px;color:#f8fafc;">➕ تقريب بصري</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="ZoomWide" style="padding:4px 8px;font-size:11px;color:#f8fafc;">➖ تبعيد</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- شريط سفلي عائم للتنقل السريع بين الكاميرات واللقطات -->
+              <div id="cctvHdBottomHud" style="position:absolute;bottom:0;left:0;right:0;z-index:20;padding:10px 18px;background:linear-gradient(0deg,rgba(2,6,23,0.92) 0%,rgba(2,6,23,0.55) 70%,rgba(2,6,23,0) 100%);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;transition:opacity 0.32s ease,transform 0.32s ease;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="btn btn-ghost btn-sm" id="cctvHdPrevBtn" type="button" style="background:rgba(15,23,42,0.84);color:#f8fafc;border-color:rgba(148,163,184,0.35);font-weight:700;">➡ الكاميرا السابقة</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdNextBtn" type="button" style="background:rgba(15,23,42,0.84);color:#f8fafc;border-color:rgba(148,163,184,0.35);font-weight:700;">الكاميرا التالية ⬅</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdStarBtn" type="button" style="background:rgba(15,23,42,0.84);color:#fbbf24;border-color:rgba(251,191,36,0.35);">☆ مفضلة</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdRenameBtn" type="button" style="background:rgba(15,23,42,0.84);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">✏ تسمية</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdHideChanBtn" type="button" style="background:rgba(15,23,42,0.84);color:#fca5a5;border-color:rgba(248,113,113,0.3);">🙈 إخفاء القناة</button>
+                </div>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn btn-ghost btn-sm" id="cctvHdPlaybackJumpBtn" type="button" style="background:rgba(15,23,42,0.84);color:#38bdf8;border-color:rgba(56,189,248,0.35);">⏪ تسجيلات الكاميرا</button>
+                  <button class="btn btn-success btn-sm" id="cctvHdDownloadBtn" type="button">📸 حفظ لقطة</button>
+                  <button class="btn btn-ghost btn-sm" id="cctvHdCloseBtn" type="button" style="background:rgba(239,68,68,0.85);color:#ffffff;border:none;font-weight:800;">✕ رجوع للشبكة</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
         </div>
       </section>
 
@@ -2159,78 +2232,6 @@
     </div>
   </div>
 
-  <div class="modal-overlay" id="cctvHdModal" style="padding:0;background:#000000;">
-    <div class="modal" id="cctvHdModalCard" style="width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;padding:0;border:none;border-radius:0;display:flex;flex-direction:column;background:#000000;color:#f8fafc;position:relative;overflow:hidden;">
-      <!-- شريط علوي عائم شفاف فوق الكاميرا المكبرة بدون أخذ أي مساحة من الصورة (يختفي تلقائياً عند ثبات الماوس) -->
-      <div id="cctvHdTopHud" style="position:absolute;top:0;left:0;right:0;z-index:20;padding:10px 16px;background:linear-gradient(180deg,rgba(2,6,23,0.92) 0%,rgba(2,6,23,0.55) 70%,rgba(2,6,23,0) 100%);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;transition:opacity 0.32s ease,transform 0.32s ease;">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <button class="btn btn-ghost btn-sm" id="cctvHdCloseBtnTop" type="button" style="background:rgba(239,68,68,0.88);color:#ffffff;border:none;font-weight:800;padding:5px 12px;border-radius:8px;" title="إغلاق والعودة لشبكة الكاميرات (Esc)">✕ إغلاق</button>
-          <div>
-            <h3 id="cctvHdTitle" style="margin:0;color:#f8fafc;font-size:16px;text-shadow:0 2px 6px rgba(0,0,0,0.9);">بث مباشر عالي الدقة HD</h3>
-            <div id="cctvHdSub" style="font-size:11.5px;color:#cbd5e1;margin-top:1px;text-shadow:0 1px 4px rgba(0,0,0,0.9);">البث الرئيسي عالي الجودة (Main Stream HD) · اضغط مرتين على الصورة أو زر «⛶ شاشة كاملة» لملء الشاشة 100%</div>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="badge green" id="cctvHdLiveBadge" style="font-size:11.5px;padding:4px 10px;">● LIVE HD</span>
-          <span class="badge blue mono" id="cctvHdCodecBadge" style="font-size:11px;padding:4px 9px;">WebRTC / MSE</span>
-          <button class="btn btn-primary btn-sm" id="cctvHdTrueFullscreenBtn" type="button" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);border:none;font-weight:800;padding:5px 12px;" title="تكبير الكاميرا إلى شاشة مملوءة بالكامل 100% بدون شريط عنوان (Fullscreen — اختصار F)">⛶ شاشة مملوءة بالكامل</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdPipBtn" type="button" style="background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.35);font-weight:800;" title="نافذة فيديو عائمة فوق البرامج الأخرى (Picture-in-Picture — اختصار P)">⧉ PiP عائم</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdAudioBtn" type="button" style="background:rgba(15,23,42,0.82);color:#34d399;border-color:rgba(52,211,153,0.45);font-weight:800;" title="تشغيل أو كتم الصوت (اختصار M)">🔇 تشغيل الصوت</button>
-          <input type="range" id="cctvHdVolumeSlider" min="20" max="250" value="135" style="width:74px;accent-color:#10b981;cursor:pointer;display:none;" title="مستوى وتكبير صوت المايك (حتى 250%)">
-          <button class="btn btn-ghost btn-sm" id="cctvHdStreamSwitchBtn" type="button" style="background:rgba(15,23,42,0.82);color:#10b981;border-color:rgba(16,185,129,0.4);font-weight:800;" title="التبديل بين Main Stream HD و Sub Stream SD">✨ Main HD</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdFitToggleBtn" type="button" style="background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.35);" title="تبديل Fit to Screen (الحفاظ على الأبعاد) أو Fill Screen (ملء الشاشة بالكامل)">🖼️ Fill Screen</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdZoomOutBtn" type="button" style="background:rgba(15,23,42,0.82);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">🔍−</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdZoomResetBtn" type="button" style="background:rgba(15,23,42,0.82);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">1x</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdZoomInBtn" type="button" style="background:rgba(15,23,42,0.82);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">🔍+</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdPtzToggleBtn" type="button" style="background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.35);">🕹️ PTZ</button>
-        </div>
-      </div>
-
-      <!-- مساحة عرض الكاميرا المكبرة: تملأ 100% من الشاشة بدون أي حواف مع مشغل <video> المسرع بكرت الشاشة -->
-      <div id="cctvHdViewport" style="position:relative;width:100vw;height:100vh;flex:1;background:#000000;overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;touch-action:none;">
-        <video id="cctvHdVideo" muted playsinline autoplay style="width:100%;height:100%;display:none;object-fit:fill;background:#000000;transform-origin:center center;transition:transform 0.08s ease-out;"></video>
-        <img id="cctvHdImg" alt="CCTV HD" draggable="false" style="width:100%;height:100%;display:none;object-fit:fill;transform-origin:center center;transition:transform 0.08s ease-out;">
-        <div id="cctvHdEmpty" style="color:#94a3b8;font-size:14px;padding:48px;text-align:center;">⚡ جاري فتح البث الحي عالي الدقة HD...</div>
-
-        <!-- لوحة تحكم الكاميرات المتحركة PTZ العائمة -->
-        <div id="cctvPtzPad" style="display:none;position:absolute;bottom:64px;right:18px;z-index:25;padding:10px;border-radius:12px;background:rgba(15,23,42,0.9);border:1px solid rgba(56,189,248,0.45);backdrop-filter:blur(8px);">
-          <div style="font-size:11px;color:#38bdf8;font-weight:800;text-align:center;margin-bottom:6px;">🕹️ تحريك وتكبير PTZ</div>
-          <div style="display:grid;grid-template-columns:repeat(3,36px);gap:4px;justify-content:center;margin-bottom:6px;">
-            <span></span>
-            <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Up" style="padding:6px 0;color:#f8fafc;">⬆</button>
-            <span></span>
-            <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Left" style="padding:6px 0;color:#f8fafc;">⬅</button>
-            <span style="display:flex;align-items:center;justify-content:center;font-size:11px;color:#94a3b8;">PTZ</span>
-            <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Right" style="padding:6px 0;color:#f8fafc;">➡</button>
-            <span></span>
-            <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="Down" style="padding:6px 0;color:#f8fafc;">⬇</button>
-            <span></span>
-          </div>
-          <div style="display:flex;gap:4px;justify-content:center;">
-            <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="ZoomTele" style="padding:4px 8px;font-size:11px;color:#f8fafc;">➕ تقريب بصري</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-ptz-code="ZoomWide" style="padding:4px 8px;font-size:11px;color:#f8fafc;">➖ تبعيد</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- شريط سفلي عائم للتنقل السريع بين الكاميرات واللقطات (يختفي تلقائياً عند ثبات الماوس) -->
-      <div id="cctvHdBottomHud" style="position:absolute;bottom:0;left:0;right:0;z-index:20;padding:10px 18px;background:linear-gradient(0deg,rgba(2,6,23,0.92) 0%,rgba(2,6,23,0.55) 70%,rgba(2,6,23,0) 100%);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;transition:opacity 0.32s ease,transform 0.32s ease;">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-ghost btn-sm" id="cctvHdPrevBtn" type="button" style="background:rgba(15,23,42,0.84);color:#f8fafc;border-color:rgba(148,163,184,0.35);font-weight:700;">➡ الكاميرا السابقة</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdNextBtn" type="button" style="background:rgba(15,23,42,0.84);color:#f8fafc;border-color:rgba(148,163,184,0.35);font-weight:700;">الكاميرا التالية ⬅</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdStarBtn" type="button" style="background:rgba(15,23,42,0.84);color:#fbbf24;border-color:rgba(251,191,36,0.35);">☆ مفضلة</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdRenameBtn" type="button" style="background:rgba(15,23,42,0.84);color:#e2e8f0;border-color:rgba(148,163,184,0.3);">✏ تسمية</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdHideChanBtn" type="button" style="background:rgba(15,23,42,0.84);color:#fca5a5;border-color:rgba(248,113,113,0.3);">🙈 إخفاء القناة</button>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn btn-ghost btn-sm" id="cctvHdPlaybackJumpBtn" type="button" style="background:rgba(15,23,42,0.84);color:#38bdf8;border-color:rgba(56,189,248,0.35);">⏪ تسجيلات الكاميرا</button>
-          <button class="btn btn-success btn-sm" id="cctvHdDownloadBtn" type="button">📸 حفظ لقطة HD</button>
-          <button class="btn btn-ghost btn-sm" id="cctvHdCloseBtn" type="button" style="background:rgba(239,68,68,0.85);color:#ffffff;border:none;font-weight:800;">✕ إغلاق</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- نافذة استرجاع التسجيلات والبحث الزمني في هارد الـ DVR -->
   <div class="modal-overlay" id="cctvPlaybackModal">
     <div class="modal" style="max-width:780px;">
@@ -2349,7 +2350,7 @@
     </div>
   </div>
 
-  <script src="tauri-shim.js?v=524"></script>
-  <script src="index.inline.js?v=524"></script>
+  <script src="tauri-shim.js?v=525"></script>
+  <script src="index.inline.js?v=525"></script>
 </body>
 </html>

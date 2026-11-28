@@ -7515,8 +7515,8 @@
     const playoutQueues = new Map(); // tileKey -> { ready: boolean, prebuffering: boolean, frames: Array<{ b64, at, seq }>, mime, transport, hd }
     const isLargeGrid = pageTiles.length > 6;
     const paceMs = isLargeGrid
-      ? (pageTiles.length > 16 ? 360 : 280)
-      : (cctvBufferMode === 'smooth3s' ? 220 : (cctvGridCols === 1 ? 120 : 165));
+      ? (pageTiles.length > 16 ? 210 : 145)
+      : (cctvBufferMode === 'smooth3s' ? 160 : (cctvGridCols === 1 ? 80 : 105));
 
     const renderFrameToTile = (tileInfo, idx, b64Str, frameAt, mime, transport, isHd, bufSecText) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
@@ -7727,12 +7727,18 @@
     if (rst) rst.textContent = cctvZoomScale.toFixed(1).replace(/\.0$/, '') + 'x';
   }
 
+  let cctvHdOpenedAt = 0;
+
   function openCctvHdModal(tilesList, index, forceHdOverride) {
     if (!Array.isArray(tilesList) || !tilesList.length) return;
     const safeIdx = ((index % tilesList.length) + tilesList.length) % tilesList.length;
     const item = tilesList[safeIdx];
     const wasAudioActive = Boolean(cctvAudioTarget);
-    const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : true;
+    // Start immediately on the already-running fast Widescreen stream (`wantHd = false` by default)
+    // so enlarging ANY camera opens in 0ms with 15 FPS live motion and zero subtype=0 cold-start freeze!
+    // The user can click `✨ Main HD` (`#cctvHdStreamSwitchBtn`) at any time to toggle 1080p Main Stream.
+    const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : false;
+    cctvHdOpenedAt = Date.now();
     // Capture a fresh 0ms thumbnail on-demand from the clicked tile right before stopping background players!
     const clickedKey = item.dvrId + ':' + item.channel;
     const activeTilePlayer = cctvActiveTilePlayers.get(clickedKey);
@@ -7782,15 +7788,15 @@
     if (!modal || !img) return;
 
     if (streamSwitchBtn) {
-      streamSwitchBtn.textContent = wantHd ? '✨ Main HD' : '⚡ Sub SD';
+      streamSwitchBtn.textContent = wantHd ? '✨ Main HD 1080p (اضغط للبث السريع)' : '⚡ بث فوري سريع 15FPS (اضغط لـ HD)';
       streamSwitchBtn.style.color = wantHd ? '#10b981' : '#38bdf8';
     }
 
     if (title) title.textContent = '🎥 ' + item.branchName + ' — ' + item.camLabel;
     if (sub) {
       sub.textContent =
-        (wantHd ? 'البث الرئيسي عالي الدقة (Main Stream HD)' : 'البث الفرعي السريع (Sub Stream SD)') +
-        ' · استخدم عجلة الماوس للـ Zoom · اختصارات: F ملء الشاشة · M صوت · S لقطة · P نافذة عائمة PiP';
+        (wantHd ? 'البث الرئيسي عالي الدقة (Main Stream HD)' : 'البث السينمائي الفوري السريع (15 FPS Turbo Widescreen)') +
+        ' · عجلة الماوس للـ Zoom · الأسهم للتنقل · Esc للرجوع للشبكة';
     }
     if (starBtn) {
       const fav = isChannelFav(item.dvrId, item.channel);
@@ -7806,12 +7812,12 @@
       img.src = warmCached.src;
       img.style.display = 'block';
       if (empty) empty.style.display = 'none';
-      if (badge) { badge.className = 'badge green'; badge.textContent = wantHd ? '⚡ جاري الترقية الفورية إلى Main Stream HD...' : '⚡ جاري فتح Sub Stream...'; }
+      if (badge) { badge.className = 'badge green'; badge.textContent = '● LIVE · جاري التدفق المباشر...'; }
     } else {
       img.style.display = 'none';
       if (empty) {
         empty.style.display = 'block';
-        empty.textContent = '⚡ جاري فتح البث المباشر عالي الدقة HD...';
+        empty.textContent = '⚡ جاري فتح البث المباشر للكاميرا...';
       }
     }
     modal.classList.add('show');
@@ -7821,6 +7827,9 @@
 
     let hdSinceAt = 0;
     let hdSinceSeq = 0;
+    let hdFrameCounter = 0;
+    let hdFpsWinStart = Date.now();
+    let hdMeasuredFps = 15;
     const hdPlayQueue = [];
     let hdBufferReady = false;
     const hdCreatedAt = Date.now();
@@ -7833,6 +7842,15 @@
       if (!b64Str || hdMseVideoReady) return;
       const dUrl = 'data:' + hdMime + ';base64,' + b64Str;
       cctvHdLastDataUrl = dUrl;
+      hdFrameCounter += 1;
+      const nowT = Date.now();
+      if (nowT - hdFpsWinStart >= 1000) {
+        hdMeasuredFps = Math.min(25, Math.max(1, Math.round((hdFrameCounter * 1000) / (nowT - hdFpsWinStart))));
+        hdFrameCounter = 0;
+        hdFpsWinStart = nowT;
+      }
+      // Also keep cctvFrameVault updated so returning to the grid has the latest frame!
+      cctvFrameVault.set(tileKey, { src: dUrl, at: frameAt || nowT, transport: hdTransport, hd: wantHd, fps: hdMeasuredFps });
       if (vid) vid.style.display = 'none';
       img.src = dUrl;
       img.style.display = 'block';
@@ -7840,7 +7858,7 @@
       if (badge) {
         const isRtsp = String(hdTransport || '').includes('rtsp');
         badge.className = 'badge green';
-        badge.textContent = (bufLabel ? (bufLabel + ' · ') : '') + (isRtsp ? '● LIVE HD RTSP ⚡ · ' : '● LIVE HD · ') + new Date(Number(frameAt || Date.now())).toLocaleTimeString('en-GB', { hour12: false });
+        badge.textContent = (bufLabel ? (bufLabel + ' · ') : '') + (isRtsp ? '● LIVE RTSP ⚡ ' : '● LIVE ') + hdMeasuredFps + ' FPS · ' + new Date(Number(frameAt || nowT)).toLocaleTimeString('en-GB', { hour12: false });
       }
     };
 
@@ -7855,7 +7873,7 @@
           } else {
             const pct = Math.min(99, Math.round((hdPlayQueue.length / 16) * 100));
             if (badge) badge.textContent = '🌊 جاري ملء بفرنج السلاسة (' + pct + '%)...';
-            setTimeout(tickHdPlayout, 68);
+            setTimeout(tickHdPlayout, 66);
             return;
           }
         }
@@ -7864,14 +7882,14 @@
         const bufSec = (hdPlayQueue.length / 14).toFixed(1) + 's';
         paintHdFrame(nextFr.b64, nextFr.at, '🌊 Buffer ' + bufSec);
       }
-      setTimeout(tickHdPlayout, 68);
+      setTimeout(tickHdPlayout, 66);
     };
 
     const loopHd = async () => {
       if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
       if (!modal.classList.contains('show')) return;
       if (document.hidden) {
-        setTimeout(loopHd, 400);
+        setTimeout(loopHd, 350);
         return;
       }
       const useBuffered = cctvBufferMode === 'smooth3s';
@@ -7879,6 +7897,7 @@
         const res = await callCctvApi('cctvAction', 'cctv_action', {
           action: 'poll_wall_frames',
           payload: {
+            exclusive: true,
             items: [{ dvr_id: item.dvrId, channel: item.channel, hd: wantHd, buffered: useBuffered, since_at: hdSinceAt, since_seq: hdSinceSeq }],
           },
         });
@@ -7904,13 +7923,13 @@
             paintHdFrame(f.image, f.at, '');
           }
         } else if (!cctvHdLastDataUrl && empty) {
-          empty.textContent = (f && f.error) || '⏳ جاري جلب البث المباشر عالي الدقة HD...';
+          empty.textContent = (f && f.error) || '⏳ جاري جلب البث المباشر...';
         }
-        setTimeout(loopHd, useBuffered ? 220 : 125);
+        setTimeout(loopHd, useBuffered ? 180 : 75);
       } catch (e) {
         if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
         if (badge) { badge.className = 'badge amber'; badge.textContent = '⏳ إعادة المحاولة...'; }
-        setTimeout(loopHd, 900);
+        setTimeout(loopHd, 600);
       }
     };
 
@@ -7918,15 +7937,12 @@
       if (hdFallbackStarted || hdMseVideoReady || myHdEpoch !== cctvHdEpoch) return;
       hdFallbackStarted = true;
       if (codecBadge) {
-        codecBadge.textContent = '⚡ Dahua & Imou Auto-Codec · ' + (wantHd ? 'Main Stream HD 720p' : 'Sub Stream SD');
+        codecBadge.textContent = '⚡ Cinema Turbo · ' + (wantHd ? 'Main Stream HD 720p' : 'Instant Stream 15FPS');
       }
       tickHdPlayout();
       loopHd();
     };
 
-    // Universal Auto-Codec HD Engine:
-    // Start `startHdSnapshotLoop()` immediately so Dahua Analog H.264, Dahua XVR H.265, Imou IP Smart H.265+,
-    // and RTSP-554-only branches (Talaat) all open in <150ms without browser MSE freezes or black screens!
     startHdSnapshotLoop();
   }
 
@@ -8841,11 +8857,11 @@
     }
 
     const toggleHdTrueFullscreen = async () => {
-      const card = $('cctvHdModalCard') || $('cctvHdModal');
-      if (!card) return;
+      const stage = $('cctvTheaterStage') || $('cctvHdModalCard') || $('cctvHdModal');
+      if (!stage) return;
       try {
         if (!document.fullscreenElement) {
-          await card.requestFullscreen();
+          await stage.requestFullscreen();
         } else {
           await document.exitFullscreen();
         }
@@ -8860,7 +8876,10 @@
     if ($('cctvHdViewport')) {
       $('cctvHdViewport').addEventListener('dblclick', (ev) => {
         if (ev.target.closest('button') || ev.target.closest('#cctvPtzPad')) return;
-        toggleHdTrueFullscreen();
+        // Ignore the 2nd click of the user's double-click that just opened the modal (<650ms ago)!
+        if (Date.now() - cctvHdOpenedAt < 650) return;
+        // Just like Dahua SmartPSS: double-clicking the enlarged camera returns cleanly to the multi-camera grid!
+        closeCctvHdModal();
       });
     }
 

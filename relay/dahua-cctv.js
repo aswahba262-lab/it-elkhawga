@@ -874,11 +874,13 @@ export function createDahuaCctvManager({ db }) {
     if (hd && (!existing || existing.frameCount === 0)) {
       const subExisting = activeRtspStreams.get(`${dvr.id}:${ch}:0`);
       if (subExisting) {
-        subExisting.until = Math.max(subExisting.until, nowMs + 8_500);
+        subExisting.until = Math.max(subExisting.until, nowMs + 12_000);
+        subExisting.lastPolledAt = nowMs;
       }
     }
     if (existing) {
       existing.until = nowMs + 14_000;
+      existing.lastPolledAt = nowMs;
       return existing.frameCount > 0;
     }
 
@@ -888,10 +890,10 @@ export function createDahuaCctvManager({ db }) {
     for (const st of activeRtspStreams.values()) {
       if (st.dvrId === dvr.id) dvrStreamCount += 1;
     }
-    if (dvrStreamCount >= 10) return false;
+    if (dvrStreamCount >= 16) return false;
 
     const lastSpawn = dvrLastRtspSpawnAt.get(dvr.id) || 0;
-    const minStaggerMs = dvrStreamCount < 4 ? 80 : 220;
+    const minStaggerMs = dvrStreamCount < 4 ? 40 : 140;
     const nextAllowedAt = Math.max(nowMs, lastSpawn + minStaggerMs);
     dvrLastRtspSpawnAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowMs);
@@ -903,10 +905,10 @@ export function createDahuaCctvManager({ db }) {
     const rtspUrl = customRtspPath
       ? `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}${customRtspPath.startsWith('/') ? '' : '/'}${customRtspPath}`
       : `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}/cam/realmonitor?channel=${ch}&subtype=${sub}`;
-    // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen (1280x720 HD / 854x480 SD)
+    // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen (1280x720 HD / 854x480 SD @ 15 FPS)
     const vf = hd
       ? 'fps=15,scale=1280:720:flags=fast_bilinear'
-      : 'fps=12,scale=854:480:flags=fast_bilinear';
+      : 'fps=15,scale=854:480:flags=fast_bilinear';
     const qv = hd ? '3' : '4';
 
     const state = {
@@ -920,9 +922,10 @@ export function createDahuaCctvManager({ db }) {
       rtspPort,
       transportTag,
       startedAt: nowMs + spawnDelayMs,
+      lastPolledAt: nowMs,
       lastFrameAt: 0,
       frameCount: 0,
-      until: nowMs + 16_000,
+      until: nowMs + 14_000,
     };
     activeRtspStreams.set(cacheKey, state);
 
@@ -935,14 +938,17 @@ export function createDahuaCctvManager({ db }) {
       state.startedAt = Date.now();
       let proc;
       try {
-        // NOTE: Do NOT pass `-probesize 65536 -analyzeduration 500000 -flags low_delay -fflags nobuffer+discardcorrupt`!
-        // On Dahua H.265 (maadi) and H.264 (Nozha/October/Helwan), a 64KB probesize causes ffmpeg to start decoding P-frames
-        // before receiving the first IDR keyframe, producing 3KB-5KB solid black/gray frames!
+        // Low-latency nobuffer + 320KB probesize gives ~1.1s lock time, while `jpg.length >= 6200` below
+        // guarantees any 3KB-5KB pre-keyframe P-frame is discarded before touching frameCache!
         proc = spawn(
           resolveFfmpegBin(),
           [
             '-hide_banner',
             '-loglevel', 'error',
+            '-fflags', 'nobuffer',
+            '-flags', 'low_delay',
+            '-probesize', '320000',
+            '-analyzeduration', '1000000',
             '-rtsp_transport', 'tcp',
             '-timeout', '5000000',
             '-i', rtspUrl,
@@ -1999,7 +2005,7 @@ export function createDahuaCctvManager({ db }) {
   }
 
   // Non-blocking single-request batch frame fetcher for the CCTV Wall (returns in <5ms, zero browser socket lockup!)
-  async function pollWallFrames({ items = [], actor = '', role = 'super' } = {}) {
+  async function pollWallFrames({ items = [], exclusive = false, actor = '', role = 'super' } = {}) {
     if (!Array.isArray(items) || !items.length) {
       return { ok: true, frames: {} };
     }
@@ -2007,6 +2013,24 @@ export function createDahuaCctvManager({ db }) {
     const outFrames = {};
     const dvrCache = new Map();
     const visibleItems = items.slice(0, 36);
+
+    // Prune any background RTSP streams that are no longer on the user's screen!
+    // When `exclusive` is true (Enlarged Cinema View) or when the user switches branches/pages,
+    // immediately free all other channels' RTSP connections so 100% of DVR & router bandwidth goes to the visible camera(s)!
+    const requestedTileKeys = new Set();
+    for (const it of visibleItems) {
+      const dId = String((it && it.dvr_id) || '').trim();
+      const cNum = Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1));
+      if (dId) requestedTileKeys.add(`${dId}:${cNum}`);
+    }
+    const pruneGraceMs = (exclusive || visibleItems.length === 1) ? 0 : 1800;
+    for (const [k, st] of activeRtspStreams.entries()) {
+      const tk = `${st.dvrId}:${st.ch}`;
+      if (!requestedTileKeys.has(tk) && (nowMs - (st.lastPolledAt || st.startedAt || 0) >= pruneGraceMs)) {
+        try { if (st.proc) st.proc.kill(); } catch (_) {}
+        activeRtspStreams.delete(k);
+      }
+    }
 
     for (const it of visibleItems) {
       const dvrId = String((it && it.dvr_id) || '').trim();
@@ -2052,6 +2076,10 @@ export function createDahuaCctvManager({ db }) {
             const rtspStreaming = canTryRtsp
               ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
               : false;
+            // If HD (subtype=0) was requested but hasn't produced its first frame yet, keep Sub-Stream (subtype=1) alive too so motion never pauses!
+            if (hd && !rtspStreaming && canTryRtsp) {
+              ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, false, 'router');
+            }
             const cur = frameCache.get(cacheKey);
             const canTryHttp = !rCached || rCached.tcpOpen !== false;
             // Only fetch HTTP snapshot if we don't have a recent RTSP frame AND either we have no frame at all (!cur) or RTSP is on cooldown
@@ -4393,6 +4421,7 @@ export function createDahuaCctvManager({ db }) {
       case 'poll_wall_frames':
         return pollWallFrames({
           items: payload.items || [],
+          exclusive: Boolean(payload.exclusive),
           actor,
           role,
         });
