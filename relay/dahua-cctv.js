@@ -864,18 +864,18 @@ export function createDahuaCctvManager({ db }) {
       return existing.frameCount > 0;
     }
 
-    // Cap total concurrent background RTSP-to-MJPEG ffmpeg processes across all DVRs to 6
-    // so large 9/16/36-camera walls never overload server CPU or branch ADSL routers!
-    if (activeRtspStreams.size >= 6) return false;
+    // Cap total concurrent background RTSP-to-MJPEG ffmpeg processes across all DVRs to 12
+    // (and up to 8 channels per DVR so all 8 channels of an RTSP-only branch like Talaat work simultaneously!)
+    if (activeRtspStreams.size >= 12) return false;
 
     let dvrStreamCount = 0;
     for (const st of activeRtspStreams.values()) {
       if (st.dvrId === dvr.id) dvrStreamCount += 1;
     }
-    if (dvrStreamCount >= 4) return false;
+    if (dvrStreamCount >= 8) return false;
 
     const lastSpawn = dvrLastRtspSpawnAt.get(dvr.id) || 0;
-    const minStaggerMs = dvrStreamCount < 4 ? 25 : 140;
+    const minStaggerMs = dvrStreamCount < 4 ? 25 : 90;
     if (nowMs - lastSpawn < minStaggerMs) {
       return false;
     }
@@ -1820,8 +1820,20 @@ export function createDahuaCctvManager({ db }) {
         ensureRtspLiveStream(dvr, rHost, rState.rtspPort || 554, ch, hd, 'router');
       }
       const cachedR = frameCache.get(cacheKey);
-      if (cachedR && cachedR.buf && Date.now() - cachedR.at < 140) {
+      if (cachedR && cachedR.buf && Date.now() - cachedR.at < 250) {
         return cachedR;
+      }
+      // If HTTP port (e.g. 8085 on Talaat) is closed but RTSP port 554 is open, wait for the RTSP stream frame!
+      if (rState && !rState.tcpOpen && rState.rtspOpen) {
+        const startWait = Date.now();
+        while (Date.now() - startWait < Math.max(3500, waitMs)) {
+          await new Promise((r) => setTimeout(r, 130));
+          const hitR = frameCache.get(cacheKey);
+          if (hitR && hitR.buf && Date.now() - hitR.at < 5000) {
+            verifiedWorkingChannels.add(tileKey);
+            return hitR;
+          }
+        }
       }
       if (inflightDirect.has(cacheKey)) {
         return inflightDirect.get(cacheKey);
@@ -1829,11 +1841,27 @@ export function createDahuaCctvManager({ db }) {
       const routerDvr = { ...dvr, host: rHost, http_port: rPort };
       const p = fetchDirectSnapshot(routerDvr, ch, hd).finally(() => inflightDirect.delete(cacheKey));
       inflightDirect.set(cacheKey, p);
-      const res = await p;
-      const rec = { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router' };
-      verifiedWorkingChannels.add(tileKey);
-      frameCache.set(cacheKey, rec);
-      return rec;
+      try {
+        const res = await p;
+        const rec = { buf: res.buf, mime: res.mime, at: res.at, error: '', transport: 'router' };
+        verifiedWorkingChannels.add(tileKey);
+        frameCache.set(cacheKey, rec);
+        return rec;
+      } catch (httpErr) {
+        if (rState && rState.rtspOpen) {
+          ensureRtspLiveStream(dvr, rHost, rState.rtspPort || 554, ch, hd, 'router');
+          const startWait = Date.now();
+          while (Date.now() - startWait < 3200) {
+            await new Promise((r) => setTimeout(r, 130));
+            const hitR = frameCache.get(cacheKey);
+            if (hitR && hitR.buf && Date.now() - hitR.at < 5000) {
+              verifiedWorkingChannels.add(tileKey);
+              return hitR;
+            }
+          }
+        }
+        throw httpErr;
+      }
     }
 
     if (dvr.connection_mode === 'bridge') {
@@ -1925,13 +1953,17 @@ export function createDahuaCctvManager({ db }) {
     const outFrames = {};
     const dvrCache = new Map();
     const visibleItems = items.slice(0, 36);
-    // For large multi-camera walls (> 6 cameras: 9, 16, 25, 36 tiles), use Zero-CPU Direct HTTP Snapshots
-    // instead of spawning 16–36 simultaneous ffmpeg RTSP processes that choke branch routers and server CPU!
-    const isLargeOverviewWall = visibleItems.length > 6;
+    // For large multi-camera walls (> 8 cameras: 9, 16, 25, 36 tiles), prefer Zero-CPU Direct HTTP Snapshots
+    // on DVRs whose HTTP port is open, while ALWAYS keeping RTSP active for RTSP-only DVRs (like Talaat where HTTP 8085 is closed)!
+    const isLargeOverviewWall = visibleItems.length > 8;
     if (isLargeOverviewWall && activeRtspStreams.size > 0) {
       for (const [k, st] of activeRtspStreams.entries()) {
-        try { if (st.proc) st.proc.kill(); } catch (_) {}
-        activeRtspStreams.delete(k);
+        const stDvrR = routerReachabilityCache.get(st.dvrId);
+        const isRtspOnlyDvr = Boolean(stDvrR && stDvrR.tcpOpen === false && stDvrR.rtspOpen !== false);
+        if (!isRtspOnlyDvr) {
+          try { if (st.proc) st.proc.kill(); } catch (_) {}
+          activeRtspStreams.delete(k);
+        }
       }
     }
 
@@ -1985,14 +2017,15 @@ export function createDahuaCctvManager({ db }) {
           const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
           const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
           if (rHost) {
-            const canTryRtsp = !isLargeOverviewWall && (!rCached || rCached.rtspOpen !== false);
+            const isRtspOnlyBranch = Boolean(rCached && rCached.tcpOpen === false && rCached.rtspOpen !== false);
+            const canTryRtsp = isRtspOnlyBranch || (!isLargeOverviewWall && (!rCached || rCached.rtspOpen !== false));
             const rtspStreaming = canTryRtsp
               ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
               : false;
             const cur = frameCache.get(cacheKey);
-            // Simultaneous HTTP + RTSP Dual-Start: while RTSP is locking onto the first keyframe (or in large overview walls),
-            // fire HTTP snapshot immediately so the first frame appears in <250ms!
-            if (!rtspStreaming && (!cur || nowMs - cur.at > snapshotRefreshIntervalMs) && !inflightDirect.has(cacheKey)) {
+            // Only fire HTTP snapshot if the branch router's HTTP port is not known to be closed (e.g. skip closed HTTP 8085 on Talaat)
+            const canTryHttp = !rCached || rCached.tcpOpen !== false;
+            if (canTryHttp && !rtspStreaming && (!cur || nowMs - cur.at > snapshotRefreshIntervalMs) && !inflightDirect.has(cacheKey)) {
               const p = fetchDirectSnapshot(
                 { ...dvr, host: rHost, http_port: rPort },
                 ch,
@@ -2009,11 +2042,15 @@ export function createDahuaCctvManager({ db }) {
                 })
                 .catch((err) => {
                   const msg = String((err && err.message) || '');
-                  const isNetDown = /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout|انتهت مهلة|socket hang up/i.test(msg) && !/HTTP\s*\d+/i.test(msg);
-                  if (isNetDown && rCached) {
-                    rCached.failStreak = (rCached.failStreak || 0) + 1;
-                    if (rCached.failStreak >= 4) {
-                      routerReachabilityCache.set(dvr.id, { ...rCached, ok: false, checkedAt: Date.now() });
+                  const isHttpPortClosed = /HTTP\s*0\b|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout|انتهت مهلة|socket hang up/i.test(msg);
+                  if (isHttpPortClosed) {
+                    // HTTP snapshot port (e.g. 8085 on Talaat) timed out or is closed -> immediately start RTSP 554 stream!
+                    ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router');
+                    if (rCached) {
+                      rCached.failStreak = (rCached.failStreak || 0) + 1;
+                      if (rCached.failStreak >= 2) {
+                        routerReachabilityCache.set(dvr.id, { ...rCached, tcpOpen: false, rtspOpen: true, checkedAt: Date.now() });
+                      }
                     }
                   }
                 })
