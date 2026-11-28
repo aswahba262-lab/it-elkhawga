@@ -105,7 +105,7 @@
       if (!raw) return null;
       const obj = JSON.parse(decodeURIComponent(escape(atob(raw))));
       if (obj && typeof obj.u === 'string') return obj;
-    } catch (e) {}
+    } catch (e) { }
     return null;
   }
 
@@ -117,7 +117,7 @@
       } else {
         localStorage.removeItem(SAVED_LOGIN_KEY);
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   function applyRememberedLoginFields() {
@@ -657,7 +657,7 @@
         const dtStr = b.created_at ? new Date(b.created_at).toLocaleString('ar-EG') : b.id;
         const reasonLabel = b.reason === 'auto_daily' ? 'تلقائية يومية'
           : b.reason === 'pre_restore' ? 'قبل الاستعادة'
-          : 'يدوية فورية';
+            : 'يدوية فورية';
         const badgeCls = b.reason === 'auto_daily' ? 'green' : 'violet';
         const sizeStr = formatArchiveBytes(b.total_bytes || 0);
         const restoreBtn = isSuper
@@ -672,7 +672,7 @@
           '<div>' + restoreBtn + '</div>' +
           '</div>';
       }).join('');
-    } catch (_) {}
+    } catch (_) { }
   }
 
   if ($('toggleBackupPathBtn')) {
@@ -912,7 +912,7 @@
           '<div>' + dlBtn + '</div>' +
           '</div>';
       }).join('');
-    } catch (_) {}
+    } catch (_) { }
   }
 
   if ($('erpBackupUserInput')) {
@@ -958,7 +958,7 @@
         const enabled = Boolean($('erpBackupEnabledToggle') && $('erpBackupEnabledToggle').checked);
         const mins = parseInt(($('erpBackupIntervalSelect') && $('erpBackupIntervalSelect').value) || '60', 10) || 60;
         const url = (($('erpBackupUrlInput') && $('erpBackupUrlInput').value) || 'https://elkhawaga.uk').trim();
-        await api.saveErpBackupConfig(enabled, mins, url, user, pass || null, null, null).catch(() => {});
+        await api.saveErpBackupConfig(enabled, mins, url, user, pass || null, null, null).catch(() => { });
         if ($('erpBackupPassInput')) $('erpBackupPassInput').value = '';
         if ($('erpBackupUserInput')) delete $('erpBackupUserInput').dataset.dirty;
       }
@@ -1169,7 +1169,7 @@
       } else if (manualToast) {
         toast('تعذر الوصول لمعلومات التحديث على السيرفر حالياً', 'error');
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   async function triggerAdminSelfUpdate() {
@@ -1328,7 +1328,7 @@
     if ($('dismissIosBannerBtn')) {
       $('dismissIosBannerBtn').addEventListener('click', () => {
         $('iosInstallBanner').style.display = 'none';
-        try { localStorage.setItem('itk_hide_ios_banner', '1'); } catch (_) {}
+        try { localStorage.setItem('itk_hide_ios_banner', '1'); } catch (_) { }
       });
     }
   }
@@ -1974,7 +1974,7 @@
     // إذا كان الجهاز متصلاً ولم تُسحب مواصفاته بعد، نرسل طلب السحب تلقائياً
     if (!inv.cpu_model && d.online) {
       const fn = currentInvTransport === 'relay' ? api.sendRelayCommand : api.sendDeviceCommand;
-      fn(currentInvDeviceId, 'collect_inventory', currentAdminUser, currentAdminRole).catch(() => {});
+      fn(currentInvDeviceId, 'collect_inventory', currentAdminUser, currentAdminRole).catch(() => { });
     }
   }
 
@@ -1984,13 +1984,13 @@
     let relay = lastRelayDevicesSnapshot || [];
     try {
       if (api.getDevices && !lan.length) lan = (await api.getDevices()) || [];
-    } catch (_) {}
+    } catch (_) { }
     try {
       if (api.getRelayDevices && !relay.length) {
         const r = await api.getRelayDevices();
         relay = Array.isArray(r) ? r : ((r && r.devices) || []);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const mergedMap = new Map();
     lan.forEach((d) => { if (d && d.device_id) mergedMap.set(d.device_id, Object.assign({}, d, { _src: 'LAN' })); });
@@ -2708,9 +2708,9 @@
     const pw = String(rdPass || '').trim() || 'KH2027kh';
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(pw).catch(() => {});
+        navigator.clipboard.writeText(pw).catch(() => { });
       }
-    } catch (_) {}
+    } catch (_) { }
     if ($('ipadRdTitle')) $('ipadRdTitle').textContent = '🚀 الاتصال عبر RustDesk — ' + (deviceName || cleanId);
     if ($('ipadRdIdText')) $('ipadRdIdText').textContent = cleanId;
     if ($('ipadRdPassText')) $('ipadRdPassText').textContent = pw;
@@ -3036,24 +3036,24 @@
                 created_at: d.last_seen || Date.now(),
                 online: Boolean(d.online),
               }));
-          } catch (_) {}
+          } catch (_) { }
         }
         const n = items.length || (statsObj.orders ? Number(statsObj.orders.value || 0) : 0);
         const offlinePendingCount = items.filter((it) => !it.online).length;
 
         html =
           '<div class="list-item" style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.22);margin-bottom:10px;">' +
-            '<span>إجمالي الطلبات والأوامر النشطة في الطابور</span>' +
-            '<b style="font-size:15px;color:#60a5fa;">' + n + '</b>' +
+          '<span>إجمالي الطلبات والأوامر النشطة في الطابور</span>' +
+          '<b style="font-size:15px;color:#60a5fa;">' + n + '</b>' +
           '</div>';
 
         if (items.length > 0) {
           html +=
             '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">' +
-              (offlinePendingCount > 0
-                ? '<button type="button" class="btn btn-ghost btn-sm" data-cancel-pending="offline" style="font-size:11.5px;color:#fbbf24;border-color:rgba(245,158,11,0.35);">🧹 مسح أوامر الأجهزة المغلقة (' + offlinePendingCount + ')</button>'
-                : '') +
-              '<button type="button" class="btn btn-danger btn-sm" data-cancel-pending="*" style="font-size:11.5px;">🗑 إلغاء جميع الأوامر المعلقة (' + items.length + ')</button>' +
+            (offlinePendingCount > 0
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-cancel-pending="offline" style="font-size:11.5px;color:#fbbf24;border-color:rgba(245,158,11,0.35);">🧹 مسح أوامر الأجهزة المغلقة (' + offlinePendingCount + ')</button>'
+              : '') +
+            '<button type="button" class="btn btn-danger btn-sm" data-cancel-pending="*" style="font-size:11.5px;">🗑 إلغاء جميع الأوامر المعلقة (' + items.length + ')</button>' +
             '</div>' +
             '<div style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;padding-left:2px;">' +
             items.map((it) => {
@@ -3065,19 +3065,19 @@
                   : (ageSec < 86400 ? ('منذ ' + Math.round(ageSec / 3600) + ' ساعة') : ('منذ ' + Math.round(ageSec / 86400) + ' يوم')));
               return (
                 '<div class="list-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;">' +
-                  '<div style="display:flex;flex-direction:column;gap:3px;min-width:0;">' +
-                    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
-                      '<strong style="font-size:13px;">💻 ' + esc(it.device_name || it.device_id) + '</strong>' +
-                      '<span class="badge ' + (it.online ? 'green' : 'gray') + '" style="font-size:10.5px;">' +
-                        (it.online ? '🟢 متصل (قيد التنفيذ)' : '⚪ مغلق (يُنفّذ فور الفتح)') +
-                      '</span>' +
-                    '</div>' +
-                    '<div style="font-size:12px;color:#93c5fd;font-weight:600;">' +
-                      esc(describeCommandTypeAr(it.type)) +
-                      ' <span style="color:var(--muted);font-weight:400;font-size:11px;">· ' + esc(ageTxt) + '</span>' +
-                    '</div>' +
-                  '</div>' +
-                  '<button type="button" class="btn btn-ghost btn-sm" data-cancel-pending="' + esc(it.device_id) + '" title="إلغاء هذا الأمر" style="color:#fca5a5;border-color:rgba(239,68,68,0.3);padding:3px 9px;font-size:11.5px;flex-shrink:0;">✕ إلغاء</button>' +
+                '<div style="display:flex;flex-direction:column;gap:3px;min-width:0;">' +
+                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                '<strong style="font-size:13px;">💻 ' + esc(it.device_name || it.device_id) + '</strong>' +
+                '<span class="badge ' + (it.online ? 'green' : 'gray') + '" style="font-size:10.5px;">' +
+                (it.online ? '🟢 متصل (قيد التنفيذ)' : '⚪ مغلق (يُنفّذ فور الفتح)') +
+                '</span>' +
+                '</div>' +
+                '<div style="font-size:12px;color:#93c5fd;font-weight:600;">' +
+                esc(describeCommandTypeAr(it.type)) +
+                ' <span style="color:var(--muted);font-weight:400;font-size:11px;">· ' + esc(ageTxt) + '</span>' +
+                '</div>' +
+                '</div>' +
+                '<button type="button" class="btn btn-ghost btn-sm" data-cancel-pending="' + esc(it.device_id) + '" title="إلغاء هذا الأمر" style="color:#fca5a5;border-color:rgba(239,68,68,0.3);padding:3px 9px;font-size:11.5px;flex-shrink:0;">✕ إلغاء</button>' +
                 '</div>'
               );
             }).join('') +
@@ -3422,7 +3422,7 @@
       try {
         const r = await api.updateRelayGroup(id, name, mode, allowed, blocked, ephem, nextUsb);
         if (r && r.success === false) { toast(r.error || 'فشل التحديث', 'error'); return; }
-        await api.sendGroupCommand(id, nextUsb ? 'usb_block' : 'usb_unblock', currentAdminUser, currentAdminRole).catch(() => {});
+        await api.sendGroupCommand(id, nextUsb ? 'usb_block' : 'usb_unblock', currentAdminUser, currentAdminRole).catch(() => { });
         loadGroups();
         loadDevices();
         loadRelayDevices();
@@ -4151,9 +4151,9 @@
       const thumbInner = isImg
         ? '<img src="' + esc(inlineUrl) + '" alt="' + esc(f.file_name || '') + '" loading="lazy" decoding="async">'
         : '<div class="arch-doc-placeholder">' +
-          '<div style="font-size:30px;">' + (cat === 'archives' ? '📦' : (extLabel === 'PDF' ? '📕' : '📄')) + '</div>' +
-          '<span class="mono" style="background:rgba(255,255,255,0.14);padding:2px 8px;border-radius:6px;">' + esc(extLabel) + '</span>' +
-          '</div>';
+        '<div style="font-size:30px;">' + (cat === 'archives' ? '📦' : (extLabel === 'PDF' ? '📕' : '📄')) + '</div>' +
+        '<span class="mono" style="background:rgba(255,255,255,0.14);padding:2px 8px;border-radius:6px;">' + esc(extLabel) + '</span>' +
+        '</div>';
       const recip = f.recipient_name || f.page_url || '—';
       return '<div class="arch-photo-card">' +
         '<div class="arch-photo-thumb" data-arch-preview-idx="' + idx + '" title="اضغط للمعاينة المكبّرة">' +
@@ -4445,7 +4445,7 @@
       const b = e.target.closest('[data-archive-view]');
       if (!b) return;
       archiveViewMode = b.dataset.archiveView;
-      try { localStorage.setItem('ibp_archive_view_mode', archiveViewMode); } catch (_) {}
+      try { localStorage.setItem('ibp_archive_view_mode', archiveViewMode); } catch (_) { }
       renderArchiveFiles();
     });
   }
@@ -4547,7 +4547,7 @@
       if ($('archiveDateFilter')) $('archiveDateFilter').value = 'custom';
       if ($('archiveTypeFilter')) $('archiveTypeFilter').value = jType;
       archiveViewMode = jType === 'images' ? 'gallery' : 'table';
-      try { localStorage.setItem('ibp_archive_view_mode', archiveViewMode); } catch (_) {}
+      try { localStorage.setItem('ibp_archive_view_mode', archiveViewMode); } catch (_) { }
       loadArchiveFiles(true);
       return;
     }
@@ -4873,7 +4873,7 @@
     try {
       const st = await callWaBotApi('getWaBotStatus', 'get_wa_bot_status', {});
       renderWaBotStatus(st, Boolean(forceSyncForm));
-    } catch (_) {}
+    } catch (_) { }
   }
 
   function startWaBotPoll() {
@@ -5057,7 +5057,7 @@
     if (savedLayout && Array.isArray(savedLayout.order)) {
       cctvCustomLayoutOrder = savedLayout.order;
     }
-  } catch (_) {}
+  } catch (_) { }
   let cctvDragSourceKey = '';
   let cctvHdTarget = null; // { dvrId, channel, tilesList, index, item, hdOverride }
   let cctvHdEpoch = 0;
@@ -5081,25 +5081,25 @@
 
   function destroyAllActiveTilePlayers() {
     if (cctvActiveWallMuxSession) {
-      try { if (typeof cctvActiveWallMuxSession.stop === 'function') cctvActiveWallMuxSession.stop(); } catch (_) {}
+      try { if (typeof cctvActiveWallMuxSession.stop === 'function') cctvActiveWallMuxSession.stop(); } catch (_) { }
       cctvActiveWallMuxSession = null;
     }
     for (const p of cctvActiveTilePlayers.values()) {
-      try { if (p && typeof p.stop === 'function') p.stop(); } catch (_) {}
+      try { if (p && typeof p.stop === 'function') p.stop(); } catch (_) { }
     }
     cctvActiveTilePlayers.clear();
   }
 
   function destroyHdActivePlayer() {
     if (cctvHdActivePlayer) {
-      try { if (typeof cctvHdActivePlayer.stop === 'function') cctvHdActivePlayer.stop(); } catch (_) {}
+      try { if (typeof cctvHdActivePlayer.stop === 'function') cctvHdActivePlayer.stop(); } catch (_) { }
       cctvHdActivePlayer = null;
     }
     const vid = $('cctvHdVideo');
     if (vid) {
-      try { vid.pause(); } catch (_) {}
-      try { vid.srcObject = null; } catch (_) {}
-      try { vid.removeAttribute('src'); vid.load(); } catch (_) {}
+      try { vid.pause(); } catch (_) { }
+      try { vid.srcObject = null; } catch (_) { }
+      try { vid.removeAttribute('src'); vid.load(); } catch (_) { }
       vid.style.display = 'none';
     }
   }
@@ -5116,7 +5116,7 @@
         const ctx = c.getContext('2d');
         ctx.drawImage(videoEl, 0, 0, c.width, c.height);
         return c.toDataURL('image/jpeg', 0.94);
-      } catch (_) {}
+      } catch (_) { }
     }
     if (imgFallbackEl && imgFallbackEl.dataset && imgFallbackEl.dataset.lastSrc) {
       return imgFallbackEl.dataset.lastSrc;
@@ -5687,16 +5687,16 @@
         const dotClr = skipped ? '#64748b' : '#10b981';
         chRows.push(
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding:4px 7px;border-radius:7px;background:var(--surface-2);border:1px solid rgba(148,163,184,0.14);font-size:11.5px;' + (skipped ? 'opacity:0.55;' : '') + '">' +
-            '<div data-tree-cam-open="' + esc(d.id) + ':' + ch + '" style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;cursor:pointer;" title="اضغط لفتح وتكبير الكاميرا HD">' +
-              '<span style="width:7px;height:7px;border-radius:50%;background:' + dotClr + ';flex-shrink:0;"></span>' +
-              '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;">' + esc(lbl) + '</span>' +
-              (hasMic ? '<span title="مزوّدة بمايكروفون" style="color:#34d399;font-size:10.5px;">🎙️</span>' : '') +
-              (skipped ? '<span style="font-size:10px;color:#f59e0b;">(بلا صورة)</span>' : '') +
-            '</div>' +
-            '<div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-tree-cam-tag="' + esc(d.id) + ':' + ch + '" style="padding:1px 5px;font-size:10px;" title="تسمية أو تصنيف الكاميرا (كاشير / مدخل / مخزن)">🏷️</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-tree-cam-fav="' + esc(d.id) + ':' + ch + '" style="padding:1px 5px;font-size:10.5px;color:' + (fav ? '#fbbf24' : '#94a3b8') + ';" title="تثبيت في المفضلة VIP">' + (fav ? '⭐' : '☆') + '</button>' +
-            '</div>' +
+          '<div data-tree-cam-open="' + esc(d.id) + ':' + ch + '" style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;cursor:pointer;" title="اضغط لفتح وتكبير الكاميرا HD">' +
+          '<span style="width:7px;height:7px;border-radius:50%;background:' + dotClr + ';flex-shrink:0;"></span>' +
+          '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;">' + esc(lbl) + '</span>' +
+          (hasMic ? '<span title="مزوّدة بمايكروفون" style="color:#34d399;font-size:10.5px;">🎙️</span>' : '') +
+          (skipped ? '<span style="font-size:10px;color:#f59e0b;">(بلا صورة)</span>' : '') +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-tree-cam-tag="' + esc(d.id) + ':' + ch + '" style="padding:1px 5px;font-size:10px;" title="تسمية أو تصنيف الكاميرا (كاشير / مدخل / مخزن)">🏷️</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-tree-cam-fav="' + esc(d.id) + ':' + ch + '" style="padding:1px 5px;font-size:10.5px;color:' + (fav ? '#fbbf24' : '#94a3b8') + ';" title="تثبيت في المفضلة VIP">' + (fav ? '⭐' : '☆') + '</button>' +
+          '</div>' +
           '</div>'
         );
       }
@@ -5709,17 +5709,17 @@
 
       htmlParts.push(
         '<div style="border-radius:9px;border:' + bdr + ';background:' + bg + ';overflow:hidden;">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding:7px 9px;cursor:pointer;">' +
-            '<div data-tree-branch="' + esc(d.id) + '" style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;" title="اضغط لفتح/طي كاميرات الفرع">' +
-              '<span style="font-size:11px;color:#38bdf8;width:12px;">' + (isExpanded ? '▾' : '▸') + '</span>' +
-              '<strong style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🏢 ' + esc(d.name) + '</strong>' +
-              '<span class="badge ' + (activeChCount > 0 ? 'green' : 'gray') + '" style="font-size:10px;padding:1px 6px;">' + activeChCount + '/' + totalCh + '</span>' +
-            '</div>' +
-            '<button type="button" class="btn ' + (isSelectedBranch ? 'btn-primary' : 'btn-ghost') + ' btn-sm" data-tree-watch="' + esc(d.id) + '" style="padding:2px 7px;font-size:10.5px;font-weight:800;" title="عرض كاميرات هذا الفرع فقط على الشاشة">👁 عرض</button>' +
-          '</div>' +
-          (isExpanded
-            ? ('<div style="display:flex;flex-direction:column;gap:4px;padding:5px 7px 7px;border-top:1px solid rgba(148,163,184,0.12);background:var(--surface-1);">' + chRows.join('') + '</div>')
-            : '') +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding:7px 9px;cursor:pointer;">' +
+        '<div data-tree-branch="' + esc(d.id) + '" style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;" title="اضغط لفتح/طي كاميرات الفرع">' +
+        '<span style="font-size:11px;color:#38bdf8;width:12px;">' + (isExpanded ? '▾' : '▸') + '</span>' +
+        '<strong style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🏢 ' + esc(d.name) + '</strong>' +
+        '<span class="badge ' + (activeChCount > 0 ? 'green' : 'gray') + '" style="font-size:10px;padding:1px 6px;">' + activeChCount + '/' + totalCh + '</span>' +
+        '</div>' +
+        '<button type="button" class="btn ' + (isSelectedBranch ? 'btn-primary' : 'btn-ghost') + ' btn-sm" data-tree-watch="' + esc(d.id) + '" style="padding:2px 7px;font-size:10.5px;font-weight:800;" title="عرض كاميرات هذا الفرع فقط على الشاشة">👁 عرض</button>' +
+        '</div>' +
+        (isExpanded
+          ? ('<div style="display:flex;flex-direction:column;gap:4px;padding:5px 7px 7px;border-top:1px solid rgba(148,163,184,0.12);background:var(--surface-1);">' + chRows.join('') + '</div>')
+          : '') +
         '</div>'
       );
     });
@@ -5760,33 +5760,33 @@
       const micCount = Array.isArray(d.audio_channels) ? d.audio_channels.length : 0;
       return (
         '<tr style="border-bottom:1px solid var(--border);font-size:12.5px;">' +
-          '<td style="padding:8px 10px;font-weight:800;">🏢 ' + esc(d.name) + '</td>' +
-          '<td style="padding:8px 10px;" class="mono" dir="ltr">' + modeLbl + '</td>' +
-          '<td style="padding:8px 10px;"><span class="badge green">' + activeCh + ' نشطة</span>' + (skippedCh > 0 ? (' <span class="badge amber">' + skippedCh + ' بلا صورة</span>') : '') + ' <span class="hint">من ' + totalCh + '</span></td>' +
-          '<td style="padding:8px 10px;">' + (micCount > 0 ? ('<span class="badge blue">🎙️ ' + micCount + ' بصوت</span>') : '<span class="hint">—</span>') + '</td>' +
-          '<td style="padding:8px 10px;">' + hddBadge + '</td>' +
-          '<td style="padding:8px 10px;display:flex;gap:5px;flex-wrap:wrap;">' +
-            '<button type="button" class="btn btn-primary btn-sm" data-tree-watch="' + esc(d.id) + '" style="padding:2px 8px;font-size:11px;">👁 عرض الفرع</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pullnames="' + esc(d.id) + '" style="padding:2px 8px;font-size:11px;">🏷️ سحب الأسماء</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-edit="' + esc(d.id) + '" style="padding:2px 8px;font-size:11px;">✏ إعدادات</button>' +
-          '</td>' +
+        '<td style="padding:8px 10px;font-weight:800;">🏢 ' + esc(d.name) + '</td>' +
+        '<td style="padding:8px 10px;" class="mono" dir="ltr">' + modeLbl + '</td>' +
+        '<td style="padding:8px 10px;"><span class="badge green">' + activeCh + ' نشطة</span>' + (skippedCh > 0 ? (' <span class="badge amber">' + skippedCh + ' بلا صورة</span>') : '') + ' <span class="hint">من ' + totalCh + '</span></td>' +
+        '<td style="padding:8px 10px;">' + (micCount > 0 ? ('<span class="badge blue">🎙️ ' + micCount + ' بصوت</span>') : '<span class="hint">—</span>') + '</td>' +
+        '<td style="padding:8px 10px;">' + hddBadge + '</td>' +
+        '<td style="padding:8px 10px;display:flex;gap:5px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-primary btn-sm" data-tree-watch="' + esc(d.id) + '" style="padding:2px 8px;font-size:11px;">👁 عرض الفرع</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pullnames="' + esc(d.id) + '" style="padding:2px 8px;font-size:11px;">🏷️ سحب الأسماء</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-edit="' + esc(d.id) + '" style="padding:2px 8px;font-size:11px;">✏ إعدادات</button>' +
+        '</td>' +
         '</tr>'
       );
     }).join('');
 
     body.innerHTML =
       '<table style="width:100%;border-collapse:collapse;text-align:right;">' +
-        '<thead>' +
-          '<tr style="border-bottom:2px solid var(--border);font-size:12px;color:var(--muted);">' +
-            '<th style="padding:7px 10px;">الفرع / المخزن</th>' +
-            '<th style="padding:7px 10px;">اتصال الراوتر / الشبكة</th>' +
-            '<th style="padding:7px 10px;">الكاميرات النشطة</th>' +
-            '<th style="padding:7px 10px;">الصوت</th>' +
-            '<th style="padding:7px 10px;">حالة هارد التسجيل (HDD)</th>' +
-            '<th style="padding:7px 10px;">إجراءات سريعة</th>' +
-          '</tr>' +
-        '</thead>' +
-        '<tbody>' + rowsHtml + '</tbody>' +
+      '<thead>' +
+      '<tr style="border-bottom:2px solid var(--border);font-size:12px;color:var(--muted);">' +
+      '<th style="padding:7px 10px;">الفرع / المخزن</th>' +
+      '<th style="padding:7px 10px;">اتصال الراوتر / الشبكة</th>' +
+      '<th style="padding:7px 10px;">الكاميرات النشطة</th>' +
+      '<th style="padding:7px 10px;">الصوت</th>' +
+      '<th style="padding:7px 10px;">حالة هارد التسجيل (HDD)</th>' +
+      '<th style="padding:7px 10px;">إجراءات سريعة</th>' +
+      '</tr>' +
+      '</thead>' +
+      '<tbody>' + rowsHtml + '</tbody>' +
       '</table>';
   }
 
@@ -5841,7 +5841,7 @@
     stopCctvAutoTour();
     stopCctvAudio(true);
     closeCctvHdModal();
-    callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => {});
+    callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => { });
   }
 
   function hasChannelAudio(dvr, channel) {
@@ -5869,7 +5869,7 @@
       cctvAudioGain.connect(cctvAudioCtx.destination);
     }
     if (cctvAudioCtx.state === 'suspended') {
-      cctvAudioCtx.resume().catch(() => {});
+      cctvAudioCtx.resume().catch(() => { });
     }
     // Unlock iPadOS / iOS Safari audio output inside user gesture
     try {
@@ -5878,7 +5878,7 @@
       sNode.buffer = silent;
       sNode.connect(cctvAudioGain);
       sNode.start(0);
-    } catch (_) {}
+    } catch (_) { }
     return cctvAudioCtx;
   }
 
@@ -5962,7 +5962,7 @@
         src.connect(cctvAudioGain);
         src.start(cctvAudioNextTime, warmupOffset, playDur);
         cctvAudioNextTime += playDur;
-      } catch (_) {}
+      } catch (_) { }
       return;
     }
 
@@ -6065,14 +6065,14 @@
         cctvAudioGain = cctvAudioCtx.createGain();
         cctvAudioGain.gain.value = cctvAudioVolume;
         cctvAudioGain.connect(cctvAudioCtx.destination);
-      } catch (_) {}
+      } catch (_) { }
     }
     syncCctvAudioButtonsUi();
     if (notifyBackend && prev) {
       callCctvApi('cctvAction', 'cctv_action', {
         action: 'stop_audio',
         payload: { dvr_id: prev.dvrId },
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 
@@ -6096,7 +6096,7 @@
       callCctvApi('cctvAction', 'cctv_action', {
         action: 'stop_audio',
         payload: { dvr_id: cctvAudioTarget.dvrId },
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     cctvAudioEpoch += 1;
@@ -6207,9 +6207,9 @@
       if (skippedKeys.size > 0) {
         badges.push(
           '<button type="button" class="badge amber" data-cctv-recheck-skipped="1" ' +
-            'style="cursor:pointer;border:1px solid rgba(245,158,11,0.45);display:inline-flex;align-items:center;gap:5px;" ' +
-            'title="الكاميرات المتخطاة حالياً: ' + esc(skippedNames.join(' ، ')) + ' — اضغط لإعادة فحصها فوراً">' +
-            '🙈 تم تخطي ' + skippedKeys.size + ' كاميرا بلا صورة (تعود تلقائياً فور عملها · 🔄 فحص الآن)' +
+          'style="cursor:pointer;border:1px solid rgba(245,158,11,0.45);display:inline-flex;align-items:center;gap:5px;" ' +
+          'title="الكاميرات المتخطاة حالياً: ' + esc(skippedNames.join(' ، ')) + ' — اضغط لإعادة فحصها فوراً">' +
+          '🙈 تم تخطي ' + skippedKeys.size + ' كاميرا بلا صورة (تعود تلقائياً فور عملها · 🔄 فحص الآن)' +
           '</button>'
         );
       }
@@ -6236,14 +6236,14 @@
     const isAll = cctvSelectedBranch === 'all';
     pills.push(
       '<button type="button" class="btn ' + (isAll ? 'btn-primary' : 'btn-ghost') + ' btn-sm" data-cctv-branch-pill="all" style="height:31px;padding:3px 11px;font-size:12px;font-weight:800;border-radius:8px;">' +
-        '🌐 كل الفروع <span class="badge ' + (isAll ? 'blue' : 'gray') + '" style="margin-right:4px;font-size:10.5px;padding:1px 6px;">' + totalActiveAll + '</span>' +
+      '🌐 كل الفروع <span class="badge ' + (isAll ? 'blue' : 'gray') + '" style="margin-right:4px;font-size:10.5px;padding:1px 6px;">' + totalActiveAll + '</span>' +
       '</button>'
     );
     if (favCount > 0 || cctvSelectedBranch === 'vip') {
       const isVip = cctvSelectedBranch === 'vip';
       pills.push(
         '<button type="button" class="btn ' + (isVip ? 'btn-primary' : 'btn-ghost') + ' btn-sm" data-cctv-branch-pill="vip" style="height:31px;padding:3px 10px;font-size:12px;font-weight:800;border-radius:8px;">' +
-          '⭐ المفضلة (' + favCount + ')' +
+        '⭐ المفضلة (' + favCount + ')' +
         '</button>'
       );
     }
@@ -6256,7 +6256,7 @@
       }
       pills.push(
         '<button type="button" class="btn ' + (isSel ? 'btn-primary' : 'btn-ghost') + ' btn-sm" data-cctv-branch-pill="' + esc(d.id) + '" style="height:31px;padding:3px 11px;font-size:12px;font-weight:800;border-radius:8px;">' +
-          '🏢 ' + esc(d.name) + ' <span class="badge ' + (activeCnt > 0 ? 'green' : 'gray') + '" style="margin-right:4px;font-size:10px;padding:1px 5px;">' + activeCnt + '</span>' +
+        '🏢 ' + esc(d.name) + ' <span class="badge ' + (activeCnt > 0 ? 'green' : 'gray') + '" style="margin-right:4px;font-size:10px;padding:1px 5px;">' + activeCnt + '</span>' +
         '</button>'
       );
     });
@@ -6314,20 +6314,20 @@
       const hiddenCnt = Array.isArray(d.hidden_channels) ? d.hidden_channels.length : 0;
       return (
         '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 13px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);">' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-            '<strong style="font-size:13.5px;">🏢 ' + esc(d.name) + '</strong>' +
-            modeBadge +
-            '<span class="mono" dir="ltr" style="font-size:12px;color:var(--muted);">' + esc(d.host) + ':' + (d.http_port || 80) + '</span>' +
-            '<span class="badge gray">' + (d.channels_count || 8) + ' كاميرات' + (hiddenCnt ? (' · ' + hiddenCnt + ' مخفية') : '') + '</span>' +
-            (d.allowed_admins ? '<span class="badge amber">👥 مخصّص لـ: ' + esc(d.allowed_admins) + '</span>' : '') +
-          '</div>' +
-          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-watch="' + esc(d.id) + '">👁 عرض</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pullnames="' + esc(d.id) + '" title="سحب أسماء الكاميرات من داخل الـ DVR">🏷️ سحب الأسماء</button>' +
-            (hiddenCnt ? '<button type="button" class="btn btn-ghost btn-sm" data-cctv-unhideall="' + esc(d.id) + '">👁 إظهار المخفي</button>' : '') +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-edit="' + esc(d.id) + '">✏ تعديل</button>' +
-            '<button type="button" class="btn btn-danger btn-sm" data-cctv-del="' + esc(d.id) + '">🗑 حذف</button>' +
-          '</div>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+        '<strong style="font-size:13.5px;">🏢 ' + esc(d.name) + '</strong>' +
+        modeBadge +
+        '<span class="mono" dir="ltr" style="font-size:12px;color:var(--muted);">' + esc(d.host) + ':' + (d.http_port || 80) + '</span>' +
+        '<span class="badge gray">' + (d.channels_count || 8) + ' كاميرات' + (hiddenCnt ? (' · ' + hiddenCnt + ' مخفية') : '') + '</span>' +
+        (d.allowed_admins ? '<span class="badge amber">👥 مخصّص لـ: ' + esc(d.allowed_admins) + '</span>' : '') +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-watch="' + esc(d.id) + '">👁 عرض</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pullnames="' + esc(d.id) + '" title="سحب أسماء الكاميرات من داخل الـ DVR">🏷️ سحب الأسماء</button>' +
+        (hiddenCnt ? '<button type="button" class="btn btn-ghost btn-sm" data-cctv-unhideall="' + esc(d.id) + '">👁 إظهار المخفي</button>' : '') +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-edit="' + esc(d.id) + '">✏ تعديل</button>' +
+        '<button type="button" class="btn btn-danger btn-sm" data-cctv-del="' + esc(d.id) + '">🗑 حذف</button>' +
+        '</div>' +
         '</div>'
       );
     }).join('') + '</div>';
@@ -6398,20 +6398,20 @@
         telemetryTimer = null;
       }
       if (abortCtrl) {
-        try { abortCtrl.abort(); } catch (_) {}
+        try { abortCtrl.abort(); } catch (_) { }
         abortCtrl = null;
       }
       if (pc) {
-        try { pc.close(); } catch (_) {}
+        try { pc.close(); } catch (_) { }
         pc = null;
       }
       if (videoEl) {
-        try { videoEl.pause(); } catch (_) {}
-        try { videoEl.srcObject = null; } catch (_) {}
-        try { videoEl.removeAttribute('src'); } catch (_) {}
+        try { videoEl.pause(); } catch (_) { }
+        try { videoEl.srcObject = null; } catch (_) { }
+        try { videoEl.removeAttribute('src'); } catch (_) { }
       }
       if (msUrl) {
-        try { URL.revokeObjectURL(msUrl); } catch (_) {}
+        try { URL.revokeObjectURL(msUrl); } catch (_) { }
         msUrl = '';
       }
       mediaSource = null;
@@ -6456,12 +6456,12 @@
           const gentleCatchupThreshold = cctvBufferMode === 'smooth3s' ? 3.8 : 2.2;
           const steadyTargetLag = cctvBufferMode === 'smooth3s' ? 2.5 : 1.1;
           if (lagSec > hardJumpThreshold) {
-            try { videoEl.currentTime = Math.max(0, bufEnd - steadyTargetLag); } catch (_) {}
-            try { if (videoEl.playbackRate !== 1.0) videoEl.playbackRate = 1.0; } catch (_) {}
+            try { videoEl.currentTime = Math.max(0, bufEnd - steadyTargetLag); } catch (_) { }
+            try { if (videoEl.playbackRate !== 1.0) videoEl.playbackRate = 1.0; } catch (_) { }
           } else if (lagSec > gentleCatchupThreshold) {
-            try { if (videoEl.playbackRate !== 1.04) videoEl.playbackRate = 1.04; } catch (_) {}
+            try { if (videoEl.playbackRate !== 1.04) videoEl.playbackRate = 1.04; } catch (_) { }
           } else if (lagSec <= steadyTargetLag && videoEl.playbackRate !== 1.0) {
-            try { videoEl.playbackRate = 1.0; } catch (_) {}
+            try { videoEl.playbackRate = 1.0; } catch (_) { }
           }
         }
 
@@ -6528,7 +6528,7 @@
           if (cancelled || !videoEl) return;
           const stream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
           videoEl.srcObject = stream;
-          videoEl.play().catch(() => {});
+          videoEl.play().catch(() => { });
           resolve(true);
         };
         pc.oniceconnectionstatechange = () => {
@@ -6603,7 +6603,7 @@
 
       const fetchTimer = setTimeout(() => {
         if (abortCtrl) {
-          try { abortCtrl.abort(); } catch (_) {}
+          try { abortCtrl.abort(); } catch (_) { }
         }
       }, 9500);
 
@@ -6639,7 +6639,7 @@
           detectedCodec.includes('H.265') ||
           detectedCodec.includes('HEVC'))
       ) {
-        try { abortCtrl.abort(); } catch (_) {}
+        try { abortCtrl.abort(); } catch (_) { }
         return tryFmp4MseStream('h264');
       }
 
@@ -6691,7 +6691,7 @@
             if (videoEl && videoEl.currentTime > 4 && !sourceBuffer.updating) {
               sourceBuffer.remove(0, videoEl.currentTime - 2);
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       };
 
@@ -6699,7 +6699,7 @@
         appending = false;
         if (!startedPlayback && videoEl && videoEl.readyState >= 2) {
           startedPlayback = true;
-          videoEl.play().catch(() => {});
+          videoEl.play().catch(() => { });
           markVideoPlaying(
             remuxMode === 'copy' ? 'MSE 0-Copy' : 'MSE H.264',
             detectedCodec
@@ -6720,14 +6720,14 @@
               return;
             }
           }
-        } catch (_) {}
+        } catch (_) { }
         pumpSourceBuffer();
       });
 
       videoEl.addEventListener('loadeddata', () => {
         if (!startedPlayback) {
           startedPlayback = true;
-          videoEl.play().catch(() => {});
+          videoEl.play().catch(() => { });
           markVideoPlaying(
             remuxMode === 'copy' ? 'MSE 0-Copy' : 'MSE H.264',
             detectedCodec
@@ -6887,16 +6887,16 @@
       cctvActiveTilePlayers.set(tileKey, {
         stop: () => {
           if (st.fallbackPlayer && typeof st.fallbackPlayer.stop === 'function') {
-            try { st.fallbackPlayer.stop(); } catch (_) {}
+            try { st.fallbackPlayer.stop(); } catch (_) { }
             st.fallbackPlayer = null;
           }
           if (st.videoEl) {
-            try { st.videoEl.pause(); } catch (_) {}
-            try { st.videoEl.srcObject = null; } catch (_) {}
-            try { st.videoEl.removeAttribute('src'); } catch (_) {}
+            try { st.videoEl.pause(); } catch (_) { }
+            try { st.videoEl.srcObject = null; } catch (_) { }
+            try { st.videoEl.removeAttribute('src'); } catch (_) { }
           }
           if (st.msUrl) {
-            try { URL.revokeObjectURL(st.msUrl); } catch (_) {}
+            try { URL.revokeObjectURL(st.msUrl); } catch (_) { }
             st.msUrl = '';
           }
           st.mediaSource = null;
@@ -6935,7 +6935,7 @@
           if (st.videoEl && st.videoEl.currentTime > 4 && !st.sourceBuffer.updating) {
             st.sourceBuffer.remove(0, st.videoEl.currentTime - 2);
           }
-        } catch (__) {}
+        } catch (__) { }
       }
     };
 
@@ -6989,7 +6989,7 @@
               st.statusDotEl.style.background = '#10b981';
               st.statusDotEl.style.boxShadow = '0 0 8px #10b981';
             }
-            st.videoEl.play().catch(() => {});
+            st.videoEl.play().catch(() => { });
           };
 
           sb.addEventListener('updateend', () => {
@@ -7005,7 +7005,7 @@
                   return;
                 }
               }
-            } catch (_) {}
+            } catch (_) { }
             pumpSlot(st);
           });
 
@@ -7038,12 +7038,12 @@
           const gentleCatchup = cctvBufferMode === 'smooth3s' ? 3.8 : 2.3;
           const steadyTarget = cctvBufferMode === 'smooth3s' ? 2.5 : 1.1;
           if (lagSec > 10.0) {
-            try { st.videoEl.currentTime = Math.max(0, bufEnd - steadyTarget); } catch (_) {}
-            try { if (st.videoEl.playbackRate !== 1.0) st.videoEl.playbackRate = 1.0; } catch (_) {}
+            try { st.videoEl.currentTime = Math.max(0, bufEnd - steadyTarget); } catch (_) { }
+            try { if (st.videoEl.playbackRate !== 1.0) st.videoEl.playbackRate = 1.0; } catch (_) { }
           } else if (lagSec > gentleCatchup) {
-            try { if (st.videoEl.playbackRate !== 1.04) st.videoEl.playbackRate = 1.04; } catch (_) {}
+            try { if (st.videoEl.playbackRate !== 1.04) st.videoEl.playbackRate = 1.04; } catch (_) { }
           } else if (lagSec <= steadyTarget && st.videoEl.playbackRate !== 1.0) {
-            try { st.videoEl.playbackRate = 1.0; } catch (_) {}
+            try { st.videoEl.playbackRate = 1.0; } catch (_) { }
           }
           const latencyMs = Math.round(Math.max(0.08, lagSec) * 1000);
           if (st.fpsBadgeEl) {
@@ -7120,7 +7120,7 @@
             if (pktType === 1) {
               // META JSON
               let meta = {};
-              try { meta = JSON.parse(textDec.decode(payload)); } catch (_) {}
+              try { meta = JSON.parse(textDec.decode(payload)); } catch (_) { }
               initSlotMediaSource(st, meta);
             } else if (pktType === 2) {
               // fMP4 INIT or CHUNK
@@ -7133,7 +7133,7 @@
             } else if (pktType === 3) {
               // ERROR JSON -> if channel has no signal, auto-skip it and compact grid
               let errObj = {};
-              try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) {}
+              try { errObj = JSON.parse(textDec.decode(payload)); } catch (_) { }
               st.failed = true;
               if (errObj && errObj.code === 'no_signal' && !st.startedPlayback) {
                 if (markCctvChannelNoSignal(st.dvrId, st.channel, errObj.error || 'لا توجد صورة في هذه الكاميرا حالياً')) {
@@ -7184,7 +7184,7 @@
           telemetryTimer = null;
         }
         if (abortCtrl) {
-          try { abortCtrl.abort(); } catch (_) {}
+          try { abortCtrl.abort(); } catch (_) { }
           abortCtrl = null;
         }
       },
@@ -7229,12 +7229,12 @@
       wall.style.gridTemplateColumns = '1fr';
       wall.innerHTML =
         '<div class="card" style="text-align:center;padding:44px 24px;">' +
-          '<div style="font-size:40px;margin-bottom:10px;">🎥</div>' +
-          '<div style="font-weight:800;font-size:17px;margin-bottom:6px;">غرفة المراقبة الحية لأجهزة Dahua DVR جاهزة للتشغيل</div>' +
-          '<div class="hint" style="max-width:620px;margin:0 auto 16px;line-height:1.65;">' +
-            'أضف أجهزة الـ DVR الخاصة بالمقر الرئيسي أو الفروع والمخازن الخارجية، وتابع جميع الكاميرات في شاشة موحّدة.' +
-          '</div>' +
-          '<button type="button" class="btn btn-primary" id="cctvEmptyAddBtn">➕ إضافة أول جهاز Dahua DVR الآن</button>' +
+        '<div style="font-size:40px;margin-bottom:10px;">🎥</div>' +
+        '<div style="font-weight:800;font-size:17px;margin-bottom:6px;">غرفة المراقبة الحية لأجهزة Dahua DVR جاهزة للتشغيل</div>' +
+        '<div class="hint" style="max-width:620px;margin:0 auto 16px;line-height:1.65;">' +
+        'أضف أجهزة الـ DVR الخاصة بالمقر الرئيسي أو الفروع والمخازن الخارجية، وتابع جميع الكاميرات في شاشة موحّدة.' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" id="cctvEmptyAddBtn">➕ إضافة أول جهاز Dahua DVR الآن</button>' +
         '</div>';
       const emptyBtn = $('cctvEmptyAddBtn');
       if (emptyBtn) {
@@ -7351,28 +7351,28 @@
       const minH = cctvGridCols >= 5 ? '95px' : (cctvGridCols === 4 ? '125px' : '170px');
       return (
         '<div class="cctv-tile" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);user-select:none;contain:layout paint style;" title="اسحب وأفلت لتبديل مكان الكاميرا · عجلة الماوس: Zoom · ضغطة أو Double Click: تكبير Main Stream HD">' +
-          '<video id="' + tileId + '_vid" muted playsinline autoplay style="width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
-          '<img id="' + tileId + '_img" alt="cam" draggable="false" src="' + (hasCached ? cachedFrame.src : '') + '" data-last-src="' + (hasCached ? cachedFrame.src : '') + '" style="width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
-          '<div id="' + tileId + '_msg" style="position:absolute;inset:0;background:rgba(2,6,23,0.72);color:#94a3b8;font-size:12.5px;padding:16px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;">⚡ جاري فتح البث الحي المباشر...</div>' +
-          '<div class="cctv-tile-hud" style="position:absolute;top:0;right:0;left:0;padding:6px 10px;background:linear-gradient(180deg,rgba(2,6,23,0.9),rgba(2,6,23,0));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;transition:opacity 0.32s ease;">' +
-            '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
-              '<span id="' + tileId + '_dot" style="width:8px;height:8px;border-radius:50%;background:' + (hasCached ? '#10b981' : '#f59e0b') + ';box-shadow:0 0 8px ' + (hasCached ? '#10b981' : '#f59e0b') + ';flex-shrink:0;"></span>' +
-              '<span style="color:#f8fafc;font-weight:800;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(0,0,0,0.95);">' + esc(t.branchName) + ' · ' + esc(t.camLabel) + (hasMic ? ' <span title="كاميرا بصوت" style="color:#34d399;">🎙️</span>' : '') + '</span>' +
-            '</div>' +
-            '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0;pointer-events:auto;">' +
-              '<button type="button" id="' + tileId + '_qbadge" data-cctv-toggle-q="' + idx + '" style="padding:1px 7px;border-radius:5px;font-size:10px;font-weight:800;color:#ffffff;background:' + streamTagBg + ';border:1px solid rgba(255,255,255,0.22);cursor:pointer;" title="اضغط للتبديل الفوري بين البث الرئيسي Main HD والبث الفرعي Sub SD">' + streamTagTxt + '</button>' +
-              '<span id="' + tileId + '_fps" class="mono" style="padding:1px 6px;border-radius:5px;font-size:10px;font-weight:700;color:#38bdf8;background:rgba(2,6,23,0.75);border:1px solid rgba(56,189,248,0.28);">LIVE</span>' +
-              '<span id="' + tileId + '_time" class="mono" style="color:#e2e8f0;font-size:10.5px;text-shadow:0 1px 2px rgba(0,0,0,0.95);"></span>' +
-            '</div>' +
-          '</div>' +
-          '<div class="cctv-tile-hud" data-hud-interactive="1" style="position:absolute;bottom:6px;left:7px;display:flex;gap:4px;transition:opacity 0.32s ease;">' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-audio="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + audBg + ';color:' + audClr + ';border-color:' + audBdr + ';opacity:' + (scannedNoMic && !playingAud ? '0.52' : '1') + ';" title="' + audTitle + '">' + audTxt + '</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" id="' + tileId + '_recbtn" data-cctv-rec="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + (isRec ? 'rgba(239,68,68,0.92)' : 'rgba(15,23,42,0.82)') + ';color:' + (isRec ? '#ffffff' : '#fca5a5') + ';border-color:' + (isRec ? '#ef4444' : 'rgba(248,113,113,0.35)') + ';" title="تسجيل فيديو مباشر من هذه الكاميرا وتنزيله فوراً">' + (isRec ? '⏹ حفظ' : '🔴 REC') + '</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pip="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.3);" title="نافذة عائمة فوق البرامج (Picture-in-Picture)">⧉</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-fav="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:' + (fav ? '#fbbf24' : '#cbd5e1') + ';border-color:rgba(148,163,184,0.3);" title="تثبيت في شاشة الإدارة المفضّلة VIP">' + (fav ? '⭐' : '☆') + '</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-snap="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#f8fafc;border-color:rgba(148,163,184,0.3);" title="حفظ لقطة صورة فورية">📸</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-cctv-hd="' + idx + '" style="padding:2px 7px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.4);font-weight:800;" title="تكبير Main Stream HD كامل + تقريب Zoom + PTZ">⛶ HD</button>' +
-          '</div>' +
+        '<video id="' + tileId + '_vid" muted playsinline autoplay style="width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
+        '<img id="' + tileId + '_img" alt="cam" draggable="false" src="' + (hasCached ? cachedFrame.src : '') + '" data-last-src="' + (hasCached ? cachedFrame.src : '') + '" style="width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
+        '<div id="' + tileId + '_msg" style="position:absolute;inset:0;background:rgba(2,6,23,0.72);color:#94a3b8;font-size:12.5px;padding:16px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;">⚡ جاري فتح البث الحي المباشر...</div>' +
+        '<div class="cctv-tile-hud" style="position:absolute;top:0;right:0;left:0;padding:6px 10px;background:linear-gradient(180deg,rgba(2,6,23,0.9),rgba(2,6,23,0));display:flex;align-items:center;justify-content:space-between;gap:6px;pointer-events:none;transition:opacity 0.32s ease;">' +
+        '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
+        '<span id="' + tileId + '_dot" style="width:8px;height:8px;border-radius:50%;background:' + (hasCached ? '#10b981' : '#f59e0b') + ';box-shadow:0 0 8px ' + (hasCached ? '#10b981' : '#f59e0b') + ';flex-shrink:0;"></span>' +
+        '<span style="color:#f8fafc;font-weight:800;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(0,0,0,0.95);">' + esc(t.branchName) + ' · ' + esc(t.camLabel) + (hasMic ? ' <span title="كاميرا بصوت" style="color:#34d399;">🎙️</span>' : '') + '</span>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:5px;flex-shrink:0;pointer-events:auto;">' +
+        '<button type="button" id="' + tileId + '_qbadge" data-cctv-toggle-q="' + idx + '" style="padding:1px 7px;border-radius:5px;font-size:10px;font-weight:800;color:#ffffff;background:' + streamTagBg + ';border:1px solid rgba(255,255,255,0.22);cursor:pointer;" title="اضغط للتبديل الفوري بين البث الرئيسي Main HD والبث الفرعي Sub SD">' + streamTagTxt + '</button>' +
+        '<span id="' + tileId + '_fps" class="mono" style="padding:1px 6px;border-radius:5px;font-size:10px;font-weight:700;color:#38bdf8;background:rgba(2,6,23,0.75);border:1px solid rgba(56,189,248,0.28);">LIVE</span>' +
+        '<span id="' + tileId + '_time" class="mono" style="color:#e2e8f0;font-size:10.5px;text-shadow:0 1px 2px rgba(0,0,0,0.95);"></span>' +
+        '</div>' +
+        '</div>' +
+        '<div class="cctv-tile-hud" data-hud-interactive="1" style="position:absolute;bottom:6px;left:7px;display:flex;gap:4px;transition:opacity 0.32s ease;">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-audio="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + audBg + ';color:' + audClr + ';border-color:' + audBdr + ';opacity:' + (scannedNoMic && !playingAud ? '0.52' : '1') + ';" title="' + audTitle + '">' + audTxt + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" id="' + tileId + '_recbtn" data-cctv-rec="' + idx + '" style="padding:2px 7px;font-size:11px;font-weight:800;background:' + (isRec ? 'rgba(239,68,68,0.92)' : 'rgba(15,23,42,0.82)') + ';color:' + (isRec ? '#ffffff' : '#fca5a5') + ';border-color:' + (isRec ? '#ef4444' : 'rgba(248,113,113,0.35)') + ';" title="تسجيل فيديو مباشر من هذه الكاميرا وتنزيله فوراً">' + (isRec ? '⏹ حفظ' : '🔴 REC') + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-pip="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.3);" title="نافذة عائمة فوق البرامج (Picture-in-Picture)">⧉</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-fav="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:' + (fav ? '#fbbf24' : '#cbd5e1') + ';border-color:rgba(148,163,184,0.3);" title="تثبيت في شاشة الإدارة المفضّلة VIP">' + (fav ? '⭐' : '☆') + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-snap="' + idx + '" style="padding:2px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#f8fafc;border-color:rgba(148,163,184,0.3);" title="حفظ لقطة صورة فورية">📸</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-hd="' + idx + '" style="padding:2px 7px;font-size:11px;background:rgba(15,23,42,0.82);color:#38bdf8;border-color:rgba(56,189,248,0.4);font-weight:800;" title="تكبير Main Stream HD كامل + تقريب Zoom + PTZ">⛶ HD</button>' +
+        '</div>' +
         '</div>'
       );
     }).join('');
@@ -7405,7 +7405,7 @@
           }
           cctvDragSourceKey = tk;
           tileEl.style.opacity = '0.65';
-          try { ev.dataTransfer.setData('text/plain', tk); } catch (_) {}
+          try { ev.dataTransfer.setData('text/plain', tk); } catch (_) { }
         });
         tileEl.addEventListener('dragend', () => {
           tileEl.style.opacity = '1';
@@ -7455,7 +7455,7 @@
           if (st && st.scale > 1.01) {
             tileDrag = true;
             tileDragStart = { x: ev.clientX - st.x, y: ev.clientY - st.y };
-            try { tileEl.setPointerCapture(ev.pointerId); } catch (_) {}
+            try { tileEl.setPointerCapture(ev.pointerId); } catch (_) { }
           }
         });
         tileEl.addEventListener('pointermove', (ev) => {
@@ -7625,7 +7625,7 @@
 
       const activeRec = cctvActiveRecorders.get(tileKey);
       if (activeRec && activeRec.ctx && activeRec.canvas) {
-        try { activeRec.ctx.drawImage(imgEl, 0, 0, activeRec.canvas.width, activeRec.canvas.height); } catch (_) {}
+        try { activeRec.ctx.drawImage(imgEl, 0, 0, activeRec.canvas.width, activeRec.canvas.height); } catch (_) { }
       }
 
       const isRtsp = String(transport || '').includes('rtsp');
@@ -7760,7 +7760,7 @@
             }
           }
         });
-      } catch (_) {}
+      } catch (_) { }
 
       if (boundEpoch === cctvStreamEpoch) {
         setTimeout(tickWall, paceMs);
@@ -8077,7 +8077,7 @@
     const modal = $('cctvHdModal');
     const card = $('cctvHdModalCard');
     if (document.fullscreenElement && (document.fullscreenElement === modal || document.fullscreenElement === card)) {
-      document.exitFullscreen().catch(() => {});
+      document.exitFullscreen().catch(() => { });
     }
     if (modal) modal.classList.remove('show');
     syncCctvAudioButtonsUi();
@@ -8128,14 +8128,14 @@
     if (nextTab === 'live') {
       const pbVid = $('cctvSmartPbVideo');
       if (pbVid) {
-        try { pbVid.pause(); } catch (_) {}
+        try { pbVid.pause(); } catch (_) { }
       }
       renderCctvWall();
     } else if (nextTab === 'playback') {
       // Pause background live wall streams so 100% of DVR bandwidth goes to video playback!
       cctvStreamEpoch += 1;
       destroyAllActiveTilePlayers();
-      callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => {});
+      callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => { });
       syncCctvSmartPlaybackDropdowns();
       if (!cctvSmartPbFoundItems.length && cctvDvrs.length > 0) {
         runSmartTimelinePlaybackSearch();
@@ -8173,7 +8173,7 @@
         const skipped = isChannelSkipped(dvrObj, i);
         opts.push(
           '<option value="' + i + '">' +
-            '🎥 كاميرا ' + i + (nm ? (' · ' + esc(nm)) : '') + (skipped ? ' (بلا إشارة حالياً)' : '') +
+          '🎥 كاميرا ' + i + (nm ? (' · ' + esc(nm)) : '') + (skipped ? ' (بلا إشارة حالياً)' : '') +
           '</option>'
         );
       }
@@ -8254,10 +8254,10 @@
       const widthPct = Math.max(0.65, ((etSec - stSec) / 86400) * 100).toFixed(2);
       return (
         '<div data-smart-pb-seg-idx="' + idx + '" ' +
-          'style="position:absolute;top:3px;bottom:3px;left:' + leftPct + '%;width:' + widthPct + '%;' +
-          'background:linear-gradient(180deg,#10b981,#059669);border-radius:3px;border:1px solid rgba(167,243,208,0.45);' +
-          'box-shadow:0 0 8px rgba(16,185,129,0.35);cursor:pointer;transition:filter 0.15s;" ' +
-          'title="🟩 مقطع مسجل: ' + esc(it.start_time) + ' ⬅ ' + esc(it.end_time) + ' (اضغط للتشغيل فوراً)"></div>'
+        'style="position:absolute;top:3px;bottom:3px;left:' + leftPct + '%;width:' + widthPct + '%;' +
+        'background:linear-gradient(180deg,#10b981,#059669);border-radius:3px;border:1px solid rgba(167,243,208,0.45);' +
+        'box-shadow:0 0 8px rgba(16,185,129,0.35);cursor:pointer;transition:filter 0.15s;" ' +
+        'title="🟩 مقطع مسجل: ' + esc(it.start_time) + ' ⬅ ' + esc(it.end_time) + ' (اضغط للتشغيل فوراً)"></div>'
       );
     }).join('');
 
@@ -8343,7 +8343,7 @@
           '<div style="font-size:11.5px;color:#94a3b8;margin-top:6px;">يتم الآن تحويل كوديك الـ DVR (H.265 / DAV / RTSP) إلى MP4 قياسي ليعمل داخل المتصفح...</div>';
       }
       vid.style.display = 'none';
-      try { vid.pause(); } catch (_) {}
+      try { vid.pause(); } catch (_) { }
       vid.src = clipUrl;
       vid.load();
 
@@ -8354,7 +8354,7 @@
           badgeEl.className = 'badge green';
           badgeEl.textContent = '▶ يعمل الآن (MP4 H.264)';
         }
-        vid.play().catch(() => {});
+        vid.play().catch(() => { });
       };
 
       vid.onerror = () => {
@@ -8438,14 +8438,14 @@
               : (it.size_bytes > 0 ? ((it.size_bytes / (1024 * 1024)).toFixed(1) + ' MB') : 'تسجيل مستمر');
             return (
               '<div data-smart-pb-row="' + idx + '" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);">' +
-                '<div style="min-width:0;">' +
-                  '<div class="mono" dir="ltr" style="font-weight:800;font-size:12px;color:#e2e8f0;">🕒 ' + esc(stTimeOnly) + ' ⬅ ' + esc(etTimeOnly) + '</div>' +
-                  '<div style="font-size:10.5px;color:#34d399;margin-top:2px;">🟩 ' + esc(badgeLbl) + '</div>' +
-                '</div>' +
-                '<div style="display:flex;gap:4px;">' +
-                  '<button type="button" class="btn btn-primary btn-sm" data-smart-pb-play="' + idx + '" style="padding:3px 9px;font-size:11px;font-weight:800;">▶ تشغيل</button>' +
-                  '<button type="button" class="btn btn-ghost btn-sm" data-pb-clip="1" data-pb-dvr="' + esc(dvrId) + '" data-pb-ch="' + ch + '" data-pb-st="' + esc(it.start_time) + '" data-pb-et="' + esc(it.end_time) + '" style="padding:3px 7px;font-size:11px;" title="تحميل المقطع كملف MP4">⬇</button>' +
-                '</div>' +
+              '<div style="min-width:0;">' +
+              '<div class="mono" dir="ltr" style="font-weight:800;font-size:12px;color:#e2e8f0;">🕒 ' + esc(stTimeOnly) + ' ⬅ ' + esc(etTimeOnly) + '</div>' +
+              '<div style="font-size:10.5px;color:#34d399;margin-top:2px;">🟩 ' + esc(badgeLbl) + '</div>' +
+              '</div>' +
+              '<div style="display:flex;gap:4px;">' +
+              '<button type="button" class="btn btn-primary btn-sm" data-smart-pb-play="' + idx + '" style="padding:3px 9px;font-size:11px;font-weight:800;">▶ تشغيل</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" data-pb-clip="1" data-pb-dvr="' + esc(dvrId) + '" data-pb-ch="' + ch + '" data-pb-st="' + esc(it.start_time) + '" data-pb-et="' + esc(it.end_time) + '" style="padding:3px 7px;font-size:11px;" title="تحميل المقطع كملف MP4">⬇</button>' +
+              '</div>' +
               '</div>'
             );
           }).join('');
@@ -8509,42 +8509,42 @@
 
       rows.push(
         '<tr style="border-bottom:1px solid var(--border);font-size:12.5px;">' +
-          '<td style="padding:7px 10px;font-weight:800;white-space:nowrap;">🎥 كاميرا ' + ch + '</td>' +
-          '<td style="padding:7px 10px;">' + statusBadge + '</td>' +
-          '<td style="padding:7px 10px;min-width:230px;">' +
-            '<input type="text" class="input" data-bulk-cam-name="' + ch + '" value="' + esc(curTitle) + '" placeholder="مثال: كاشير 1 · مدخل الفرع · مخزن · IP Imou" style="height:32px;font-size:12.5px;font-weight:700;">' +
-          '</td>' +
-          '<td style="padding:7px 10px;">' +
-            '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="💰 كاشير" style="padding:2px 7px;font-size:11px;">💰 كاشير</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="🚪 مدخل الفرع" style="padding:2px 7px;font-size:11px;">🚪 مدخل</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="📦 مخزن" style="padding:2px 7px;font-size:11px;">📦 مخزن</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="🛒 صالة المبيعات" style="padding:2px 7px;font-size:11px;">🛒 صالة</button>' +
-              '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="🎥 IP Imou" style="padding:2px 7px;font-size:11px;color:#38bdf8;">🎥 IP Imou</button>' +
-            '</div>' +
-          '</td>' +
-          '<td style="padding:7px 10px;text-align:center;">' +
-            '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:11.5px;">' +
-              '<input type="checkbox" data-bulk-cam-hide="' + ch + '"' + (isHidden ? ' checked' : '') + '>' +
-              '<span>إخفاء</span>' +
-            '</label>' +
-          '</td>' +
+        '<td style="padding:7px 10px;font-weight:800;white-space:nowrap;">🎥 كاميرا ' + ch + '</td>' +
+        '<td style="padding:7px 10px;">' + statusBadge + '</td>' +
+        '<td style="padding:7px 10px;min-width:230px;">' +
+        '<input type="text" class="input" data-bulk-cam-name="' + ch + '" value="' + esc(curTitle) + '" placeholder="مثال: كاشير 1 · مدخل الفرع · مخزن · IP Imou" style="height:32px;font-size:12.5px;font-weight:700;">' +
+        '</td>' +
+        '<td style="padding:7px 10px;">' +
+        '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="💰 كاشير" style="padding:2px 7px;font-size:11px;">💰 كاشير</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="🚪 مدخل الفرع" style="padding:2px 7px;font-size:11px;">🚪 مدخل</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="📦 مخزن" style="padding:2px 7px;font-size:11px;">📦 مخزن</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="🛒 صالة المبيعات" style="padding:2px 7px;font-size:11px;">🛒 صالة</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-bulk-tag-ch="' + ch + '" data-bulk-tag-val="🎥 IP Imou" style="padding:2px 7px;font-size:11px;color:#38bdf8;">🎥 IP Imou</button>' +
+        '</div>' +
+        '</td>' +
+        '<td style="padding:7px 10px;text-align:center;">' +
+        '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:11.5px;">' +
+        '<input type="checkbox" data-bulk-cam-hide="' + ch + '"' + (isHidden ? ' checked' : '') + '>' +
+        '<span>إخفاء</span>' +
+        '</label>' +
+        '</td>' +
         '</tr>'
       );
     }
 
     wrap.innerHTML =
       '<table style="width:100%;border-collapse:collapse;text-align:right;">' +
-        '<thead>' +
-          '<tr style="border-bottom:2px solid var(--border);font-size:12px;color:var(--muted);">' +
-            '<th style="padding:7px 10px;">رقم القناة بالـ DVR</th>' +
-            '<th style="padding:7px 10px;">حالة الإشارة</th>' +
-            '<th style="padding:7px 10px;">اسم ومكان الكاميرا</th>' +
-            '<th style="padding:7px 10px;">تسمية سريعة بضغطة واحدة (تُفعل الفلاتر الذكية)</th>' +
-            '<th style="padding:7px 10px;text-align:center;">إخفاء القناة</th>' +
-          '</tr>' +
-        '</thead>' +
-        '<tbody>' + rows.join('') + '</tbody>' +
+      '<thead>' +
+      '<tr style="border-bottom:2px solid var(--border);font-size:12px;color:var(--muted);">' +
+      '<th style="padding:7px 10px;">رقم القناة بالـ DVR</th>' +
+      '<th style="padding:7px 10px;">حالة الإشارة</th>' +
+      '<th style="padding:7px 10px;">اسم ومكان الكاميرا</th>' +
+      '<th style="padding:7px 10px;">تسمية سريعة بضغطة واحدة (تُفعل الفلاتر الذكية)</th>' +
+      '<th style="padding:7px 10px;text-align:center;">إخفاء القناة</th>' +
+      '</tr>' +
+      '</thead>' +
+      '<tbody>' + rows.join('') + '</tbody>' +
       '</table>';
   }
 
@@ -8660,7 +8660,7 @@
     try {
       const rDevs = await api.getRelayDevices();
       cctvBridgeDevicesCache = Array.isArray(rDevs) ? rDevs : ((rDevs && rDevs.devices) || []);
-    } catch (_) {}
+    } catch (_) { }
     const curVal = selectedId !== undefined ? selectedId : sel.value;
     const opts = ['<option value="">— اختر جهاز الكمبيوتر الموجود في نفس الفرع / المخزن —</option>'];
     cctvBridgeDevicesCache.forEach((d) => {
@@ -8670,7 +8670,7 @@
       const dot = online ? '🟢 متصل' : '⚪ غير متصل';
       opts.push(
         '<option value="' + esc(d.device_id) + '">' +
-          dot + ' — ' + esc(name) + ' (v' + esc(ver) + (d.ip ? ' · ' + esc(d.ip) : '') + ')' +
+        dot + ' — ' + esc(name) + ' (v' + esc(ver) + (d.ip ? ' · ' + esc(d.ip) : '') + ')' +
         '</option>'
       );
     });
@@ -8790,7 +8790,7 @@
       if (reRenderWall && $('view-cameras') && $('view-cameras').classList.contains('active')) {
         renderCctvWall();
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   async function openCamerasView() {
@@ -8813,7 +8813,7 @@
               }
             }
           })
-          .catch(() => {});
+          .catch(() => { });
       }
     }
   }
@@ -9083,7 +9083,7 @@
         await callCctvApi('cctvAction', 'cctv_action', {
           action: 'save_settings',
           payload: { auto_hide_empty: val },
-        }).catch(() => {});
+        }).catch(() => { });
       });
     }
 
@@ -9455,7 +9455,7 @@
                 '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
                 res.found.map((f) =>
                   '<button type="button" class="btn btn-ghost btn-sm" data-pick-dvr-ip="' + esc(f.host) + '" data-pick-dvr-port="' + (f.http_port || 80) + '">' +
-                    '📹 <span class="mono" dir="ltr">' + esc(f.host) + ':' + (f.http_port || 80) + '</span>' +
+                  '📹 <span class="mono" dir="ltr">' + esc(f.host) + ':' + (f.http_port || 80) + '</span>' +
                   '</button>'
                 ).join('') +
                 '</div>';
@@ -9614,7 +9614,7 @@
         const spd = Number(pbSpeedBtn.getAttribute('data-pb-speed') || 1) || 1;
         const pbVid = $('cctvSmartPbVideo');
         if (pbVid) {
-          try { pbVid.playbackRate = spd; } catch (_) {}
+          try { pbVid.playbackRate = spd; } catch (_) { }
         }
         document.querySelectorAll('[data-pb-speed]').forEach((b) => {
           b.className = 'btn btn-sm ' + (b === pbSpeedBtn ? 'btn-primary' : 'btn-ghost');
@@ -9804,7 +9804,7 @@
         switchCctvMainSubTab('manage');
         if ($('cctvManagePanel')) {
           $('cctvManagePanel').style.display = 'block';
-          try { $('cctvManagePanel').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
+          try { $('cctvManagePanel').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) { }
         }
         await refreshCctvBridgeDevicesDropdown(dvr.bridge_device_id || '');
         if ($('cctvEditIdInput')) $('cctvEditIdInput').value = dvr.id;
@@ -9880,8 +9880,8 @@
         if (cctvActiveRecorders.has(tk)) {
           const recState = cctvActiveRecorders.get(tk);
           cctvActiveRecorders.delete(tk);
-          try { if (recState.timer) clearInterval(recState.timer); } catch (_) {}
-          try { if (recState.recorder && recState.recorder.state !== 'inactive') recState.recorder.stop(); } catch (_) {}
+          try { if (recState.timer) clearInterval(recState.timer); } catch (_) { }
+          try { if (recState.recorder && recState.recorder.state !== 'inactive') recState.recorder.stop(); } catch (_) { }
           recBtn.textContent = '🔴 REC';
           recBtn.style.background = 'rgba(15,23,42,0.82)';
           recBtn.style.color = '#fca5a5';
@@ -9926,7 +9926,7 @@
               } else if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
                 ctx.drawImage(imgEl, 0, 0, canvas.width, canvas.height);
               }
-            } catch (_) {}
+            } catch (_) { }
           }, 66);
           recorder.start(250);
           cctvActiveRecorders.set(tk, { canvas, ctx, recorder, chunks, timer, startedAt: Date.now(), fileName });
@@ -10274,7 +10274,7 @@
         if (isNativeTauriOrigin) {
           const dlRes = await callCctvApi('cctvAction', 'cctv_action', {
             action: 'download_clip_local',
-            payload: { dvr_id: dvrId, channel: ch, start_time: st, end_time: et },
+            payload: { dvr_id: c.dvrId, channel: Number(c.ch || 1), start_time: c.startTime, end_time: c.endTime },
           });
           if (dlRes && (dlRes.ok || dlRes.success)) {
             toast('✅ تم حفظ مقطع الفيديو في التنزيلات وفتح المجلد');
@@ -10282,7 +10282,7 @@
             toast((dlRes && dlRes.error) || 'تعذر سحب المقطع', 'error');
           }
         } else {
-          window.open(buildCctvClipUrl(dvrId, ch, st, et), '_blank');
+          window.open(buildCctvClipUrl(c.dvrId, c.ch, c.startTime, c.endTime), '_blank');
         }
       });
     }
