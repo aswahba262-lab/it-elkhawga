@@ -5081,7 +5081,7 @@
   let cctvWallFsIdleTimer = null;
 
   let cctvDirectRelayOrigin = null;
-  if (!isNativeTauriOrigin && window.location && window.location.protocol === 'http:' && window.location.port === '8787') {
+  if (typeof window !== 'undefined' && window.location && window.location.protocol === 'http:' && window.location.port === '8787') {
     const candidateRelay = 'http://' + window.location.hostname + ':8790';
     const probeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const probeTimer = setTimeout(() => { try { if (probeCtrl) probeCtrl.abort(); } catch (_) { } }, 1200);
