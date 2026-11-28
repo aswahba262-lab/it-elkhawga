@@ -5041,7 +5041,8 @@
   let cctvEngineMode = localStorage.getItem('ibp_cctv_engine_mode') || 'nextgen'; // 'nextgen' | 'webrtc' | 'mse' | 'hls' | 'legacy'
   let cctvStreamQualityMode = 'sub'; // Always start multi-camera grids in ultra-fast Sub Stream SD (enlarging any camera automatically opens in Full HD 1080p!)
   try { localStorage.setItem('ibp_cctv_quality_mode', 'sub'); } catch (_) {}
-  let cctvBufferMode = localStorage.getItem('ibp_cctv_buffer_mode') || 'realtime'; // 'realtime' (<0.4s) | 'smooth3s' (3s buffer)
+  let cctvBufferMode = 'realtime'; // Strictly real-time 1.0x speed (never delay/slow-motion playout queues!)
+  try { localStorage.setItem('ibp_cctv_buffer_mode', 'realtime'); } catch (_) {}
   let cctvAspectFitMode = localStorage.getItem('ibp_cctv_aspect_fit') || 'fill'; // 'fill' (Fill Screen 100%) | 'contain' (Fit to Screen 16:9)
   let cctvFocusedTileKey = ''; // dvrId:channel promoted to Main Stream HD when clicked in multi-cam grids
   const cctvTileStreamOverride = new Map(); // tileKey -> 'hd' | 'sd' per-camera manual override
@@ -7680,6 +7681,7 @@
           }
 
           let off = 0;
+          const latestPerSlot = new Map();
           while (off + 6 <= acc.byteLength) {
             const slotIdx = acc[off];
             const pktType = acc[off + 1];
@@ -7694,66 +7696,9 @@
               const dv = new DataView(acc.buffer, acc.byteOffset + off + 6, 9);
               const frameAt = dv.getFloat64(0, false);
               const flags = dv.getUint8(8);
-              const isHd = (flags & 1) === 1;
-              const isRtsp = (flags & 2) === 2;
               const jpgSlice = acc.slice(off + 15, off + 6 + len);
-              const tileInfo = pageTiles[slotIdx];
-              if (tileInfo) {
-                const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
-                const dom = findTileDomByKey(tileKey);
-                const byteLen = jpgSlice.byteLength;
-                const blob = new Blob([jpgSlice], { type: 'image/jpeg' });
-                let trk = cctvTileFpsTracker.get(tileKey);
-                const nowSec = Date.now();
-                if (!trk) {
-                  trk = { count: 1, bytes: byteLen, winStart: nowSec, fps: 13, kbps: Math.round((byteLen * 8) / 1000) };
-                  cctvTileFpsTracker.set(tileKey, trk);
-                } else {
-                  trk.count += 1;
-                  trk.bytes += byteLen;
-                  const elapsed = nowSec - trk.winStart;
-                  if (elapsed >= 1000) {
-                    trk.fps = Math.min(25, Math.max(1, Math.round((trk.count * 1000) / elapsed)));
-                    trk.kbps = Math.max(32, Math.round((trk.bytes * 8) / elapsed));
-                    trk.count = 0;
-                    trk.bytes = 0;
-                    trk.winStart = nowSec;
-                  }
-                }
-                cctvFrameVault.set(tileKey, {
-                  blob,
-                  at: frameAt || nowSec,
-                  transport: isRtsp ? 'rtsp_router' : 'router',
-                  hd: isHd,
-                  fps: trk.fps,
-                  kbps: trk.kbps,
-                });
-                if (cctvFrameVault.size > 64) {
-                  const oldestK = cctvFrameVault.keys().next().value;
-                  cctvFrameVault.delete(oldestK);
-                }
-                if (dom && dom.imgEl && !document.hidden) {
-                  paintBlobToImgAsync(dom.imgEl, blob, () => {
-                    if (dom.msgEl) dom.msgEl.style.display = 'none';
-                    if (dom.dotEl) {
-                      dom.dotEl.style.background = '#10b981';
-                      dom.dotEl.style.boxShadow = '0 0 7px #10b981';
-                    }
-                    if (dom.fpsEl) dom.fpsEl.textContent = trk.fps + ' FPS';
-                    if (dom.qEl) {
-                      dom.qEl.textContent = isHd ? 'HD ⚡' : 'SD';
-                      dom.qEl.style.background = isHd ? 'linear-gradient(135deg,#059669,#10b981)' : 'rgba(15,23,42,0.86)';
-                    }
-                    if (dom.timeEl) {
-                      dom.timeEl.textContent = new Date(Number(frameAt || nowSec)).toLocaleTimeString('en-GB', { hour12: false });
-                    }
-                    const activeRec = cctvActiveRecorders.get(tileKey);
-                    if (activeRec && activeRec.ctx && activeRec.canvas) {
-                      try { activeRec.ctx.drawImage(dom.imgEl, 0, 0, activeRec.canvas.width, activeRec.canvas.height); } catch (_) { }
-                    }
-                  });
-                }
-              }
+              // Keep ONLY the newest frame per camera in this TCP read chunk so coalesced frames NEVER play in slow motion!
+              latestPerSlot.set(slotIdx, { frameAt, flags, jpgSlice });
             } else if (pktType === 3 && slotIdx < pageTiles.length) {
               const tileInfo = pageTiles[slotIdx];
               let stObj = {};
@@ -7782,6 +7727,69 @@
               }
             }
             off += 6 + len;
+          }
+
+          if (latestPerSlot.size > 0) {
+            for (const [slotIdx, fr] of latestPerSlot.entries()) {
+              const tileInfo = pageTiles[slotIdx];
+              if (!tileInfo) continue;
+              const isHd = (fr.flags & 1) === 1;
+              const isRtsp = (fr.flags & 2) === 2;
+              const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
+              const dom = findTileDomByKey(tileKey);
+              const byteLen = fr.jpgSlice.byteLength;
+              const blob = new Blob([fr.jpgSlice], { type: 'image/jpeg' });
+              let trk = cctvTileFpsTracker.get(tileKey);
+              const nowSec = Date.now();
+              if (!trk) {
+                trk = { count: 1, bytes: byteLen, winStart: nowSec, fps: 15, kbps: Math.round((byteLen * 8) / 1000) };
+                cctvTileFpsTracker.set(tileKey, trk);
+              } else {
+                trk.count += 1;
+                trk.bytes += byteLen;
+                const elapsed = nowSec - trk.winStart;
+                if (elapsed >= 1000) {
+                  trk.fps = Math.min(25, Math.max(1, Math.round((trk.count * 1000) / elapsed)));
+                  trk.kbps = Math.max(32, Math.round((trk.bytes * 8) / elapsed));
+                  trk.count = 0;
+                  trk.bytes = 0;
+                  trk.winStart = nowSec;
+                }
+              }
+              cctvFrameVault.set(tileKey, {
+                blob,
+                at: fr.frameAt || nowSec,
+                transport: isRtsp ? 'rtsp_router' : 'router',
+                hd: isHd,
+                fps: trk.fps,
+                kbps: trk.kbps,
+              });
+              if (cctvFrameVault.size > 64) {
+                const oldestK = cctvFrameVault.keys().next().value;
+                cctvFrameVault.delete(oldestK);
+              }
+              if (dom && dom.imgEl && !document.hidden) {
+                paintBlobToImgAsync(dom.imgEl, blob, () => {
+                  if (dom.msgEl) dom.msgEl.style.display = 'none';
+                  if (dom.dotEl) {
+                    dom.dotEl.style.background = '#10b981';
+                    dom.dotEl.style.boxShadow = '0 0 7px #10b981';
+                  }
+                  if (dom.fpsEl) dom.fpsEl.textContent = trk.fps + ' FPS';
+                  if (dom.qEl) {
+                    dom.qEl.textContent = isHd ? 'HD ⚡' : 'SD';
+                    dom.qEl.style.background = isHd ? 'linear-gradient(135deg,#059669,#10b981)' : 'rgba(15,23,42,0.86)';
+                  }
+                  if (dom.timeEl) {
+                    dom.timeEl.textContent = new Date(Number(fr.frameAt || nowSec)).toLocaleTimeString('en-GB', { hour12: false });
+                  }
+                  const activeRec = cctvActiveRecorders.get(tileKey);
+                  if (activeRec && activeRec.ctx && activeRec.canvas) {
+                    try { activeRec.ctx.drawImage(dom.imgEl, 0, 0, activeRec.canvas.width, activeRec.canvas.height); } catch (_) { }
+                  }
+                });
+              }
+            }
           }
 
           if (off > 0) {
@@ -8329,6 +8337,7 @@
             acc = merged;
           }
           let off = 0;
+          let newestHdFrame = null;
           while (off + 6 <= acc.byteLength) {
             const pktType = acc[off + 1];
             const len =
@@ -8341,34 +8350,37 @@
               const dv = new DataView(acc.buffer, acc.byteOffset + off + 6, 9);
               const frameAt = dv.getFloat64(0, false);
               const flags = dv.getUint8(8);
-              const isHdFrame = (flags & 1) === 1;
-              const isRtsp = (flags & 2) === 2;
               const jpgSlice = acc.slice(off + 15, off + 6 + len);
-              const blob = new Blob([jpgSlice], { type: 'image/jpeg' });
-              hdFrameCounter += 1;
-              const nowT = Date.now();
-              if (nowT - hdFpsWinStart >= 1000) {
-                hdMeasuredFps = Math.min(25, Math.max(1, Math.round((hdFrameCounter * 1000) / (nowT - hdFpsWinStart))));
-                hdFrameCounter = 0;
-                hdFpsWinStart = nowT;
-              }
-              cctvFrameVault.set(tileKey, {
-                blob,
-                at: frameAt || nowT,
-                transport: isRtsp ? 'rtsp_router' : 'router',
-                hd: isHdFrame,
-                fps: hdMeasuredFps,
-              });
-              paintBlobToImgAsync(img, blob, () => {
-                if (vid) vid.style.display = 'none';
-                if (empty) empty.style.display = 'none';
-                if (badge) {
-                  badge.className = 'badge green';
-                  badge.textContent = (isHdFrame ? '● LIVE HD ⚡ ' : '● LIVE ') + hdMeasuredFps + ' FPS · ' + new Date(Number(frameAt || nowT)).toLocaleTimeString('en-GB', { hour12: false });
-                }
-              });
+              newestHdFrame = { frameAt, flags, jpgSlice };
             }
             off += 6 + len;
+          }
+          if (newestHdFrame) {
+            const isHdFrame = (newestHdFrame.flags & 1) === 1;
+            const isRtsp = (newestHdFrame.flags & 2) === 2;
+            const blob = new Blob([newestHdFrame.jpgSlice], { type: 'image/jpeg' });
+            hdFrameCounter += 1;
+            const nowT = Date.now();
+            if (nowT - hdFpsWinStart >= 1000) {
+              hdMeasuredFps = Math.min(25, Math.max(1, Math.round((hdFrameCounter * 1000) / (nowT - hdFpsWinStart))));
+              hdFrameCounter = 0;
+              hdFpsWinStart = nowT;
+            }
+            cctvFrameVault.set(tileKey, {
+              blob,
+              at: newestHdFrame.frameAt || nowT,
+              transport: isRtsp ? 'rtsp_router' : 'router',
+              hd: isHdFrame,
+              fps: hdMeasuredFps,
+            });
+            paintBlobToImgAsync(img, blob, () => {
+              if (vid) vid.style.display = 'none';
+              if (empty) empty.style.display = 'none';
+              if (badge) {
+                badge.className = 'badge green';
+                badge.textContent = (isHdFrame ? '● LIVE HD ⚡ ' : '● LIVE ') + hdMeasuredFps + ' FPS · ' + new Date(Number(newestHdFrame.frameAt || nowT)).toLocaleTimeString('en-GB', { hour12: false });
+              }
+            });
           }
           if (off > 0) {
             acc = off === acc.byteLength ? new Uint8Array(0) : acc.slice(off);

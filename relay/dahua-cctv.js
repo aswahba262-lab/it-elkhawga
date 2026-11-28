@@ -1039,18 +1039,21 @@ export function createDahuaCctvManager({ db }) {
 
     const userEnc = encodeURIComponent(String(dvr.username || 'admin'));
     const passEnc = encodeURIComponent(String(dvr.password || ''));
-    // Over branch VDSL routers, only request Main Stream (subtype=0) when viewing <= 4 cameras or enlarged Theater Mode (allowMainSubtype=true).
-    // In 9/16/25 multi-camera grids, pull crisp scaled Sub Stream (subtype=1) so branch upload links stay fast and never saturate!
-    const useMainSub = Boolean(hd && allowMainSubtype && !rtspMainStreamFallbackChannels.has(tileKey));
+    // Live ffprobe benchmark proved branch VDSL upload links (e.g. Maadi 0.45x speed, Doki/Nozha timeout) bottleneck on subtype=0 Main Stream,
+    // causing 0.45x slow-motion over TCP RTSP! Only use subtype=0 on local LAN ('direct'); over 'router' VDSL always use 1.0x real-time subtype=1
+    // with high-sharpness bicubic+unsharp scaling in HD mode!
+    const useMainSub = Boolean(hd && allowMainSubtype && transportTag === 'direct' && !rtspMainStreamFallbackChannels.has(tileKey));
     const sub = useMainSub ? 0 : 1;
     const customRtspPath = dvr.rtsp_path ? String(dvr.rtsp_path).trim() : '';
     const rtspUrl = customRtspPath
       ? `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}${customRtspPath.startsWith('/') ? '' : '/'}${customRtspPath}`
       : `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}/cam/realmonitor?channel=${ch}&subtype=${sub}`;
-    // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen
+    // CRITICAL: Never put `fps=...` filter here! Dahua RTSP streams have non-monotonic DTS / mismatched tbr headers (e.g. 50 tbr / 90k tbn),
+    // which causes FFmpeg's `fps` filter to stretch timestamps and make people walk in slow motion!
+    // Using `-vsync 0` outputs every real camera frame at exact 1.0x real-world wallclock speed with zero filter buffering!
     const vf = hd
-      ? (allowMainSubtype ? 'fps=15,scale=1280:720:flags=fast_bilinear' : 'fps=14,scale=854:480:flags=fast_bilinear')
-      : 'fps=13,scale=640:360:flags=fast_bilinear';
+      ? (useMainSub ? 'scale=1280:720:flags=fast_bilinear' : 'scale=960:540:flags=bicubic,unsharp=3:3:0.55:3:3:0.0')
+      : 'scale=640:360:flags=fast_bilinear';
     const qv = hd ? '3' : '5';
 
     const state = {
@@ -1086,15 +1089,16 @@ export function createDahuaCctvManager({ db }) {
           [
             '-hide_banner',
             '-loglevel', 'error',
-            '-fflags', 'nobuffer+discardcorrupt',
+            '-fflags', '+nobuffer+discardcorrupt',
             '-flags', 'low_delay',
             '-flags2', '-showall',
-            '-probesize', '160000',
-            '-analyzeduration', '600000',
+            '-probesize', '128000',
+            '-analyzeduration', '400000',
             '-rtsp_transport', 'tcp',
             '-timeout', '5000000',
             '-i', rtspUrl,
             '-an',
+            '-vsync', '0',
             '-threads', '1',
             '-vf', vf,
             '-f', 'image2pipe',
@@ -1148,6 +1152,10 @@ export function createDahuaCctvManager({ db }) {
           const jpg = Buffer.from(carry.subarray(soi, eoi + 2));
           carry = carry.subarray(eoi + 2);
           const ts = Date.now();
+          // Drop excess frames in real-time (never buffer!) if camera emits >16fps in SD or >22fps in HD, keeping 1.0x natural motion speed!
+          if (state.frameCount > 0 && (ts - state.lastFrameAt < (hd ? 42 : 58))) {
+            continue;
+          }
           // During the first 2.2s, require >= 5,600B so pre-IDR gray HEVC frames (~3KB) are discarded; afterwards allow >= 3,000B for dark night scenes.
           const minValidBytes = (state.frameCount === 0 && (ts - state.startedAt < 2200)) ? 5600 : 3000;
           if (jpg.length >= minValidBytes) {
@@ -4562,12 +4570,15 @@ export function createDahuaCctvManager({ db }) {
 
     const writeJpegFramePacket = (slotIdx, jpgBuf, frameAt, isHd, transport) => {
       if (closed || !jpgBuf || jpgBuf.length < 256) return;
+      // Real-time Zero-Lag Backpressure Guard: if the client HTTP/proxy socket has >96KB queued in flight,
+      // drop intermediate frames rather than queueing old frames in TCP memory (prevents slow-motion lag over Wi-Fi/Tailscale!).
+      const queuedBytes = (res.writableLength || 0) + ((res.socket && res.socket.writableLength) || 0);
+      if (queuedBytes > 96 * 1024) return;
       const metaAndJpg = Buffer.allocUnsafe(9 + jpgBuf.length);
       metaAndJpg.writeDoubleBE(Number(frameAt || Date.now()), 0);
       const isRtsp = String(transport || '').includes('rtsp') ? 2 : 0;
       metaAndJpg[8] = (isHd ? 1 : 0) | isRtsp;
       jpgBuf.copy(metaAndJpg, 9);
-      // Every JPEG is ~12KB-65KB (>8KB), so it flushes immediately through any chunked proxy!
       writePacket(slotIdx, 4, metaAndJpg, jpgBuf.length < 8192);
     };
 
