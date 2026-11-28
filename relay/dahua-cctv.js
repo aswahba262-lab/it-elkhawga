@@ -430,6 +430,13 @@ export function createDahuaCctvManager({ db }) {
     } catch (_) {}
   }
   seedDeterministicDvrChannelStates();
+
+  // Dynamic H.265 / HEVC Stream Registry:
+  // When any DVR channel (e.g. Maadi XVR, or H.265 Main Stream channels on Talaat / October / Helwan / Nozha)
+  // emits an H.265 (`hvcC` / `hev1`) init segment in go2rtc, we automatically register its stream name here
+  // and switch ONLY that specific stream in go2rtc.yaml to `ffmpeg:rtsp://...#video=h264`, while all H.264
+  // channels remain 0% CPU native 1-connection RTSP!
+  const confirmedH265Go2RtcStreams = new Set();
   // Deduplicate concurrent identical direct & bridge fetches
   const inflightDirect = new Map();
   const inflightBridge = new Map();
@@ -3744,17 +3751,18 @@ export function createDahuaCctvManager({ db }) {
 
       for (const dvr of rows) {
         const totalCh = Math.max(1, Math.min(64, Number(dvr.channels_count || 8) || 8));
-        // Only Maadi XVR uses H.265 on sub/main streams; all other DVRs (Doki, October, Nozha, Talaat, Helwan) output native H.264!
-        // Using a single native RTSP source for H.264 DVRs guarantees go2rtc NEVER opens a second ffmpeg connection to the DVR!
-        const isH265Dvr = /maadi|معادي/i.test(String(dvr.name || ''));
+        // Maadi XVR uses H.265 on all streams; other DVRs (Talaat, October, Helwan, Nozha) have H.264 Sub Streams
+        // and H.265 on certain Main Stream (HD) channels, which are dynamically added to confirmedH265Go2RtcStreams.
+        const isAlwaysH265Dvr = /maadi|معادي/i.test(String(dvr.name || ''));
         for (let ch = 1; ch <= totalCh; ch++) {
           for (const hd of [false, true]) {
             const rtspUrl = buildDvrRtspUrl(dvr, ch, hd);
             if (!rtspUrl) continue;
             const sName = buildGo2RtcStreamName(dvr.id, ch, hd);
             const escapedUrl = rtspUrl.replace(/"/g, '\\"');
+            const needsH264Transcode = isAlwaysH265Dvr || confirmedH265Go2RtcStreams.has(sName);
             yamlLines.push(`  ${sName}:`);
-            if (isH265Dvr) {
+            if (needsH264Transcode) {
               yamlLines.push(`    - "ffmpeg:${escapedUrl}#video=h264"`);
             } else {
               yamlLines.push(`    - "${escapedUrl}"`);
@@ -3777,7 +3785,11 @@ export function createDahuaCctvManager({ db }) {
       }
 
       if (!go2RtcProc || go2RtcProc.killed || go2RtcProc.exitCode !== null) {
-        // Check if an external go2rtc instance is already listening on 127.0.0.1:1984; if config changed, restart it
+        if (configChanged) {
+          try {
+            spawnSync('taskkill.exe', ['/F', '/IM', 'go2rtc.exe'], { windowsHide: true, timeout: 2500 });
+          } catch (_) {}
+        }
         go2RtcProc = spawn(GO2RTC_EXE, ['-config', GO2RTC_CFG], {
           cwd: GO2RTC_DIR,
           windowsHide: true,
@@ -4064,8 +4076,33 @@ export function createDahuaCctvManager({ db }) {
                   channelFailCounts.delete(tileKey);
                   verifiedWorkingChannels.add(tileKey);
                   const initEnd = moov.end;
-                  hub.initBuf = Buffer.from(carry.subarray(0, initEnd));
-                  const det = detectFmp4CodecMime(hub.initBuf);
+                  const candInitBuf = Buffer.from(carry.subarray(0, initEnd));
+                  const det = detectFmp4CodecMime(candInitBuf);
+                  // If go2rtc emitted an H.265 / HEVC (`hev1`) stream that Chromium MSE cannot decode natively,
+                  // immediately register this stream in confirmedH265Go2RtcStreams, reload go2rtc with `#video=h264` for it,
+                  // and transparently reconnect this hub so the browser receives pure H.264 (`avc1`)!
+                  if (det.codecMime.includes('hev1') || det.codecMime.includes('hvc1') || det.videoCodec.includes('H.265')) {
+                    if (!confirmedH265Go2RtcStreams.has(streamName)) {
+                      confirmedH265Go2RtcStreams.add(streamName);
+                      writeCctvLog(
+                        'INFO',
+                        'GO2RTC_H265_AUTO_TRANSCODE',
+                        `تحويل تلقائي لقناة H.265 إلى H.264 متوافق مع المتصفح: فرع=${hub.dvrName} كاميرا=${ch} (${hd ? 'Main HD' : 'Sub SD'})`,
+                        `h265_upgrade_${streamName}`,
+                        10000
+                      );
+                      syncAndEnsureGo2RtcGateway(true);
+                    }
+                    try { if (gReq) gReq.destroy(); } catch (_) {}
+                    carry = Buffer.alloc(0);
+                    setTimeout(() => {
+                      if (!closed && activeFmp4Hubs.get(hubKey) === hub) {
+                        launchGo2RtcStream();
+                      }
+                    }, 550);
+                    return;
+                  }
+                  hub.initBuf = candInitBuf;
                   hub.codecMime = det.codecMime;
                   hub.videoCodec = `${det.videoCodec} go2rtc`;
                   hub.firstFrameMs = Date.now() - hub.startedAt;

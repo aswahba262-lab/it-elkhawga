@@ -5039,7 +5039,7 @@
   let cctvDetectedChannelNames = null;
   let cctvBridgeDevicesCache = [];
   let cctvEngineMode = localStorage.getItem('ibp_cctv_engine_mode') || 'nextgen'; // 'nextgen' | 'webrtc' | 'mse' | 'hls' | 'legacy'
-  let cctvStreamQualityMode = localStorage.getItem('ibp_cctv_quality_mode') || 'auto'; // 'auto' | 'main' | 'sub'
+  let cctvStreamQualityMode = localStorage.getItem('ibp_cctv_quality_mode') === 'main' ? 'main' : 'sub'; // 'sub' (default smooth grid) | 'main'
   let cctvBufferMode = localStorage.getItem('ibp_cctv_buffer_mode') || 'realtime'; // 'realtime' (<0.4s) | 'smooth3s' (3s buffer)
   let cctvAspectFitMode = localStorage.getItem('ibp_cctv_aspect_fit') || 'fill'; // 'fill' (Fill Screen 100%) | 'contain' (Fit to Screen 16:9)
   let cctvFocusedTileKey = ''; // dvrId:channel promoted to Main Stream HD when clicked in multi-cam grids
@@ -5077,6 +5077,11 @@
       return 'http://127.0.0.1:8790';
     }
     return '';
+  }
+
+  function buildCctvTileDomId(dvrId, channel) {
+    const safeDvr = String(dvrId || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    return 'cctvTile_' + safeDvr + '_' + Number(channel || 1);
   }
 
   function destroyAllActiveTilePlayers() {
@@ -5376,27 +5381,6 @@
     renderCctvHealthBar();
     renderCctvBranchPillsBar();
     renderCctvVmsTreeSidebar();
-    if (cctvNoSignalRelayoutTimer) clearTimeout(cctvNoSignalRelayoutTimer);
-    cctvNoSignalRelayoutTimer = setTimeout(() => {
-      cctvNoSignalRelayoutTimer = null;
-      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
-      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
-      if (camOpen && !hdOpen) renderCctvWall();
-    }, 750);
-    renderCctvBranchPillsBar();
-    renderCctvVmsTreeSidebar();
-
-    // Debounce a single clean grid compaction (750ms after the last empty channel is detected)
-    // so the grid never stays with empty holes and pulls the next active cameras smoothly!
-    if (cctvNoSignalRelayoutTimer) clearTimeout(cctvNoSignalRelayoutTimer);
-    cctvNoSignalRelayoutTimer = setTimeout(() => {
-      cctvNoSignalRelayoutTimer = null;
-      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
-      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
-      if (camOpen && !hdOpen) {
-        renderCctvWall();
-      }
-    }, 750);
     return true;
   }
 
@@ -6870,13 +6854,14 @@
 
     pageTiles.forEach((tileInfo, idx) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
+      const tileId = buildCctvTileDomId(tileInfo.dvrId, tileInfo.channel);
       const wantHd = Boolean(shouldUseHdFn(tileKey));
-      const vidEl = $('cctvTile_' + idx + '_vid');
-      const imgEl = $('cctvTile_' + idx + '_img');
-      const msgEl = $('cctvTile_' + idx + '_msg');
-      const dotEl = $('cctvTile_' + idx + '_dot');
-      const fpsEl = $('cctvTile_' + idx + '_fps');
-      const timeEl = $('cctvTile_' + idx + '_time');
+      const vidEl = $(tileId + '_vid');
+      const imgEl = $(tileId + '_img');
+      const msgEl = $(tileId + '_msg');
+      const dotEl = $(tileId + '_dot');
+      const fpsEl = $(tileId + '_fps');
+      const timeEl = $(tileId + '_time');
 
       const cached = cctvFrameVault.get(tileKey);
       if (cached && cached.src && imgEl) {
@@ -7366,7 +7351,7 @@
     const fitCss = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
 
     wall.innerHTML = pageTiles.map((t, idx) => {
-      const tileId = 'cctvTile_' + idx;
+      const tileId = buildCctvTileDomId(t.dvrId, t.channel);
       const tileKey = t.dvrId + ':' + t.channel;
       const isTileHd = shouldUseHdForTile(tileKey);
       const isFocused = cctvFocusedTileKey === tileKey && pageTiles.length > 1;
@@ -7421,9 +7406,10 @@
     }).join('');
 
     pageTiles.forEach((tileInfo, idx) => {
-      const tileEl = $('cctvTile_' + idx);
-      const vidEl = $('cctvTile_' + idx + '_vid');
-      const imgEl = $('cctvTile_' + idx + '_img');
+      const tileId = buildCctvTileDomId(tileInfo.dvrId, tileInfo.channel);
+      const tileEl = $(tileId);
+      const vidEl = $(tileId + '_vid');
+      const imgEl = $(tileId + '_img');
       if (tileEl) {
         const tk = tileInfo.dvrId + ':' + tileInfo.channel;
         let tileDrag = false;
@@ -7525,6 +7511,45 @@
 
     if (!cctvLivePlaying) return;
 
+    // Instant first-frame snapshot prefetch (<0.25s) bound strictly by unique tileId so tiles show an immediate image while go2rtc connects
+    (async () => {
+      try {
+        const res = await callCctvApi('cctvAction', 'cctv_action', {
+          action: 'poll_wall_frames',
+          payload: {
+            items: pageTiles.map((t) => ({
+              dvr_id: t.dvrId,
+              channel: t.channel,
+              hd: false,
+              buffered: false,
+              since_at: 0,
+              since_seq: 0,
+            })),
+          },
+        });
+        if (myEpoch !== cctvStreamEpoch || !res || !res.frames) return;
+        pageTiles.forEach((t) => {
+          const tk = t.dvrId + ':' + t.channel;
+          const tileId = buildCctvTileDomId(t.dvrId, t.channel);
+          const f = res.frames[tk];
+          const vidEl = $(tileId + '_vid');
+          const imgEl = $(tileId + '_img');
+          const msgEl = $(tileId + '_msg');
+          const dotEl = $(tileId + '_dot');
+          if (!f || !f.ok || !f.image) return;
+          const dUrl = 'data:' + (f.mime || 'image/jpeg') + ';base64,' + f.image;
+          cctvFrameVault.set(tk, { src: dUrl, at: f.at || Date.now(), transport: 'go2rtc', hd: Boolean(f.hd), fps: 20 });
+          if (imgEl && (!vidEl || vidEl.style.display === 'none' || vidEl.readyState < 2)) {
+            imgEl.src = dUrl;
+            imgEl.dataset.lastSrc = dUrl;
+            imgEl.style.display = 'block';
+            if (msgEl) msgEl.style.display = 'none';
+            if (dotEl) dotEl.style.background = '#10b981';
+          }
+        });
+      } catch (_) {}
+    })();
+
     // True Modern Cinema Hardware <video> Streaming Player (Powered by go2rtc v1.9.15):
     // - Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16, 5x5=25): Single-Socket Multiplexed HTML5 <video> fMP4/MSE (`startMultiplexedWallMseSession`)
     //   streams real 16-25 FPS H.264 video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
@@ -7539,13 +7564,14 @@
 
     pageTiles.forEach((tileInfo, idx) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
+      const tileId = buildCctvTileDomId(tileInfo.dvrId, tileInfo.channel);
       const wantHd = shouldUseHdForTile(tileKey);
-      const vidEl = $('cctvTile_' + idx + '_vid');
-      const imgEl = $('cctvTile_' + idx + '_img');
-      const msgEl = $('cctvTile_' + idx + '_msg');
-      const dotEl = $('cctvTile_' + idx + '_dot');
-      const fpsEl = $('cctvTile_' + idx + '_fps');
-      const timeEl = $('cctvTile_' + idx + '_time');
+      const vidEl = $(tileId + '_vid');
+      const imgEl = $(tileId + '_img');
+      const msgEl = $(tileId + '_msg');
+      const dotEl = $(tileId + '_dot');
+      const fpsEl = $(tileId + '_fps');
+      const timeEl = $(tileId + '_time');
       if (!vidEl) return;
 
       const player = startNextGenVideoStreamSession({
@@ -7678,7 +7704,8 @@
             if (!isRtsp || q.frames.length >= 16 || (Date.now() - q.createdAt >= 2800)) {
               q.ready = true;
             } else {
-              const fpsEl = $('cctvTile_' + idx + '_fps');
+              const dom = findTileDomByKey(tileKey);
+              const fpsEl = dom && dom.fpsEl;
               const pct = Math.min(99, Math.round((q.frames.length / 16) * 100));
               if (fpsEl) fpsEl.textContent = '🌊 بفرنج ' + pct + '%';
               return;
@@ -7908,6 +7935,17 @@
       }
     }
     modal.classList.add('show');
+    const isFsNow = Boolean(document.fullscreenElement);
+    modal.style.display = 'flex';
+    modal.style.height = isFsNow ? 'calc(100vh - 12px)' : 'calc(100vh - 108px)';
+    if ($('cctvSubTabLive')) $('cctvSubTabLive').style.display = 'none';
+    if ($('cctvSubTabPlayback')) $('cctvSubTabPlayback').style.display = 'none';
+    if ($('cctvSubTabManage')) $('cctvSubTabManage').style.display = 'none';
+    if ($('cctvStudioTabsCard')) $('cctvStudioTabsCard').style.display = 'none';
+    try {
+      const mainContainer = document.querySelector('.main');
+      if (mainContainer) mainContainer.scrollTop = 0;
+    } catch (_) {}
     syncCctvAudioButtonsUi();
     setCctvHdHudVisible(true);
     wakeCctvHdHud();
@@ -8101,10 +8139,17 @@
     if (document.fullscreenElement && (document.fullscreenElement === modal || document.fullscreenElement === card)) {
       document.exitFullscreen().catch(() => { });
     }
-    if (modal) modal.classList.remove('show');
+    if (modal) {
+      modal.classList.remove('show');
+      modal.style.display = 'none';
+    }
+    if ($('cctvStudioTabsCard')) $('cctvStudioTabsCard').style.display = '';
+    if ($('cctvSubTabLive')) $('cctvSubTabLive').style.display = cctvActiveSubTab === 'live' ? 'flex' : 'none';
+    if ($('cctvSubTabPlayback')) $('cctvSubTabPlayback').style.display = cctvActiveSubTab === 'playback' ? 'flex' : 'none';
+    if ($('cctvSubTabManage')) $('cctvSubTabManage').style.display = cctvActiveSubTab === 'manage' ? 'flex' : 'none';
     syncCctvAudioButtonsUi();
     // Resume multi-camera wall streams when closing the enlarged camera modal
-    if (wasOpen && $('view-cameras') && $('view-cameras').classList.contains('active')) {
+    if (wasOpen && $('view-cameras') && $('view-cameras').classList.contains('active') && cctvActiveSubTab === 'live') {
       renderCctvWall();
     }
   }
@@ -8137,6 +8182,14 @@
   function switchCctvMainSubTab(tabName) {
     const nextTab = (tabName === 'playback' || tabName === 'manage') ? tabName : 'live';
     cctvActiveSubTab = nextTab;
+    if ($('cctvHdModal') && $('cctvHdModal').classList.contains('show')) {
+      cctvHdEpoch += 1;
+      cctvHdTarget = null;
+      destroyHdActivePlayer();
+      $('cctvHdModal').classList.remove('show');
+      $('cctvHdModal').style.display = 'none';
+      if ($('cctvStudioTabsCard')) $('cctvStudioTabsCard').style.display = '';
+    }
 
     document.querySelectorAll('[data-cctv-subtab]').forEach((btn) => {
       const t = btn.getAttribute('data-cctv-subtab');
@@ -9090,8 +9143,13 @@
       } else {
         wakeCctvWallFsHud();
       }
+      const hdModal = $('cctvHdModal');
+      const isHdOpen = Boolean(hdModal && hdModal.classList.contains('show'));
+      if (isHdOpen && hdModal) {
+        hdModal.style.height = isFs ? 'calc(100vh - 12px)' : 'calc(100vh - 108px)';
+      }
       wakeCctvHdHud();
-      if ($('view-cameras') && $('view-cameras').classList.contains('active')) {
+      if (!isHdOpen && $('view-cameras') && $('view-cameras').classList.contains('active')) {
         renderCctvWall();
       }
     });
@@ -9894,10 +9952,11 @@
         e.stopPropagation();
         const tileIdx = Number(recBtn.getAttribute('data-cctv-rec') || 0);
         const computed = getVisibleCctvTiles();
-        const tile = (computed.pageTiles || [])[tileIdx];
-        const vidEl = $('cctvTile_' + tileIdx + '_vid');
-        const imgEl = $('cctvTile_' + tileIdx + '_img');
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
         if (!tile) return;
+        const tDomId = buildCctvTileDomId(tile.dvrId, tile.channel);
+        const vidEl = $(tDomId + '_vid');
+        const imgEl = $(tDomId + '_img');
         const tk = tile.dvrId + ':' + tile.channel;
         if (cctvActiveRecorders.has(tk)) {
           const recState = cctvActiveRecorders.get(tk);
@@ -9966,7 +10025,10 @@
       if (pipBtn) {
         e.stopPropagation();
         const tileIdx = Number(pipBtn.getAttribute('data-cctv-pip') || 0);
-        const vidEl = $('cctvTile_' + tileIdx + '_vid');
+        const computed = getVisibleCctvTiles();
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
+        const tDomId = tile ? buildCctvTileDomId(tile.dvrId, tile.channel) : ('cctvTile_' + tileIdx);
+        const vidEl = $(tDomId + '_vid');
         if (!vidEl || vidEl.style.display === 'none' || vidEl.readyState < 2) {
           toast('انتظر اتصال البث المباشر للكاميرا لتفعيل نافذة PiP العائمة', 'error');
           return;
@@ -10023,10 +10085,11 @@
       if (snapBtn) {
         e.stopPropagation();
         const tileIdx = Number(snapBtn.getAttribute('data-cctv-snap') || 0);
-        const vidEl = $('cctvTile_' + tileIdx + '_vid');
-        const imgEl = $('cctvTile_' + tileIdx + '_img');
         const computed = getVisibleCctvTiles();
         const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
+        const tDomId = tile ? buildCctvTileDomId(tile.dvrId, tile.channel) : ('cctvTile_' + tileIdx);
+        const vidEl = $(tDomId + '_vid');
+        const imgEl = $(tDomId + '_img');
         const fname = 'Dahua_' + ((tile && tile.branchName) || 'Cam') + '_CH' + ((tile && tile.channel) || 1) + '_' + Date.now() + '.jpg';
         const snapUrl = captureVideoElementDataUrl(vidEl, imgEl);
         await downloadCctvSnapshotUrl(snapUrl, fname);
