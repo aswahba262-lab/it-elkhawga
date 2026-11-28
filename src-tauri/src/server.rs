@@ -4118,7 +4118,7 @@ fn handle_admin(mut req: Request, registry: &Arc<Mutex<Registry>>, url: &str, me
         let now = now_ms();
         let online = reg.devices.values().filter(|d| now.saturating_sub(d.last_seen) < ONLINE_WINDOW_MS).count() as u64;
         let pending = reg.pending.len() as u64;
-        let pending_items: Vec<Value> = reg
+        let pending_items: Vec<serde_json::Value> = reg
             .pending
             .iter()
             .map(|(did, cmd)| {

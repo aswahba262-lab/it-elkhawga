@@ -5039,7 +5039,8 @@
   let cctvDetectedChannelNames = null;
   let cctvBridgeDevicesCache = [];
   let cctvEngineMode = localStorage.getItem('ibp_cctv_engine_mode') || 'nextgen'; // 'nextgen' | 'webrtc' | 'mse' | 'hls' | 'legacy'
-  let cctvStreamQualityMode = localStorage.getItem('ibp_cctv_quality_mode') === 'main' ? 'main' : 'sub'; // 'sub' (default smooth grid) | 'main'
+  let cctvStreamQualityMode = 'sub'; // Always start multi-camera grids in ultra-fast Sub Stream SD (enlarging any camera automatically opens in Full HD 1080p!)
+  try { localStorage.setItem('ibp_cctv_quality_mode', 'sub'); } catch (_) {}
   let cctvBufferMode = localStorage.getItem('ibp_cctv_buffer_mode') || 'realtime'; // 'realtime' (<0.4s) | 'smooth3s' (3s buffer)
   let cctvAspectFitMode = localStorage.getItem('ibp_cctv_aspect_fit') || 'fill'; // 'fill' (Fill Screen 100%) | 'contain' (Fit to Screen 16:9)
   let cctvFocusedTileKey = ''; // dvrId:channel promoted to Main Stream HD when clicked in multi-cam grids
@@ -8078,7 +8079,7 @@
           if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady && modal.classList.contains('show')) {
             openCctvHdModal(tilesList, safeIdx, false);
           }
-        }, 5500);
+        }, 9000);
       }
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
