@@ -5320,6 +5320,62 @@
   let cctvAutoSkipRerenderTimer = null;
   let cctvSignalMonitorTimer = null;
   let cctvSignalProbeBusy = false;
+  let cctvProbeCanvas = null;
+  let cctvProbeCtx = null;
+
+  // Checks if a <video> or <img> frame is a 100% flat digital black "NO VIDEO" blank generator output
+  // by sampling the center 50% of the frame (avoiding top/bottom Dahua OSD timestamps/titles).
+  function isFlatDigitalBlackFrame(mediaEl) {
+    try {
+      if (!mediaEl) return false;
+      const w = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+      const h = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+      if (w < 32 || h < 32) return false;
+      if (!cctvProbeCanvas) {
+        cctvProbeCanvas = document.createElement('canvas');
+        cctvProbeCanvas.width = 24;
+        cctvProbeCanvas.height = 18;
+        cctvProbeCtx = cctvProbeCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (!cctvProbeCtx) return false;
+      // Draw only the center 50% region (x: 25%..75%, y: 25%..75%) into 24x18
+      cctvProbeCtx.drawImage(mediaEl, Math.round(w * 0.25), Math.round(h * 0.25), Math.round(w * 0.5), Math.round(h * 0.5), 0, 0, 24, 18);
+      const data = cctvProbeCtx.getImageData(0, 0, 24, 18).data;
+      let minL = 255;
+      let maxL = 0;
+      let sumL = 0;
+      const count = 24 * 18;
+      for (let i = 0; i < data.length; i += 4) {
+        const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        if (luma < minL) minL = luma;
+        if (luma > maxL) maxL = luma;
+        sumL += luma;
+      }
+      const avgL = sumL / count;
+      const rangeL = maxL - minL;
+      // A real camera sensor (even in darkness) has sensor grain/contrast; a DVR "NO VIDEO" generator is flat digital black
+      return avgL < 16 && rangeL <= 4;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function checkBase64ImageHasSignal(b64Str, mime) {
+    if (!b64Str || b64Str.length < 400) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const img = new Image();
+      const tm = setTimeout(() => resolve(true), 1500);
+      img.onload = () => {
+        clearTimeout(tm);
+        resolve(!isFlatDigitalBlackFrame(img));
+      };
+      img.onerror = () => {
+        clearTimeout(tm);
+        resolve(false);
+      };
+      img.src = 'data:' + (mime || 'image/jpeg') + ';base64,' + b64Str;
+    });
+  }
 
   function scheduleCctvAutoSkipRerender() {
     if (cctvAutoSkipRerenderTimer) clearTimeout(cctvAutoSkipRerenderTimer);
@@ -5406,11 +5462,15 @@
       let changed = false;
       const restoredLabels = [];
 
-      // 1. Restore channels whose video signal returned
+      // 1. Restore channels whose video signal returned (and verify the frame is not a flat digital black "NO VIDEO" screen)
       if (Array.isArray(res.restored) && res.restored.length > 0) {
         for (const r of res.restored) {
           const dvrId = String(r.dvr_id || '');
           const ch = Number(r.channel || 0);
+          if (r.image) {
+            const hasRealPicture = await checkBase64ImageHasSignal(r.image, r.mime);
+            if (!hasRealPicture) continue;
+          }
           const key = dvrId + ':' + ch;
           const prevInfo = cctvAutoSkippedChannels.get(key);
           const dvr = cctvDvrs.find((d) => d.id === dvrId);
@@ -6731,6 +6791,20 @@
               st.statusDotEl.style.boxShadow = '0 0 8px #10b981';
             }
             st.videoEl.play().catch(() => {});
+            // Check 1.4s after playback starts if this channel is outputting a flat digital black "NO VIDEO" screen
+            if (cctvSettings.auto_hide_empty !== false) {
+              setTimeout(() => {
+                if (cancelled || !st.startedPlayback || !st.videoEl) return;
+                if (isFlatDigitalBlackFrame(st.videoEl)) {
+                  setTimeout(() => {
+                    if (cancelled || !st.startedPlayback || !st.videoEl) return;
+                    if (isFlatDigitalBlackFrame(st.videoEl)) {
+                      markCctvChannelNoSignal(st.dvrId, st.channel, 'لا توجد صورة في الكاميرا (No Video Signal)');
+                    }
+                  }, 1400);
+                }
+              }, 1400);
+            }
           };
 
           sb.addEventListener('updateend', () => {

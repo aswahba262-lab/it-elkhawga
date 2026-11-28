@@ -4082,44 +4082,9 @@ export function createDahuaCctvManager({ db }) {
   }
 
   async function probeChannelsSignal({ skipped = [] } = {}) {
-    const dvrs = db.prepare('SELECT * FROM cctv_dvrs WHERE enabled=1').all();
-    const videoLossMap = new Map(); // `${dvrId}:${ch}` -> true
     const videoLossList = [];
 
-    // 1. Fast query of Dahua Hardware VideoLoss indexes per DVR (2.5s timeout, non-blocking)
-    await Promise.all(
-      dvrs.map(async (dvr) => {
-        try {
-          resolveActiveBridgeDevice(dvr);
-          const resp = await executeDvrCgi(
-            dvr,
-            '/cgi-bin/eventManager.cgi?action=getEventIndexes&code=VideoLoss',
-            { timeoutMs: 2600 }
-          );
-          if (resp && resp.statusCode === 200 && resp.body) {
-            const txt = resp.body.toString('utf8');
-            const totalCh = Math.max(1, Number(dvr.channels_count || 8));
-            for (const ln of txt.split(/\r?\n/)) {
-              const m = ln.match(/channels\[\d+\]=(\d+)/i);
-              if (m) {
-                const ch1 = parseInt(m[1], 10) + 1;
-                if (ch1 >= 1 && ch1 <= totalCh) {
-                  const key = `${dvr.id}:${ch1}`;
-                  videoLossMap.set(key, true);
-                  videoLossList.push({ dvr_id: dvr.id, channel: ch1 });
-                  deadChannelUntil.set(key, {
-                    until: Date.now() + 45_000,
-                    error: 'لا توجد إشارة فيديو من الكاميرا (Video Loss)',
-                  });
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      })
-    );
-
-    // 2. Check all currently skipped channels to see if any camera signal came back online!
+    // Check all currently skipped channels to see if any camera signal came back online!
     const candMap = new Map();
     if (Array.isArray(skipped)) {
       for (const s of skipped) {
@@ -4140,7 +4105,6 @@ export function createDahuaCctvManager({ db }) {
     await Promise.all(
       candidates.map(async (item) => {
         const key = `${item.dvr_id}:${item.channel}`;
-        if (videoLossMap.has(key)) return; // Hardware still reports VideoLoss
         const dvr = getRawDvr(item.dvr_id);
         if (!dvr || !dvr.enabled) return;
         try {
@@ -4148,14 +4112,25 @@ export function createDahuaCctvManager({ db }) {
             dvrId: item.dvr_id,
             channel: item.channel,
             hd: false,
-            waitMs: 3600,
+            waitMs: 3800,
           });
           if (frame && frame.buf && frame.buf.length > 400) {
             deadChannelUntil.delete(key);
             channelFailCounts.delete(key);
-            restored.push({ dvr_id: item.dvr_id, channel: item.channel });
+            restored.push({
+              dvr_id: item.dvr_id,
+              channel: item.channel,
+              mime: frame.mime || 'image/jpeg',
+              image: frame.buf.toString('base64'),
+            });
           }
-        } catch (_) {}
+        } catch (_) {
+          deadChannelUntil.set(key, {
+            until: Date.now() + 45_000,
+            error: 'لا توجد صورة في هذه الكاميرا حالياً',
+          });
+          videoLossList.push({ dvr_id: item.dvr_id, channel: item.channel });
+        }
       })
     );
 
