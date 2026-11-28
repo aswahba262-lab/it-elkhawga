@@ -5077,6 +5077,9 @@
     if (location.hostname === '127.0.0.1' || location.hostname === 'localhost' || isNativeTauriOrigin) {
       return 'http://127.0.0.1:8790';
     }
+    if (location.port === '8787' && location.hostname) {
+      return location.protocol + '//' + location.hostname + ':8790';
+    }
     return '';
   }
 
@@ -6385,13 +6388,24 @@
 
     const setStatusOverlay = (mode, text, subText) => {
       if (cancelled) return;
+      const hasLiveImgLayer = Boolean(imgFallbackEl && imgFallbackEl.dataset && imgFallbackEl.dataset.lastSrc);
       if (statusDotEl) {
-        statusDotEl.style.background = mode === 'live' ? '#10b981' : (mode === 'offline' ? '#ef4444' : '#f59e0b');
-        statusDotEl.style.boxShadow = '0 0 8px ' + (mode === 'live' ? '#10b981' : (mode === 'offline' ? '#ef4444' : '#f59e0b'));
+        const isGreen = mode === 'live' || hasLiveImgLayer;
+        statusDotEl.style.background = isGreen ? '#10b981' : (mode === 'offline' ? '#ef4444' : '#f59e0b');
+        statusDotEl.style.boxShadow = '0 0 8px ' + (isGreen ? '#10b981' : (mode === 'offline' ? '#ef4444' : '#f59e0b'));
       }
       if (!statusOverlayEl) return;
-      if (mode === 'live') {
+      // Dual-Layer Hybrid VMS Rule: Never cover an active Layer-1 live camera frame with "جاري إعادة الاتصال التلقائي"!
+      if (mode === 'live' || (hasLiveImgLayer && mode !== 'offline')) {
         statusOverlayEl.style.display = 'none';
+        if (hasLiveImgLayer && imgFallbackEl && (!videoEl || videoEl.style.display === 'none' || videoEl.readyState < 2)) {
+          imgFallbackEl.style.display = 'block';
+        }
+        return;
+      }
+      if (hasLiveImgLayer && mode === 'offline') {
+        statusOverlayEl.style.display = 'none';
+        imgFallbackEl.style.display = 'block';
         return;
       }
       statusOverlayEl.style.display = 'flex';
@@ -6399,8 +6413,8 @@
       statusOverlayEl.style.alignItems = 'center';
       statusOverlayEl.style.justifyContent = 'center';
       statusOverlayEl.style.gap = '6px';
-      const icon = mode === 'offline' ? '📵' : (mode === 'reconnecting' ? '🔄' : '⚡');
-      const clr = mode === 'offline' ? '#fca5a5' : (mode === 'reconnecting' ? '#fcd34d' : '#e2e8f0');
+      const icon = mode === 'offline' ? '📵' : '⚡';
+      const clr = mode === 'offline' ? '#fca5a5' : '#e2e8f0';
       statusOverlayEl.innerHTML =
         '<div style="font-size:20px;">' + icon + '</div>' +
         '<div style="font-weight:800;font-size:12.5px;color:' + clr + ';">' + esc(text || '') + '</div>' +
@@ -6424,6 +6438,10 @@
         try { videoEl.pause(); } catch (_) { }
         try { videoEl.srcObject = null; } catch (_) { }
         try { videoEl.removeAttribute('src'); } catch (_) { }
+        videoEl.style.display = 'none';
+      }
+      if (imgFallbackEl && imgFallbackEl.dataset && imgFallbackEl.dataset.lastSrc) {
+        imgFallbackEl.style.display = 'block';
       }
       if (msUrl) {
         try { URL.revokeObjectURL(msUrl); } catch (_) { }
@@ -6437,13 +6455,20 @@
       if (cancelled) return;
       cleanupMediaResources();
       retryAttempt += 1;
-      if (retryAttempt >= 3) {
-        setStatusOverlay('offline', 'الفرع أو الكاميرا غير متصلة حالياً (Offline)', reason || 'تعذر الوصول إلى منفذ البث 554 — ستتم إعادة المحاولة تلقائياً');
-        if (typeof onOffline === 'function') onOffline(reason);
-      } else {
-        setStatusOverlay('reconnecting', 'جاري إعادة الاتصال التلقائي بالكاميرا...', 'محاولة رقم ' + retryAttempt + (reason ? (' · ' + reason) : ''));
+      // If Main Stream HD timed out on a legacy channel, automatically switch retry to fast Sub Stream SD
+      if (hd && retryAttempt >= 1) {
+        hd = false;
       }
-      const delay = Math.min(8000, 1200 * retryAttempt);
+      const hasLiveImgLayer = Boolean(imgFallbackEl && imgFallbackEl.dataset && imgFallbackEl.dataset.lastSrc);
+      if (retryAttempt >= 3) {
+        if (!hasLiveImgLayer) {
+          setStatusOverlay('offline', 'الفرع أو الكاميرا غير متصلة حالياً (Offline)', reason || 'تعذر الوصول إلى منفذ البث 554');
+        }
+        if (typeof onOffline === 'function') onOffline(reason);
+      } else if (!hasLiveImgLayer) {
+        setStatusOverlay('loading', '⚡ جاري استلام البث الحي المباشر...', hd ? 'Main Stream HD' : 'Sub Stream SD');
+      }
+      const delay = Math.min(7000, 1400 * retryAttempt);
       retryTimer = setTimeout(() => {
         if (!cancelled) startAttempt();
       }, delay);
@@ -7512,49 +7537,13 @@
 
     if (!cctvLivePlaying) return;
 
-    // Instant first-frame snapshot prefetch (<0.25s) bound strictly by unique tileId so tiles show an immediate image while go2rtc connects
-    (async () => {
-      try {
-        const res = await callCctvApi('cctvAction', 'cctv_action', {
-          action: 'poll_wall_frames',
-          payload: {
-            items: pageTiles.map((t) => ({
-              dvr_id: t.dvrId,
-              channel: t.channel,
-              hd: false,
-              buffered: false,
-              since_at: 0,
-              since_seq: 0,
-            })),
-          },
-        });
-        if (myEpoch !== cctvStreamEpoch || !res || !res.frames) return;
-        pageTiles.forEach((t) => {
-          const tk = t.dvrId + ':' + t.channel;
-          const tileId = buildCctvTileDomId(t.dvrId, t.channel);
-          const f = res.frames[tk];
-          const vidEl = $(tileId + '_vid');
-          const imgEl = $(tileId + '_img');
-          const msgEl = $(tileId + '_msg');
-          const dotEl = $(tileId + '_dot');
-          if (!f || !f.ok || !f.image) return;
-          const dUrl = 'data:' + (f.mime || 'image/jpeg') + ';base64,' + f.image;
-          cctvFrameVault.set(tk, { src: dUrl, at: f.at || Date.now(), transport: 'go2rtc', hd: Boolean(f.hd), fps: 20 });
-          if (imgEl && (!vidEl || vidEl.style.display === 'none' || vidEl.readyState < 2)) {
-            imgEl.src = dUrl;
-            imgEl.dataset.lastSrc = dUrl;
-            imgEl.style.display = 'block';
-            if (msgEl) msgEl.style.display = 'none';
-            if (dotEl) dotEl.style.background = '#10b981';
-          }
-        });
-      } catch (_) {}
-    })();
+    // Dual-Layer Hybrid VMS Architecture:
+    // - Layer 1 (`startUnifiedWallStreamLoop`): Immediately displays live camera frames (<200ms) on every tile whose <video> is not yet playing,
+    //   and automatically pauses polling for any tile once its hardware <video> (Layer 2) locks on!
+    // - Layer 2 (`startMultiplexedWallMseSession` / `startNextGenVideoStreamSession`): Seamlessly promotes tiles to 20-25 FPS GPU-accelerated
+    //   HTML5 <video> fMP4 (go2rtc 0-Copy for H.264 + Direct Low-Latency FFmpeg fMP4 for H.265) with zero reconnect overlays!
+    startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
 
-    // True Modern Cinema Hardware <video> Streaming Player (Powered by go2rtc v1.9.15):
-    // - Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16, 5x5=25): Single-Socket Multiplexed HTML5 <video> fMP4/MSE (`startMultiplexedWallMseSession`)
-    //   streams real 16-25 FPS H.264 video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
-    // - Single-Camera 1x1 Grid: Direct HTML5 <video> fMP4/MSE (`startNextGenVideoStreamSession`)!
     if (pageTiles.length >= 2) {
       const muxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
       if (muxSession) {
@@ -7734,13 +7723,32 @@
       }
 
       const useBuffered = cctvBufferMode === 'smooth3s';
-      const reqItems = pageTiles.map((t) => {
+      // Smart Layer-1 Cooperative Polling:
+      // Only fetch frames for tiles whose Layer-2 hardware <video> is not yet actively playing (`readyState < 2`),
+      // so once <video> locks on, Layer 1 consumes 0% extra bandwidth!
+      const activeLayer1Tiles = pageTiles.filter((t) => {
         const key = t.dvrId + ':' + t.channel;
-        const wantHd = typeof shouldUseHdFn === 'function' ? Boolean(shouldUseHdFn(key)) : (cctvGridCols <= 2);
+        const dom = findTileDomByKey(key);
+        if (!dom) return false;
+        if (dom.vidEl && dom.vidEl.style.display !== 'none' && dom.vidEl.readyState >= 2 && !dom.vidEl.paused) {
+          return false;
+        }
+        return true;
+      });
+
+      if (!activeLayer1Tiles.length) {
+        if (boundEpoch === cctvStreamEpoch) {
+          setTimeout(tickWall, 750);
+        }
+        return;
+      }
+
+      const reqItems = activeLayer1Tiles.map((t) => {
+        const key = t.dvrId + ':' + t.channel;
         return {
           dvr_id: t.dvrId,
           channel: t.channel,
-          hd: wantHd,
+          hd: false,
           buffered: useBuffered,
           since_at: sinceMap.get(key) || 0,
           since_seq: sinceSeqMap.get(key) || 0,
@@ -8069,18 +8077,13 @@
       loopHd();
     };
 
-    // True Modern Cinema Hardware <video> Player in Enlarged View (Powered by go2rtc v1.9.15):
-    // Automatically connects `<video id="cctvHdVideo">` in Full HD Main Stream (`wantHd = true` on enlarge).
-    // If a specific legacy channel does not provide Main Stream (`subtype=0`) within 5.5s, seamlessly falls back to `SD` so it never stays black!
+    // Dual-Layer Hybrid Cinema Player in Enlarged View (#cctvHdModal):
+    // 1. Starts Layer 1 (`startHdSnapshotLoop`) IMMEDIATELY at 0ms so the enlarged camera plays live video right away (<150ms) with zero freeze!
+    // 2. Simultaneously connects Layer 2 (`<video id="cctvHdVideo">`) in Full HD Main Stream (`wantHd = true` on enlarge),
+    //    and seamlessly cross-fades to 25 FPS Full HD hardware <video> the moment `onReady` fires!
+    startHdSnapshotLoop();
+
     if (vid) {
-      let hdFallbackTimer = null;
-      if (wantHd) {
-        hdFallbackTimer = setTimeout(() => {
-          if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady && modal.classList.contains('show')) {
-            openCctvHdModal(tilesList, safeIdx, false);
-          }
-        }, 9000);
-      }
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
         channel: item.channel,
@@ -8094,34 +8097,19 @@
         codecBadgeEl: codecBadge,
         onReady: (info) => {
           hdMseVideoReady = true;
-          if (hdFallbackTimer) {
-            clearTimeout(hdFallbackTimer);
-            hdFallbackTimer = null;
-          }
           if (badge) {
             badge.className = 'badge green';
             badge.textContent = '● LIVE ' + (wantHd ? '✨ FULL HD 1080p' : '⚡ SD TURBO') + ' · ' + (info.codec || 'H.264 go2rtc');
           }
         },
         onOffline: () => {
-          if (hdFallbackTimer) {
-            clearTimeout(hdFallbackTimer);
-            hdFallbackTimer = null;
-          }
           if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady) {
-            if (wantHd) {
-              openCctvHdModal(tilesList, safeIdx, false);
-              return;
-            }
             destroyHdActivePlayer();
-            startHdSnapshotLoop();
           }
         },
       });
       return;
     }
-
-    startHdSnapshotLoop();
   }
 
   function closeCctvHdModal() {

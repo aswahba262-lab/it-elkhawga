@@ -3447,6 +3447,98 @@ fn handle_request(mut req: Request, registry: &Arc<Mutex<Registry>>, token: &str
         return;
     }
 
+    // Proxy live chunked Dahua CCTV fMP4/MSE streams (/api/cctv/mse & /api/cctv/mse-mux) from :8787 to local/remote Relay (:8790)
+    if (method == Method::Get && (path == "/api/cctv/mse" || path == "/api/v1/cctv/mse"))
+        || (method == Method::Post && (path == "/api/cctv/mse-mux" || path == "/api/v1/cctv/mse-mux"))
+    {
+        let is_mux = path.ends_with("/mse-mux");
+        let hdr_tok = req
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("Authorization"))
+            .and_then(|h| {
+                let v = h.value.as_str().trim();
+                if v.get(..7).map_or(false, |p| p.eq_ignore_ascii_case("bearer ")) {
+                    Some(v.get(7..).unwrap_or("").trim().to_string())
+                } else {
+                    None
+                }
+            });
+        let q_tok = extract_query_param(&url, "token");
+        let supplied = hdr_tok.or(q_tok).unwrap_or_default();
+        let cfg = read_config();
+        let admin_ok = !cfg.admin_key.trim().is_empty() && supplied == cfg.admin_key.trim();
+        if !admin_ok && crate::auth::verify_jwt(&supplied).is_err() {
+            let _ = req.respond(json_response(json!({"ok": false, "error": "unauthorized"}), 401));
+            return;
+        }
+        let mut post_body = Vec::new();
+        if is_mux {
+            let _ = req.as_reader().take(65536).read_to_end(&mut post_body);
+        }
+        let query_str = url.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut bases = vec!["http://127.0.0.1:8790".to_string()];
+        let conf_relay = if cfg.relay_url.trim().is_empty() {
+            DEFAULT_RELAY_URL.to_string()
+        } else {
+            cfg.relay_url.trim().trim_end_matches('/').to_string()
+        };
+        if !conf_relay.is_empty() && !bases.iter().any(|b| b == &conf_relay) {
+            bases.push(conf_relay);
+        }
+        let http = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(6))
+            .build();
+        let upstream_path = if is_mux { "/api/cctv/mse-mux" } else { "/api/cctv/mse" };
+        for base in bases {
+            let target = if query_str.is_empty() {
+                format!("{}{}", base, upstream_path)
+            } else {
+                format!("{}{}?{}", base, upstream_path, query_str)
+            };
+            let mut b = if is_mux {
+                http.post(&target).set("Content-Type", "application/json")
+            } else {
+                http.get(&target)
+            };
+            if !cfg.admin_key.trim().is_empty() {
+                b = b.set("Authorization", &format!("Bearer {}", cfg.admin_key.trim()));
+            } else if !supplied.is_empty() {
+                b = b.set("Authorization", &format!("Bearer {}", supplied));
+            }
+            let call_res = if is_mux {
+                b.send_bytes(&post_body)
+            } else {
+                b.call()
+            };
+            if let Ok(resp) = call_res {
+                if resp.status() == 200 {
+                    let mime = resp
+                        .header("Content-Type")
+                        .unwrap_or(if is_mux { "application/octet-stream" } else { "video/mp4" })
+                        .to_string();
+                    let v_codec = resp.header("X-Video-Codec").unwrap_or("H.264").to_string();
+                    let c_mime = resp.header("X-Codec-Mime").unwrap_or("video/mp4; codecs=\"avc1.640020\"").to_string();
+                    let ff_ms = resp.header("X-First-Frame-Ms").unwrap_or("120").to_string();
+                    let mut hdrs = vec![
+                        Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap(),
+                        Header::from_bytes(&b"Cache-Control"[..], &b"no-store, no-cache, must-revalidate"[..]).unwrap(),
+                        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                        Header::from_bytes(&b"Access-Control-Expose-Headers"[..], &b"X-Video-Codec, X-Codec-Mime, X-Stream-Mode, X-First-Frame-Ms"[..]).unwrap(),
+                    ];
+                    if let Ok(h) = Header::from_bytes(&b"X-Video-Codec"[..], v_codec.as_bytes()) { hdrs.push(h); }
+                    if let Ok(h) = Header::from_bytes(&b"X-Codec-Mime"[..], c_mime.as_bytes()) { hdrs.push(h); }
+                    if let Ok(h) = Header::from_bytes(&b"X-First-Frame-Ms"[..], ff_ms.as_bytes()) { hdrs.push(h); }
+                    let r_out = Response::new(tiny_http::StatusCode(200), hdrs, resp.into_reader(), None, None);
+                    let _ = req.respond(r_out);
+                    return;
+                }
+            }
+        }
+        let _ = req.respond(json_response(json!({"ok": false, "error": "تعذر فتح بث الكاميرا"}), 502));
+        return;
+    }
+
     // Web Admin dashboard static assets (gated client-side + server-side via JWT login on /api/rpc)
     if method == Method::Get {
         if let Some((bytes, ct, status)) = serve_web_asset(&path) {
