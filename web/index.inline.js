@@ -7198,10 +7198,15 @@
     const wall = $('cctvWallGrid');
     if (!wall) return;
 
-    // Highlight active grid button (1, 4, 9, 16, 25, 36) and active Smart Zone button
+    // Highlight active grid button (1, 4, 9, 16, 25, 36), active SD/HD quality button, and active Smart Zone button
     document.querySelectorAll('[data-cctv-grid]').forEach((b) => {
       const g = Number(b.getAttribute('data-cctv-grid') || 2);
       b.className = 'btn btn-sm ' + (g === cctvGridCols ? 'btn-primary' : 'btn-ghost');
+    });
+    const effectiveBarQMode = cctvStreamQualityMode === 'main' ? 'main' : 'sub';
+    document.querySelectorAll('[data-cctv-qmode]').forEach((b) => {
+      const qm = b.getAttribute('data-cctv-qmode') || 'sub';
+      b.className = 'btn btn-sm ' + (qm === effectiveBarQMode ? 'btn-primary' : 'btn-ghost');
     });
     document.querySelectorAll('[data-cctv-zone]').forEach((b) => {
       const z = b.getAttribute('data-cctv-zone') || 'all';
@@ -7286,14 +7291,14 @@
       const ov = cctvTileStreamOverride.get(tileKey);
       if (ov === 'hd') return true;
       if (ov === 'sd') return false;
-      // In multi-camera grids (4, 6, 9, 16, 25, 36 cameras), ALWAYS use Sub Stream SD on grid tiles
-      // unless explicitly overridden on a specific tile or 1x1 single-camera view!
-      // Running 4–6 Main Stream HD (1080p) streams simultaneously saturates the branch router's ADSL upload and causes severe lag.
+      if (cctvStreamQualityMode === 'main') return true;
+      if (cctvStreamQualityMode === 'sub') return false;
+      // In 'auto' mode: use fast Sub Stream SD in multi-camera grids so any number of small cameras stream smoothly,
+      // and Main Stream HD when viewing 1x1 single camera (or when enlarged, which automatically forces HD!).
       if (pageTiles.length >= 2) {
         if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
         return false;
       }
-      if (cctvStreamQualityMode === 'sub') return false;
       return true;
     };
 
@@ -7477,14 +7482,57 @@
 
     if (!cctvLivePlaying) return;
 
-    // True Modern Cinema Hardware <video> Streaming Player:
-    // - Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16): Single-Socket Multiplexed HTML5 <video> fMP4/MSE (`startMultiplexedGridMseSession`)
-    //   streams real 16-20 FPS H.264 Baseline video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
+    // Fast Initial Frame Prefetch (<0.25s): paints an immediate live frame on any uncached tile
+    // while go2rtc connects the continuous 16-25 FPS hardware <video> fMP4 stream!
+    (async () => {
+      try {
+        const res = await callCctvApi('cctvAction', 'cctv_action', {
+          action: 'poll_wall_frames',
+          payload: {
+            items: pageTiles.map((t) => ({
+              dvr_id: t.dvrId,
+              channel: t.channel,
+              hd: false,
+              buffered: false,
+              since_at: 0,
+              since_seq: 0,
+            })),
+          },
+        });
+        if (myEpoch !== cctvStreamEpoch || !res || !res.frames) return;
+        pageTiles.forEach((t, idx) => {
+          const tk = t.dvrId + ':' + t.channel;
+          const f = res.frames[tk];
+          const vidEl = $('cctvTile_' + idx + '_vid');
+          const imgEl = $('cctvTile_' + idx + '_img');
+          const msgEl = $('cctvTile_' + idx + '_msg');
+          const dotEl = $('cctvTile_' + idx + '_dot');
+          if (!f) return;
+          if (f.ok && f.image) {
+            const dUrl = 'data:' + (f.mime || 'image/jpeg') + ';base64,' + f.image;
+            cctvFrameVault.set(tk, { src: dUrl, at: f.at || Date.now(), transport: 'go2rtc', hd: Boolean(f.hd), fps: 20 });
+            if (imgEl && (!vidEl || vidEl.style.display === 'none' || vidEl.readyState < 2)) {
+              imgEl.src = dUrl;
+              imgEl.dataset.lastSrc = dUrl;
+              imgEl.style.display = 'block';
+              if (msgEl) msgEl.style.display = 'none';
+              if (dotEl) dotEl.style.background = '#10b981';
+            }
+          } else if (f.dead && cctvSettings.auto_hide_empty !== false) {
+            markCctvChannelNoSignal(t.dvrId, t.channel, f.error);
+          }
+        });
+      } catch (_) {}
+    })();
+
+    // True Modern Cinema Hardware <video> Streaming Player (Powered by go2rtc v1.9.15):
+    // - Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16, 5x5=25): Single-Socket Multiplexed HTML5 <video> fMP4/MSE (`startMultiplexedWallMseSession`)
+    //   streams real 16-25 FPS H.264 video into every tile's GPU-accelerated <video> element over 1 HTTP connection!
     // - Single-Camera 1x1 Grid: Direct HTML5 <video> fMP4/MSE (`startNextGenVideoStreamSession`)!
     if (pageTiles.length >= 2) {
       const muxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
       if (muxSession) {
-        cctvActiveTilePlayers.set('__mux__', muxSession);
+        cctvActiveWallMuxSession = muxSession;
         return;
       }
     }
@@ -7751,33 +7799,29 @@
     const safeIdx = ((index % tilesList.length) + tilesList.length) % tilesList.length;
     const item = tilesList[safeIdx];
     const wasAudioActive = Boolean(cctvAudioTarget);
-    // Start immediately on the already-running fast Widescreen stream (`wantHd = false` by default)
-    // so enlarging ANY camera opens in 0ms with 15 FPS live motion and zero subtype=0 cold-start freeze!
-    // The user can click `✨ Main HD` (`#cctvHdStreamSwitchBtn`) at any time to toggle 1080p Main Stream.
-    const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : false;
+    // Automatically open in High-Definition Main Stream HD (`wantHd = true` by default when enlarged: "وعند التكبير يبقي HD")!
+    // Simultaneously preserves the instant 0ms frame/stream from the small tile while go2rtc locks onto 1080p Main Stream HD,
+    // and automatically falls back to Sub Stream SD if a legacy channel does not support subtype=0.
+    const wantHd = forceHdOverride !== undefined ? Boolean(forceHdOverride) : true;
     cctvHdOpenedAt = Date.now();
-    // Capture a fresh 0ms thumbnail on-demand from the clicked tile AND check if the tile's <video> is actively streaming!
+    // Capture a fresh 0ms thumbnail on-demand from the clicked tile right before stopping background players!
     const clickedKey = item.dvrId + ':' + item.channel;
     const activeTilePlayer = cctvActiveTilePlayers.get(clickedKey);
-    const liveTileVideoEl = (activeTilePlayer && activeTilePlayer.videoEl && activeTilePlayer.videoEl.readyState >= 2 && activeTilePlayer.videoEl.videoWidth > 0)
-      ? activeTilePlayer.videoEl
-      : null;
-    if (liveTileVideoEl) {
-      const snap = captureVideoElementDataUrl(liveTileVideoEl, null);
+    if (activeTilePlayer && activeTilePlayer.videoEl && activeTilePlayer.videoEl.readyState >= 2) {
+      const snap = captureVideoElementDataUrl(activeTilePlayer.videoEl, null);
       if (snap) {
         cctvFrameVault.set(clickedKey, {
           src: snap,
           at: Date.now(),
-          transport: 'MSE 0-Copy',
+          transport: 'go2rtc 0-Copy',
           hd: Boolean(activeTilePlayer.hd),
           fps: 25,
         });
       }
     }
     destroyHdActivePlayer();
-    // NOTE: Do NOT call destroyAllActiveTilePlayers() when enlarging a camera!
-    // Keeping the grid's active <video> stream alive lets us clone its GPU video stream (`captureStream()`) in 0.00ms
-    // AND lets the user press Esc to return to the multi-camera grid with 0ms reload!
+    // Pause frontend tile polling while modal is open, but keep server RTSP stream warm so enlarging has 0ms freeze!
+    destroyAllActiveTilePlayers();
 
     cctvHdTarget = { tilesList, index: safeIdx, item, hd: wantHd };
     cctvHdEpoch += 1;
@@ -7809,14 +7853,14 @@
     if (!modal || !img) return;
 
     if (streamSwitchBtn) {
-      streamSwitchBtn.textContent = wantHd ? '✨ Main HD 1080p (اضغط للبث السريع)' : '⚡ بث فوري سريع 15FPS (اضغط لـ HD)';
+      streamSwitchBtn.textContent = wantHd ? '✨ HD 1080p نشط (اضغط لـ SD)' : '⚡ SD سريع نشط (اضغط لـ HD 1080p)';
       streamSwitchBtn.style.color = wantHd ? '#10b981' : '#38bdf8';
     }
 
     if (title) title.textContent = '🎥 ' + item.branchName + ' — ' + item.camLabel;
     if (sub) {
       sub.textContent =
-        (wantHd ? 'البث الرئيسي عالي الدقة (Main Stream HD)' : 'البث السينمائي الفوري السريع (15 FPS Turbo Widescreen)') +
+        (wantHd ? '✨ البث الرئيسي فائق الدقة (Main Stream Full HD 1080p · go2rtc)' : '⚡ البث الفرعي فائق السرعة (Sub Stream SD · go2rtc)') +
         ' · عجلة الماوس للـ Zoom · الأسهم للتنقل · Esc للرجوع للشبكة';
     }
     if (starBtn) {
@@ -7964,39 +8008,18 @@
       loopHd();
     };
 
-    // 1) Instant 0.00ms GPU Video Stream Clone (`captureStream()`) when the tile's <video> is already playing!
-    // Guarantees that any camera playing on the small grid tile works 100% instantaneously when enlarged with 0ms buffering!
-    if (!wantHd && vid && liveTileVideoEl && typeof liveTileVideoEl.captureStream === 'function') {
-      try {
-        const clonedStream = liveTileVideoEl.captureStream();
-        if (clonedStream && clonedStream.getVideoTracks().length > 0) {
-          hdMseVideoReady = true;
-          vid.srcObject = clonedStream;
-          vid.style.display = 'block';
-          vid.style.objectFit = fitCss;
-          img.style.display = 'none';
-          if (empty) empty.style.display = 'none';
-          vid.play().catch(() => {});
-          if (badge) {
-            badge.className = 'badge green';
-            badge.textContent = '● LIVE CINEMA <VIDEO> ⚡ 0ms Instant';
-          }
-          if (codecBadge) {
-            codecBadge.textContent = '🚀 Hardware GPU Clone · 0ms Latency';
-          }
-          cctvHdActivePlayer = {
-            stop: () => {
-              try { vid.pause(); } catch (_) {}
-              try { vid.srcObject = null; } catch (_) {}
-            },
-          };
-          return;
-        }
-      } catch (_) {}
-    }
-
-    // 2) Dedicated Hardware <video> fMP4/MSE Stream (when switching to Main HD 1080p or opening an off-page camera):
+    // True Modern Cinema Hardware <video> Player in Enlarged View (Powered by go2rtc v1.9.15):
+    // Automatically connects `<video id="cctvHdVideo">` in Full HD Main Stream (`wantHd = true` on enlarge).
+    // If a specific legacy channel does not provide Main Stream (`subtype=0`) within 5.5s, seamlessly falls back to `SD` so it never stays black!
     if (vid) {
+      let hdFallbackTimer = null;
+      if (wantHd) {
+        hdFallbackTimer = setTimeout(() => {
+          if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady && modal.classList.contains('show')) {
+            openCctvHdModal(tilesList, safeIdx, false);
+          }
+        }, 5500);
+      }
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
         channel: item.channel,
@@ -8010,13 +8033,25 @@
         codecBadgeEl: codecBadge,
         onReady: (info) => {
           hdMseVideoReady = true;
+          if (hdFallbackTimer) {
+            clearTimeout(hdFallbackTimer);
+            hdFallbackTimer = null;
+          }
           if (badge) {
             badge.className = 'badge green';
-            badge.textContent = '● LIVE CINEMA <VIDEO> · ' + (wantHd ? 'MAIN HD 720p' : 'TURBO 20FPS') + ' · ' + (info.codec || 'H.264');
+            badge.textContent = '● LIVE ' + (wantHd ? '✨ FULL HD 1080p' : '⚡ SD TURBO') + ' · ' + (info.codec || 'H.264 go2rtc');
           }
         },
         onOffline: () => {
+          if (hdFallbackTimer) {
+            clearTimeout(hdFallbackTimer);
+            hdFallbackTimer = null;
+          }
           if (myHdEpoch === cctvHdEpoch && !hdMseVideoReady) {
+            if (wantHd) {
+              openCctvHdModal(tilesList, safeIdx, false);
+              return;
+            }
             destroyHdActivePlayer();
             startHdSnapshotLoop();
           }
@@ -8046,8 +8081,8 @@
     }
     if (modal) modal.classList.remove('show');
     syncCctvAudioButtonsUi();
-    // Only re-render wall if the grid players were not kept running
-    if (wasOpen && cctvActiveTilePlayers.size === 0 && $('view-cameras') && $('view-cameras').classList.contains('active')) {
+    // Resume multi-camera wall streams when closing the enlarged camera modal
+    if (wasOpen && $('view-cameras') && $('view-cameras').classList.contains('active')) {
       renderCctvWall();
     }
   }
@@ -9531,6 +9566,20 @@
         return;
       }
 
+      const qModeBtn = e.target.closest('[data-cctv-qmode]');
+      if (qModeBtn) {
+        const nextQ = qModeBtn.getAttribute('data-cctv-qmode') === 'main' ? 'main' : 'sub';
+        cctvStreamQualityMode = nextQ;
+        cctvTileStreamOverride.clear();
+        localStorage.setItem('ibp_cctv_quality_mode', cctvStreamQualityMode);
+        if ($('cctvStreamQualitySelect')) $('cctvStreamQualitySelect').value = cctvStreamQualityMode;
+        renderCctvWall();
+        toast(nextQ === 'main'
+          ? '✨ تم تحويل عرض الشبكة إلى الجودة العالية (Main Stream HD) لجميع الكاميرات'
+          : '⚡ تم تفعيل العرض السريع السلس (Sub Stream SD) للشبكة — وعند تكبير أي كاميرا تتحول تلقائياً إلى HD 1080p');
+        return;
+      }
+
       const branchPillBtn = e.target.closest('[data-cctv-branch-pill]');
       if (branchPillBtn) {
         const bId = branchPillBtn.getAttribute('data-cctv-branch-pill') || 'all';
@@ -10222,132 +10271,6 @@
         if (!cctvSmartPbCurrentClip) return;
         const c = cctvSmartPbCurrentClip;
         toast('⏳ جاري تنزيل ملف الفيديو المسجل (MP4)...');
-        if (isNativeTauriOrigin) {
-          const dlRes = await callCctvApi('cctvAction', 'cctv_action', {
-            action: 'download_clip_local',
-            payload: { dvr_id: c.dvrId, channel: Number(c.ch || 1), start_time: c.startTime, end_time: c.endTime },
-          });
-          if (dlRes && (dlRes.ok || dlRes.success)) {
-            toast('✅ تم حفظ مقطع الفيديو في التنزيلات وفتح المجلد');
-          } else {
-            toast((dlRes && dlRes.error) || 'تعذر تنزيل المقطع', 'error');
-          }
-        } else {
-          window.open(buildCctvClipUrl(c.dvrId, c.ch, c.startTime, c.endTime), '_blank');
-        }
-      });
-    }
-    if ($('cctvSmartPbSnapBtn')) {
-      $('cctvSmartPbSnapBtn').addEventListener('click', () => {
-        const vid = $('cctvSmartPbVideo');
-        if (!vid || vid.style.display === 'none' || vid.readyState < 2) {
-          toast('شغّل مقطع فيديو مسجل أولاً لأخذ لقطة صورة منه', 'error');
-          return;
-        }
-        const snap = captureVideoElementDataUrl(vid, null);
-        const fname = 'Dahua_Playback_CH' + ((cctvSmartPbCurrentClip && cctvSmartPbCurrentClip.ch) || 1) + '_' + Date.now() + '.jpg';
-        downloadCctvSnapshotUrl(snap, fname);
-      });
-    }
-    if ($('cctvNamingBranchSelect')) {
-      $('cctvNamingBranchSelect').addEventListener('change', (e) => {
-        renderCctvBulkNamingTable(e.target.value);
-      });
-    }
-    if ($('cctvNamingPullFromDvrBtn')) {
-      $('cctvNamingPullFromDvrBtn').addEventListener('click', async () => {
-        const sel = $('cctvNamingBranchSelect');
-        const btn = $('cctvNamingPullFromDvrBtn');
-        if (!sel || !sel.value) return;
-        const orig = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = '⏳ جاري السحب...';
-        try {
-          const res = await callCctvApi('cctvAction', 'cctv_action', {
-            action: 'pull_names',
-            payload: { dvr_id: sel.value },
-          });
-          if (res && res.ok) {
-            if (Array.isArray(res.dvrs)) cctvDvrs = res.dvrs;
-            renderCctvBulkNamingTable(sel.value);
-            renderCctvSavedList();
-            toast(res.message || '✓ تم سحب أسماء الكاميرات من جهاز الـ DVR');
-          } else {
-            toast((res && res.error) || 'تعذر سحب الأسماء من الـ DVR', 'error');
-          }
-        } catch (err) {
-          toast('خطأ: ' + (err.message || err), 'error');
-        } finally {
-          btn.disabled = false;
-          btn.innerHTML = orig;
-        }
-      });
-    }
-    if ($('cctvSaveBulkNamesBtn')) {
-      $('cctvSaveBulkNamesBtn').addEventListener('click', saveCctvBulkChannelNames);
-    }
-
-    // Legacy Playback modal bindings (kept for backward compatibility)
-    ['cctvPlaybackCloseBtn', 'cctvPlaybackCloseTop'].forEach((id) => {
-      if ($(id)) $(id).addEventListener('click', () => $('cctvPlaybackModal').classList.remove('show'));
-    });
-    if ($('cctvPbSearchBtn')) {
-      $('cctvPbSearchBtn').addEventListener('click', async () => {
-        const btn = $('cctvPbSearchBtn');
-        const box = $('cctvPbResultsBox');
-        const dvrId = $('cctvPbBranchSelect') && $('cctvPbBranchSelect').value;
-        const ch = Number(($('cctvPbChannelSelect') && $('cctvPbChannelSelect').value) || 1);
-        const st = toDahuaDateTimeStr($('cctvPbStartInput') && $('cctvPbStartInput').value);
-        const et = toDahuaDateTimeStr($('cctvPbEndInput') && $('cctvPbEndInput').value);
-        const orig = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spinner"></span> جاري البحث...';
-        if (box) box.innerHTML = '⏳ جاري الاستعلام من هارد الـ DVR في الفرع...';
-        try {
-          const res = await callCctvApi('cctvAction', 'cctv_action', {
-            action: 'search_recordings',
-            payload: { dvr_id: dvrId, channel: ch, start_time: st, end_time: et },
-          });
-          if (res && res.ok && Array.isArray(res.items)) {
-            if (!res.items.length) {
-              box.innerHTML = '⚠ لم يتم العثور على ملفات تسجيل في هذه الفترة الزمنية على هارد الـ DVR.';
-            } else {
-              box.innerHTML =
-                '<div style="font-weight:800;margin-bottom:8px;color:#10b981;">✓ تم العثور على ' + res.items.length + ' مقطع مسجل:</div>' +
-                '<div style="display:grid;gap:6px;">' +
-                res.items.map((it) => {
-                  const mb = it.size_bytes > 0 ? ((it.size_bytes / (1024 * 1024)).toFixed(1) + ' MB') : 'تسجيل مستمر';
-                  return (
-                    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);">' +
-                      '<div><span class="mono" dir="ltr">' + esc(it.start_time) + ' ⬅ ' + esc(it.end_time) + '</span> <span class="badge gray">' + esc(mb) + '</span></div>' +
-                      '<button type="button" class="btn btn-success btn-sm" data-pb-clip="1" data-pb-dvr="' + esc(dvrId) + '" data-pb-ch="' + ch + '" data-pb-st="' + esc(it.start_time) + '" data-pb-et="' + esc(it.end_time) + '">⬇ سحب أول 60 ثانية</button>' +
-                    '</div>'
-                  );
-                }).join('') +
-                '</div>';
-            }
-          } else {
-            box.innerHTML = '<span style="color:var(--danger);">⚠ ' + esc((res && res.error) || 'تعذر البحث') + '</span>';
-          }
-        } catch (err) {
-          if (box) box.innerHTML = '<span style="color:var(--danger);">⚠ ' + esc(err.message || err) + '</span>';
-        } finally {
-          btn.disabled = false;
-          btn.innerHTML = orig;
-        }
-      });
-    }
-    if ($('cctvPbQuickClipBtn')) {
-      $('cctvPbQuickClipBtn').addEventListener('click', async () => {
-        const dvrId = $('cctvPbBranchSelect') && $('cctvPbBranchSelect').value;
-        const ch = Number(($('cctvPbChannelSelect') && $('cctvPbChannelSelect').value) || 1);
-        const stRaw = $('cctvPbStartInput') && $('cctvPbStartInput').value;
-        if (!dvrId || !stRaw) return;
-        const stDate = new Date(stRaw);
-        const etDate = new Date(stDate.getTime() + 60000);
-        const st = toDahuaDateTimeStr(stRaw);
-        const et = toDahuaDateTimeStr(toLocalDatetimeInputVal(etDate));
-        toast('⏳ جاري سحب مقطع 60 ثانية مباشرة من هارد الـ DVR...');
         if (isNativeTauriOrigin) {
           const dlRes = await callCctvApi('cctvAction', 'cctv_action', {
             action: 'download_clip_local',

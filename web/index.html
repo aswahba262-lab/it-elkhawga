@@ -1674,6 +1674,11 @@
                     <button type="button" class="btn btn-ghost btn-sm" id="cctvNextPageBtn" style="height:30px;padding:2px 8px;font-weight:900;" title="الصفحة التالية">◀</button>
                   </div>
 
+                  <div id="cctvQualityToggleGroup" style="display:inline-flex;gap:3px;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);" title="اختر جودة عرض الكاميرات في الشبكة (وعند تكبير أي كاميرا تتحول تلقائياً إلى Full HD 1080p)">
+                    <button type="button" class="btn btn-primary btn-sm" data-cctv-qmode="sub" style="padding:2px 9px;font-weight:800;font-size:11.5px;" title="بث SD سريع وسلس جداً لعرض أي عدد من الكاميرات الصغيرة بدون تقطيع (يتحول تلقائياً لـ HD عند التكبير)">⚡ SD سلس</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cctv-qmode="main" style="padding:2px 9px;font-weight:800;font-size:11.5px;" title="تشغيل البث الرئيسي عالي الدقة HD داخل مربعات الشبكة مباشرةً">✨ HD</button>
+                  </div>
+
                   <div id="cctvLayoutBar" style="display:inline-flex;gap:3px;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);">
                     <button type="button" class="btn btn-ghost btn-sm" data-cctv-grid="1" style="padding:2px 8px;font-weight:800;" title="كاميرا واحدة مكبرة (1×1)">1</button>
                     <button type="button" class="btn btn-primary btn-sm" data-cctv-grid="2" style="padding:2px 8px;font-weight:800;" title="4 كاميرات (2×2)">4</button>
@@ -2350,7 +2355,7 @@
     </div>
   </div>
 
-  <script src="tauri-shim.js?v=527"></script>
-  <script src="index.inline.js?v=527"></script>
+  <script src="tauri-shim.js?v=528"></script>
+  <script src="index.inline.js?v=528"></script>
 </body>
 </html>
