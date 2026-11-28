@@ -476,7 +476,7 @@ export function createDahuaCctvManager({ db }) {
           });
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
   seedDeterministicDvrChannelStates();
 
@@ -839,7 +839,7 @@ export function createDahuaCctvManager({ db }) {
     invalidateDvrMemCache();
     routerReachabilityCache.delete(id);
     try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
-    try { syncAndEnsureGo2RtcGateway(true); } catch (_) {}
+    try { syncAndEnsureGo2RtcGateway(true); } catch (_) { }
     return listDvrs();
   }
 
@@ -847,7 +847,7 @@ export function createDahuaCctvManager({ db }) {
     db.prepare('DELETE FROM cctv_dvrs WHERE id=?').run(String(id || ''));
     invalidateDvrMemCache();
     try { syncAndEnsureMediaMtxGateway(true); } catch (_) { }
-    try { syncAndEnsureGo2RtcGateway(true); } catch (_) {}
+    try { syncAndEnsureGo2RtcGateway(true); } catch (_) { }
     return listDvrs();
   }
 
@@ -4001,10 +4001,10 @@ export function createDahuaCctvManager({ db }) {
     };
     activeFmp4Hubs.set(hubKey, hub);
 
-    // Pace concurrent RTSP handshakes to the same DVR by 180ms so embedded Dahua DVRs never drop concurrent DESCRIBE requests
+    // Pace concurrent RTSP handshakes to the same DVR by 55ms (prevents RTSP DESCRIBE collision without adding 1.5s delay on 8-ch walls)
     const nowTs = Date.now();
     const prevSpawnAt = dvrHandshakeLastAt.get(dvr.id) || 0;
-    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 180);
+    const nextAllowedAt = Math.max(nowTs, prevSpawnAt + 55);
     dvrHandshakeLastAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowTs);
 
@@ -4020,7 +4020,6 @@ export function createDahuaCctvManager({ db }) {
       if (activeFmp4Hubs.get(hubKey) !== hub) return;
       const baseStreamName = buildGo2RtcStreamName(dvr.id, ch, useHd);
       const dvrNm = String(dvr.name || '');
-      const isMaadiDvr = /maadi|معادي/i.test(dvrNm);
       const isKnownH265 =
         forceTranscodeH264 ||
         (safeMode === 'h264' && (
@@ -4320,11 +4319,10 @@ export function createDahuaCctvManager({ db }) {
             [
               '-hide_banner',
               '-loglevel', 'error',
-              ...(isMaadiDvr ? ['-use_wallclock_as_timestamps', '1'] : []),
               '-fflags', '+nobuffer+discardcorrupt+genpts',
               '-flags', 'low_delay',
-              '-probesize', useHd ? '220000' : '96000',
-              '-analyzeduration', useHd ? '650000' : '350000',
+              '-probesize', useHd ? '180000' : '64000',
+              '-analyzeduration', useHd ? '500000' : '250000',
               '-rtsp_transport', 'tcp',
               '-timeout', '6500000',
               '-i', targetRtspUrl,
@@ -4346,7 +4344,7 @@ export function createDahuaCctvManager({ db }) {
               '-flush_packets', '1',
               '-f', 'mp4',
               '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
-              '-frag_duration', '200000',
+              '-frag_duration', '160000',
               'pipe:1',
             ],
             { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
@@ -4360,18 +4358,17 @@ export function createDahuaCctvManager({ db }) {
         return;
       }
 
-      // 0% CPU Native Zero-Transcode Remux (-c:v copy) — identical to the proven 0cad0c6 engine!
+      // 0% CPU Native Zero-Transcode Remux (-c:v copy) — fast 32KB probe for instant lock
       try {
         ffProc = spawn(
           resolveFfmpegBin(),
           [
             '-hide_banner',
             '-loglevel', 'error',
-            ...(isMaadiDvr ? ['-use_wallclock_as_timestamps', '1'] : []),
             '-fflags', '+genpts+discardcorrupt',
             '-flags', 'low_delay',
-            '-probesize', useHd ? '450000' : '96000',
-            '-analyzeduration', useHd ? '1200000' : '380000',
+            '-probesize', useHd ? '320000' : '32768',
+            '-analyzeduration', useHd ? '900000' : '180000',
             '-rtsp_transport', 'tcp',
             '-timeout', '6000000',
             '-i', targetRtspUrl,
@@ -4380,7 +4377,7 @@ export function createDahuaCctvManager({ db }) {
             '-flush_packets', '1',
             '-f', 'mp4',
             '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
-            '-frag_duration', '200000',
+            '-frag_duration', '160000',
             'pipe:1',
           ],
           { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
@@ -4451,6 +4448,21 @@ export function createDahuaCctvManager({ db }) {
       res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
       res.end(JSON.stringify({ ok: false, error: `منفذ RTSP (${rtspHost}:${rtspPort}) غير مفتوح في راوتر الفرع — يتم التحويل تلقائياً لبورت HTTP (${dvr.router_http_port || 8085})` }));
       return;
+    }
+
+    // If opening an enlarged HD stream (`hd === true`), immediately stop any background Sub-Stream hubs on the SAME DVR
+    // so slow VDSL branch routers (e.g. Maadi / Helwan) dedicate 100% of their upload bandwidth to the enlarged HD camera!
+    if (hd) {
+      for (const [k, oldHub] of activeFmp4Hubs.entries()) {
+        if (oldHub.dvrId === dvr.id && (!oldHub.hd || oldHub.ch !== Number(channel))) {
+          if (oldHub.idleTimer) {
+            clearTimeout(oldHub.idleTimer);
+            oldHub.idleTimer = null;
+          }
+          try { if (oldHub.proc) oldHub.proc.kill(); } catch (_) { }
+          activeFmp4Hubs.delete(k);
+        }
+      }
     }
 
     let hub;
@@ -4697,13 +4709,13 @@ export function createDahuaCctvManager({ db }) {
     }
 
     let closed = false;
-    const isUreqProxy = /^ureq\//i.test(String((req && req.headers && req.headers['user-agent']) || ''));
-    const UREQ_FLUSH_PAD = isUreqProxy ? Buffer.alloc(8192) : null;
-    let ureqFlushTimer = null;
-
     const writeMuxPacket = (slotIdx, pktType, payloadBuf) => {
       if (closed || res.writableEnded) return;
       const body = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
+      // Backpressure guard: if TCP send queue exceeds 256KB on a slow VPN link, skip non-init media chunks until drained
+      if (pktType === 2 && body.length > 0 && ((res.writableLength || 0) > 262144)) {
+        return;
+      }
       const hdr = Buffer.allocUnsafe(6);
       hdr[0] = slotIdx & 0xff;
       hdr[1] = pktType & 0xff; // 1 = META JSON, 2 = fMP4 INIT/CHUNK, 3 = ERROR JSON
@@ -4711,20 +4723,6 @@ export function createDahuaCctvManager({ db }) {
       try {
         res.write(hdr);
         if (body.length > 0) res.write(body);
-        if (isUreqProxy && body.length < 8192) {
-          if (ureqFlushTimer) clearTimeout(ureqFlushTimer);
-          ureqFlushTimer = setTimeout(() => {
-            if (closed || res.writableEnded || !UREQ_FLUSH_PAD) return;
-            const noopHdr = Buffer.allocUnsafe(6);
-            noopHdr[0] = 0xff;
-            noopHdr[1] = 0;
-            noopHdr.writeUInt32BE(UREQ_FLUSH_PAD.length, 2);
-            try {
-              res.write(noopHdr);
-              res.write(UREQ_FLUSH_PAD);
-            } catch (_) { }
-          }, 25);
-        }
       } catch (_) { }
     };
 
@@ -4733,15 +4731,11 @@ export function createDahuaCctvManager({ db }) {
     const detachAll = () => {
       if (closed) return;
       closed = true;
-      if (ureqFlushTimer) {
-        clearTimeout(ureqFlushTimer);
-        ureqFlushTimer = null;
-      }
       for (const sub of subscriptions) {
         const { hub, cb } = sub;
         hub.muxClients.delete(cb);
         if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
-          const keepWarmMs = 5000;
+          const keepWarmMs = 3500;
           hub.idleTimer = setTimeout(() => {
             if (hub.clients.size === 0 && hub.muxClients.size === 0) {
               try { if (hub.proc) hub.proc.kill(); } catch (_) { }
@@ -4758,13 +4752,13 @@ export function createDahuaCctvManager({ db }) {
     res.on('close', detachAll);
     res.on('error', detachAll);
 
-    // Immediately stop any orphaned/idle hubs from previous pages/branches so branch router VDSL upload is NEVER saturated!
+    // Immediately stop previous wall streams not in the new view so switching branches frees 100% of router upload in 0ms!
     const requestedPrefixSet = new Set(
       validItems.map((it) => `${String((it && it.dvr_id) || '').trim()}:${Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1))}:${Boolean(it && it.hd) ? 1 : 0}`)
     );
     for (const [k, oldHub] of activeFmp4Hubs.entries()) {
       const pfx = `${oldHub.dvrId}:${oldHub.ch}:${oldHub.hd ? 1 : 0}`;
-      if (!requestedPrefixSet.has(pfx) && oldHub.clients.size === 0 && oldHub.muxClients.size === 0) {
+      if (!requestedPrefixSet.has(pfx) && (Boolean(exclusive) || (oldHub.clients.size === 0 && oldHub.muxClients.size === 0))) {
         if (oldHub.idleTimer) {
           clearTimeout(oldHub.idleTimer);
           oldHub.idleTimer = null;

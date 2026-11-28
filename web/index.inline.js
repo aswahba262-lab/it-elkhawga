@@ -6804,12 +6804,15 @@
               const bStart = videoEl.buffered.start(videoEl.buffered.length - 1);
               const bEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
               bufSpan = bEnd - bStart;
-              if (videoEl.currentTime < bStart) {
+              // Skip Dahua DVR's 3-second historical GOP burst on connect so video starts right at the real live edge!
+              if (bufSpan > 0.9) {
+                videoEl.currentTime = Math.max(bStart, bEnd - 0.45);
+              } else if (videoEl.currentTime < bStart) {
                 videoEl.currentTime = bStart;
               }
             }
           } catch (_) { }
-          if (bufSpan >= 0.35 || Date.now() - sessionStartAt > 2400) {
+          if (bufSpan >= 0.25 || Date.now() - sessionStartAt > 1800) {
             startedPlayback = true;
             videoEl.play().catch(() => { });
             markVideoPlaying(
@@ -6906,8 +6909,8 @@
       }
 
       try {
-        const supportsHevc = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"');
-        await tryFmp4MseStream(supportsHevc ? 'copy' : 'h264');
+        // Always request 'h264': server uses 0-Copy (-c:v copy) for all H.264 streams and Direct Turbo H.264 on 1st try for H.265 (zero double-open delay!)
+        await tryFmp4MseStream('h264');
         return;
       } catch (err) {
         if (!cancelled) {
@@ -7104,8 +7107,12 @@
             }
             try {
               if (st.videoEl.buffered && st.videoEl.buffered.length > 0) {
-                const bStart = st.videoEl.buffered.start(st.videoEl.buffered.length - 1);
-                if (st.videoEl.currentTime < bStart) {
+                const idxB = st.videoEl.buffered.length - 1;
+                const bStart = st.videoEl.buffered.start(idxB);
+                const bEnd = st.videoEl.buffered.end(idxB);
+                if (bEnd - bStart > 0.9) {
+                  st.videoEl.currentTime = Math.max(bStart, bEnd - 0.45);
+                } else if (st.videoEl.currentTime < bStart) {
                   st.videoEl.currentTime = bStart;
                 }
               }
@@ -7123,7 +7130,7 @@
                   bufSpan = st.videoEl.buffered.end(idxB) - st.videoEl.buffered.start(idxB);
                 }
               } catch (_) { }
-              if (bufSpan >= 0.35 || Date.now() - stOpenedAt > 2200) {
+              if (bufSpan >= 0.25 || Date.now() - stOpenedAt > 1600) {
                 markSlotPlaying();
               }
             }
@@ -7194,12 +7201,11 @@
       abortCtrl = new AbortController();
       const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
       const baseOrigin = resolveCctvRelayOrigin();
-      const supportsHevcMux = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"');
       const reqItems = slotStates.map((st) => ({
         dvr_id: st.dvrId,
         channel: st.channel,
         hd: st.hd,
-        mode: supportsHevcMux ? 'copy' : 'h264',
+        mode: 'h264',
       }));
       const muxUrl = `${baseOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
 
@@ -7210,7 +7216,7 @@
             'Content-Type': 'application/json',
             ...(tok ? { Authorization: 'Bearer ' + tok } : {}),
           },
-          body: JSON.stringify({ items: reqItems }),
+          body: JSON.stringify({ exclusive: true, items: reqItems }),
           signal: abortCtrl.signal,
         });
         if (!resp.ok || !resp.body) {
