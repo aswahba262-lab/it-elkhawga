@@ -2802,19 +2802,21 @@ const server = http.createServer(async (req, res) => {
       let command = pendingCommand(dev.device_id);
       let fresh = db.prepare('SELECT screen_requested,stream_mode,stream_until,rustdesk_password,admin_open,group_id FROM devices WHERE device_id=?').get(dev.device_id) || dev;
       let streamMode = activeMode(fresh);
-      // 100% Router Direct CCTV mode: never dispatch any CCTV bridge tasks to employee computers
-      let cctvTasks = null;
-      let cctvScan = false;
-      let cctvCgi = null;
+      let cctvTasks = cctv.getActiveTaskForDevice(dev.device_id);
+      let cctvScan = cctv.popPendingScanForDevice(dev.device_id);
+      let cctvCgi = cctv.popPendingCgiForDevice(dev.device_id);
       // Long-poll: keep the request open briefly so a command or screenshot/stream request issued
       // right now is delivered within ~300 ms instead of waiting for the next cycle.
-      if (!command && !sendPolicy && !streamMode) {
+      if (!command && !sendPolicy && !streamMode && !cctvTasks && !cctvScan && !cctvCgi) {
         const started = Date.now();
-        while (!command && !streamMode && (Date.now() - started) < LONG_POLL_MS) {
+        while (!command && !streamMode && !cctvTasks && !cctvScan && !cctvCgi && (Date.now() - started) < LONG_POLL_MS) {
           await new Promise(function (r) { setTimeout(r, 400); });
           command = pendingCommand(dev.device_id);
           fresh = db.prepare('SELECT screen_requested,stream_mode,stream_until,rustdesk_password,admin_open,group_id FROM devices WHERE device_id=?').get(dev.device_id) || fresh;
           streamMode = activeMode(fresh);
+          cctvTasks = cctv.getActiveTaskForDevice(dev.device_id);
+          cctvScan = cctv.popPendingScanForDevice(dev.device_id);
+          cctvCgi = cctv.popPendingCgiForDevice(dev.device_id);
         }
         pol = buildEffectiveDevicePolicy(fresh);
         sendPolicy = pol && body.policy_version !== pol.version ? pol : null;

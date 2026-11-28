@@ -1876,7 +1876,7 @@ export function createDahuaCctvManager({ db }) {
       remCamForCh.password &&
       !/^\*+$/.test(String(remCamForCh.password))
     );
-    const useBridgeForHybridIp = hasValidRemCam && ((dvrIpChannelFallbackUntil.get(tileKey) || 0) > nowMs);
+    const useBridgeForHybridIp = hasValidRemCam;
 
     // 1) If mode === 'router' (and not a hybrid IP channel that requires the LAN bridge PC), connect directly through the Branch Router
     if (dvr.connection_mode === 'router' && !useBridgeForHybridIp) {
@@ -2088,7 +2088,8 @@ export function createDahuaCctvManager({ db }) {
             remCam.password &&
             !/^\*+$/.test(String(remCam.password))
           );
-          if (hasValidRemCam && ((dvrIpChannelFallbackUntil.get(tileKey) || 0) > nowMs)) {
+          if (hasValidRemCam) {
+            dvrIpChannelFallbackUntil.set(tileKey, nowMs + 600_000);
             const activeDev = resolveActiveBridgeDevice(dvr);
             if (activeDev && activeDev.last_seen && (nowMs - Number(activeDev.last_seen) < 120_000)) {
               registerBridgeLease({ ...dvr, bridge_device_id: activeDev.device_id }, ch, hd, 14_000);
