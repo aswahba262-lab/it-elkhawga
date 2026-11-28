@@ -875,12 +875,11 @@ export function createDahuaCctvManager({ db }) {
     if (dvrStreamCount >= 8) return false;
 
     const lastSpawn = dvrLastRtspSpawnAt.get(dvr.id) || 0;
-    const minStaggerMs = dvrStreamCount < 4 ? 25 : 90;
-    if (nowMs - lastSpawn < minStaggerMs) {
-      return false;
-    }
+    const minStaggerMs = dvrStreamCount < 4 ? 80 : 140;
+    const nextAllowedAt = Math.max(nowMs, lastSpawn + minStaggerMs);
+    dvrLastRtspSpawnAt.set(dvr.id, nextAllowedAt);
+    const spawnDelayMs = Math.max(0, nextAllowedAt - nowMs);
 
-    dvrLastRtspSpawnAt.set(dvr.id, nowMs);
     const userEnc = encodeURIComponent(String(dvr.username || 'admin'));
     const passEnc = encodeURIComponent(String(dvr.password || ''));
     const sub = hd ? 0 : 1;
@@ -888,124 +887,147 @@ export function createDahuaCctvManager({ db }) {
     const rtspUrl = customRtspPath
       ? `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}${customRtspPath.startsWith('/') ? '' : '/'}${customRtspPath}`
       : `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}/cam/realmonitor?channel=${ch}&subtype=${sub}`;
-    // Normalize Dahua anamorphic 1080N (960x1080) & CIF (352x288) into true 16:9 Widescreen (1280x720 HD / 854x480 SD) at 15 FPS
+    // Normalize Dahua anamorphic 1080N (960x1080) & CIF (352x288) into true 16:9 Widescreen (1280x720 HD / 854x480 SD) at 12 FPS
     const vf = hd
       ? 'fps=15,scale=1280:720:flags=fast_bilinear'
-      : 'fps=15,scale=854:480:flags=fast_bilinear';
+      : 'fps=12,scale=854:480:flags=fast_bilinear';
     const qv = hd ? '3' : '4';
 
-    let proc;
-    try {
-      proc = spawn(
-        resolveFfmpegBin(),
-        [
-          '-hide_banner',
-          '-loglevel', 'error',
-          '-fflags', 'nobuffer+discardcorrupt',
-          '-flags', 'low_delay',
-          '-probesize', '65536',
-          '-analyzeduration', '500000',
-          '-rtsp_transport', 'tcp',
-          '-timeout', '5000000',
-          '-i', rtspUrl,
-          '-an',
-          '-vf', vf,
-          '-f', 'image2pipe',
-          '-vcodec', 'mjpeg',
-          '-q:v', qv,
-          'pipe:1',
-        ],
-        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
-      );
-      writeCctvLog(
-        'INFO',
-        'RTSP_START',
-        `بدء بث RTSP مباشر: فرع=${dvr.name || dvr.id} كاميرا=${ch} (${hd ? 'HD' : 'Sub'}) عبر الراوتر ${targetHost}:${rtspPort}`,
-        `rtsp_start_${cacheKey}`,
-        10_000
-      );
-    } catch (spawnErr) {
-      writeCctvLog('ERROR', 'RTSP_SPAWN_ERR', `تعذر تشغيل ffmpeg لفرع=${dvr.name || dvr.id} كاميرا=${ch}: ${spawnErr && spawnErr.message}`);
-      rtspFailCooldown.set(tileKey, nowMs + 120_000);
-      return false;
-    }
-
     const state = {
-      proc,
+      proc: null,
       dvrId: dvr.id,
       dvrName: dvr.name || dvr.id,
       ch,
       hd: Boolean(hd),
-      startedAt: nowMs,
+      startedAt: nowMs + spawnDelayMs,
       lastFrameAt: 0,
       frameCount: 0,
-      until: nowMs + 14_000,
+      until: nowMs + 16_000,
     };
     activeRtspStreams.set(cacheKey, state);
 
-    let carry = Buffer.alloc(0);
-    const SOI = Buffer.from([0xff, 0xd8]);
-    const EOI = Buffer.from([0xff, 0xd9]);
-
-    proc.stdout.on('data', (chunk) => {
+    const launchRtspProc = () => {
+      if (activeRtspStreams.get(cacheKey) !== state) return;
       if (Date.now() > state.until) {
-        try { proc.kill(); } catch (_) {}
         activeRtspStreams.delete(cacheKey);
         return;
       }
-      carry = carry.length ? Buffer.concat([carry, chunk]) : chunk;
-      if (carry.length > 2 * 1024 * 1024) {
-        carry = Buffer.alloc(0);
+      state.startedAt = Date.now();
+      let proc;
+      try {
+        proc = spawn(
+          resolveFfmpegBin(),
+          [
+            '-hide_banner',
+            '-loglevel', 'error',
+            '-fflags', 'nobuffer+discardcorrupt',
+            '-flags', 'low_delay',
+            '-probesize', '65536',
+            '-analyzeduration', '500000',
+            '-rtsp_transport', 'tcp',
+            '-timeout', '5000000',
+            '-i', rtspUrl,
+            '-an',
+            '-vf', vf,
+            '-f', 'image2pipe',
+            '-vcodec', 'mjpeg',
+            '-q:v', qv,
+            'pipe:1',
+          ],
+          { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
+        );
+        state.proc = proc;
+        writeCctvLog(
+          'INFO',
+          'RTSP_START',
+          `بدء بث RTSP مباشر: فرع=${dvr.name || dvr.id} كاميرا=${ch} (${hd ? 'HD' : 'Sub'}) عبر الراوتر ${targetHost}:${rtspPort}`,
+          `rtsp_start_${cacheKey}`,
+          10_000
+        );
+      } catch (spawnErr) {
+        writeCctvLog('ERROR', 'RTSP_SPAWN_ERR', `تعذر تشغيل ffmpeg لفرع=${dvr.name || dvr.id} كاميرا=${ch}: ${spawnErr && spawnErr.message}`);
+        rtspFailCooldown.set(tileKey, Date.now() + 120_000);
+        activeRtspStreams.delete(cacheKey);
         return;
       }
-      while (true) {
-        const soi = carry.indexOf(SOI);
-        if (soi === -1) {
-          carry = Buffer.alloc(0);
-          break;
-        }
-        const eoi = carry.indexOf(EOI, soi + 2);
-        if (eoi === -1) {
-          if (soi > 0) carry = carry.subarray(soi);
-          break;
-        }
-        const jpg = Buffer.from(carry.subarray(soi, eoi + 2));
-        carry = carry.subarray(eoi + 2);
-        // Accept all complete JPEG frames >= 1.8 KB so Sub-Stream night/corridor scenes never get dropped
-        if (jpg.length >= 1800) {
-          const ts = Date.now();
-          if (state.frameCount === 0) {
-            writeCctvLog(
-              'INFO',
-              'RTSP_LOCKED',
-              `استلام أول إطار RTSP بنجاح خلال ${ts - state.startedAt}ms — فرع=${state.dvrName} كاميرا=${ch} (${Math.round(jpg.length / 1024)}KB)`,
-              `rtsp_lock_${cacheKey}`,
-              15_000
-            );
-          }
-          state.lastFrameAt = ts;
-          state.frameCount += 1;
-          verifiedWorkingChannels.add(tileKey);
-          channelFailCounts.delete(tileKey);
-          deadChannelUntil.delete(tileKey);
-          const rec = { buf: jpg, mime: 'image/jpeg', at: ts, error: '', transport: transportTag === 'router' ? 'rtsp_router' : 'rtsp_direct' };
-          frameCache.set(cacheKey, rec);
-          pushToFrameRingBuffer(cacheKey, jpg, ts);
-          if (hd) {
-            frameCache.set(`${dvr.id}:${ch}:0`, rec);
-          }
-        }
-      }
-    });
 
-    const cleanup = () => {
-      activeRtspStreams.delete(cacheKey);
-      if (state.frameCount === 0 && Date.now() <= state.until) {
-        rtspFailCooldown.set(tileKey, Date.now() + 60_000);
-      }
+      let carry = Buffer.alloc(0);
+      const SOI = Buffer.from([0xff, 0xd8]);
+      const EOI = Buffer.from([0xff, 0xd9]);
+
+      proc.stdout.on('data', (chunk) => {
+        if (Date.now() > state.until) {
+          try { proc.kill(); } catch (_) {}
+          activeRtspStreams.delete(cacheKey);
+          return;
+        }
+        carry = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+        if (carry.length > 2 * 1024 * 1024) {
+          carry = Buffer.alloc(0);
+          return;
+        }
+        while (true) {
+          const soi = carry.indexOf(SOI);
+          if (soi === -1) {
+            carry = Buffer.alloc(0);
+            break;
+          }
+          const eoi = carry.indexOf(EOI, soi + 2);
+          if (eoi === -1) {
+            if (soi > 0) carry = carry.subarray(soi);
+            break;
+          }
+          const jpg = Buffer.from(carry.subarray(soi, eoi + 2));
+          carry = carry.subarray(eoi + 2);
+          if (jpg.length >= 1800) {
+            const ts = Date.now();
+            if (state.frameCount === 0) {
+              writeCctvLog(
+                'INFO',
+                'RTSP_LOCKED',
+                `استلام أول إطار RTSP بنجاح خلال ${ts - state.startedAt}ms — فرع=${state.dvrName} كاميرا=${ch} (${Math.round(jpg.length / 1024)}KB)`,
+                `rtsp_lock_${cacheKey}`,
+                15_000
+              );
+            }
+            state.lastFrameAt = ts;
+            state.frameCount += 1;
+            verifiedWorkingChannels.add(tileKey);
+            channelFailCounts.delete(tileKey);
+            deadChannelUntil.delete(tileKey);
+            const rec = { buf: jpg, mime: 'image/jpeg', at: ts, error: '', transport: transportTag === 'router' ? 'rtsp_router' : 'rtsp_direct' };
+            frameCache.set(cacheKey, rec);
+            pushToFrameRingBuffer(cacheKey, jpg, ts);
+            if (hd) {
+              frameCache.set(`${dvr.id}:${ch}:0`, rec);
+            }
+          }
+        }
+      });
+
+      const cleanup = () => {
+        activeRtspStreams.delete(cacheKey);
+        if (state.frameCount === 0 && Date.now() <= state.until) {
+          const fails = (channelFailCounts.get(tileKey) || 0) + 1;
+          channelFailCounts.set(tileKey, fails);
+          rtspFailCooldown.set(tileKey, Date.now() + 25_000);
+          if (fails >= 2 && !verifiedWorkingChannels.has(tileKey)) {
+            deadChannelUntil.set(tileKey, {
+              until: Date.now() + 60_000,
+              error: `لا توجد صورة في الكاميرا ${ch} حالياً`,
+            });
+          }
+        }
+      };
+      proc.once('exit', cleanup);
+      proc.once('error', cleanup);
     };
-    proc.once('exit', cleanup);
-    proc.once('error', cleanup);
+
+    if (spawnDelayMs > 0) {
+      setTimeout(launchRtspProc, spawnDelayMs);
+    } else {
+      launchRtspProc();
+    }
     return false;
   }
 
@@ -1017,9 +1039,9 @@ export function createDahuaCctvManager({ db }) {
       const stalledMidstream = st.frameCount > 0 && (nowMs - st.lastFrameAt > 8500);
       if (nowMs > st.until || stalledStartup || stalledMidstream) {
         if (stalledStartup) {
-          rtspFailCooldown.set(`${st.dvrId}:${st.ch}`, nowMs + 60_000);
+          rtspFailCooldown.set(`${st.dvrId}:${st.ch}`, nowMs + 30_000);
         }
-        try { st.proc.kill(); } catch (_) {}
+        try { if (st.proc) st.proc.kill(); } catch (_) {}
         activeRtspStreams.delete(key);
       }
     }
