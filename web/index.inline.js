@@ -5610,6 +5610,7 @@
     stopCctvAutoTour();
     stopCctvAudio(true);
     closeCctvHdModal();
+    callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => {});
   }
 
   function hasChannelAudio(dvr, channel) {
@@ -7201,19 +7202,22 @@
 
     if (!cctvLivePlaying) return;
 
-    if (cctvEngineMode === 'legacy') {
+    // Multi-Camera Grid (2x2=4, 3x3=9, 4x4=16, 5x5=25, 6x6=36 small tiles):
+    // Always use the Unified Single-Request Batch Engine (`startUnifiedWallStreamLoop` / `poll_wall_frames`)
+    // for multi-camera grids (`pageTiles.length >= 2`)!
+    // Why:
+    // 1. Works universally across ALL codecs & modes (H.265/HEVC on Maadi, HTTP-only on Doki, H.264 on October/Nozha/Helwan).
+    // 2. Uses ZERO persistent browser HTTP connections (1 short <15ms batch JSON request at a time), so the browser's
+    //    6-connection-per-origin limit is NEVER blocked and website clicks / camera commands respond in <10ms!
+    // 3. Uses ZERO <video> MediaSource GPU decoders on small tiles, eliminating browser/GPU lag when 9, 16, or 36 cameras are open!
+    // 4. When enlarging any camera (`openCctvHdModal`) or in 1x1 single-camera view (`pageTiles.length === 1`),
+    //    it automatically upgrades to full Next-Gen Hardware <video> fMP4/MSE / WebRTC HD!
+    if (cctvEngineMode === 'legacy' || pageTiles.length >= 2) {
       startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
       return;
     }
 
-    // When 2+ cameras are visible in Next-Gen / MSE mode, use the Single-Socket Multiplexed fMP4 Engine (/api/cctv/mse-mux)
-    // so 4, 6, 9, or 16 cameras share ONE single HTTP connection and NEVER hit the browser 6-connection limit!
-    if (pageTiles.length >= 2 && (cctvEngineMode === 'nextgen' || cctvEngineMode === 'mse')) {
-      cctvActiveWallMuxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
-      return;
-    }
-
-    // Start Next-Gen Hardware-Accelerated Video Sessions for visible tiles
+    // 1x1 Single-Camera View: Start Next-Gen Hardware-Accelerated Video Session with automatic fallback to Unified Loop
     pageTiles.forEach((tileInfo, idx) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
       const wantHd = shouldUseHdForTile(tileKey);
@@ -7229,7 +7233,7 @@
         dvrId: tileInfo.dvrId,
         channel: tileInfo.channel,
         hd: wantHd,
-        staggerMs: idx * 110,
+        staggerMs: 0,
         videoEl: vidEl,
         imgFallbackEl: imgEl,
         statusOverlayEl: msgEl,
@@ -7237,6 +7241,11 @@
         fpsBadgeEl: fpsEl,
         timeBadgeEl: timeEl,
         codecBadgeEl: null,
+        onOffline: () => {
+          if (myEpoch === cctvStreamEpoch) {
+            startUnifiedWallStreamLoop(pageTiles, shouldUseHdForTile, myEpoch);
+          }
+        },
       });
       cctvActiveTilePlayers.set(tileKey, player);
     });
@@ -7250,7 +7259,10 @@
     const sinceMap = new Map();    // tileKey -> lastAt timestamp
     const sinceSeqMap = new Map(); // tileKey -> last RTSP sequence number
     const playoutQueues = new Map(); // tileKey -> { ready: boolean, prebuffering: boolean, frames: Array<{ b64, at, seq }>, mime, transport, hd }
-    const paceMs = cctvBufferMode === 'smooth3s' ? 240 : (cctvGridCols === 1 ? 120 : (cctvGridCols === 2 ? 160 : 220));
+    const isLargeGrid = pageTiles.length > 6;
+    const paceMs = isLargeGrid
+      ? (pageTiles.length > 16 ? 360 : 280)
+      : (cctvBufferMode === 'smooth3s' ? 220 : (cctvGridCols === 1 ? 120 : 165));
 
     const renderFrameToTile = (tileInfo, idx, b64Str, frameAt, mime, transport, isHd, bufSecText) => {
       const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
@@ -7485,6 +7497,7 @@
     destroyHdActivePlayer();
     // Pause background wall streams while modal is open so 100% of bandwidth & GPU focus on the enlarged camera!
     destroyAllActiveTilePlayers();
+    callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => {});
 
     cctvHdTarget = { tilesList, index: safeIdx, item, hd: wantHd };
     cctvHdEpoch += 1;
@@ -7553,6 +7566,37 @@
     setCctvHdHudVisible(true);
     wakeCctvHdHud();
 
+    let hdSinceAt = 0;
+    let hdSinceSeq = 0;
+    const hdPlayQueue = [];
+    let hdBufferReady = false;
+    const hdCreatedAt = Date.now();
+    let hdMime = 'image/jpeg';
+    let hdTransport = 'rtsp_router';
+    let hdFallbackStarted = false;
+
+    const paintHdFrame = (b64Str, frameAt, bufLabel) => {
+      if (!b64Str) return;
+      const dUrl = 'data:' + hdMime + ';base64,' + b64Str;
+      cctvHdLastDataUrl = dUrl;
+      if (vid) vid.style.display = 'none';
+      img.src = dUrl;
+      img.style.display = 'block';
+      if (empty) empty.style.display = 'none';
+      if (badge) {
+        const isRtsp = String(hdTransport || '').includes('rtsp');
+        badge.className = 'badge green';
+        badge.textContent = (bufLabel ? (bufLabel + ' · ') : '') + (isRtsp ? '● LIVE HD RTSP ⚡ · ' : '● LIVE HD · ') + new Date(Number(frameAt || Date.now())).toLocaleTimeString('en-GB', { hour12: false });
+      }
+    };
+
+    const startHdSnapshotLoop = () => {
+      if (hdFallbackStarted || myHdEpoch !== cctvHdEpoch) return;
+      hdFallbackStarted = true;
+      tickHdPlayout();
+      loopHd();
+    };
+
     if (cctvEngineMode !== 'legacy' && vid) {
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
@@ -7571,37 +7615,16 @@
             badge.textContent = '● LIVE ' + (wantHd ? 'MAIN HD' : 'SUB SD') + ' · ' + (info.protocol || 'MSE');
           }
         },
-        onOffline: (reason) => {
-          if (badge) {
-            badge.className = 'badge red';
-            badge.textContent = '📵 OFFLINE';
+        onOffline: () => {
+          // If port 554 is closed on the branch router (e.g. Doki HTTP-only DVR), seamlessly stream via HTTP/Bridge loop!
+          if (myHdEpoch === cctvHdEpoch) {
+            destroyHdActivePlayer();
+            startHdSnapshotLoop();
           }
         },
       });
       return;
     }
-
-    let hdSinceAt = 0;
-    let hdSinceSeq = 0;
-    const hdPlayQueue = [];
-    let hdBufferReady = false;
-    const hdCreatedAt = Date.now();
-    let hdMime = 'image/jpeg';
-    let hdTransport = 'rtsp_router';
-
-    const paintHdFrame = (b64Str, frameAt, bufLabel) => {
-      if (!b64Str) return;
-      const dUrl = 'data:' + hdMime + ';base64,' + b64Str;
-      cctvHdLastDataUrl = dUrl;
-      img.src = dUrl;
-      img.style.display = 'block';
-      if (empty) empty.style.display = 'none';
-      if (badge) {
-        const isRtsp = String(hdTransport || '').includes('rtsp');
-        badge.className = 'badge green';
-        badge.textContent = (bufLabel ? (bufLabel + ' · ') : '') + (isRtsp ? '● LIVE HD RTSP ⚡ · ' : '● LIVE HD · ') + new Date(Number(frameAt || Date.now())).toLocaleTimeString('en-GB', { hour12: false });
-      }
-    };
 
     const tickHdPlayout = () => {
       if (myHdEpoch !== cctvHdEpoch) return;
@@ -7943,7 +7966,7 @@
             if (r && r.ok && Array.isArray(r.dvrs)) {
               cctvDvrs = r.dvrs;
               if ($('view-cameras') && $('view-cameras').classList.contains('active')) {
-                renderCctvWall();
+                syncCctvAudioButtonsUi();
               }
             }
           })

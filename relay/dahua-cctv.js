@@ -864,12 +864,15 @@ export function createDahuaCctvManager({ db }) {
       return existing.frameCount > 0;
     }
 
-    // Zero stagger for the first 4 RTSP streams of a DVR so 1x1 and 2x2 grids start all streams simultaneously!
+    // Cap total concurrent background RTSP-to-MJPEG ffmpeg processes across all DVRs to 6
+    // so large 9/16/36-camera walls never overload server CPU or branch ADSL routers!
+    if (activeRtspStreams.size >= 6) return false;
+
     let dvrStreamCount = 0;
     for (const st of activeRtspStreams.values()) {
       if (st.dvrId === dvr.id) dvrStreamCount += 1;
     }
-    if (dvrStreamCount >= 16) return false;
+    if (dvrStreamCount >= 4) return false;
 
     const lastSpawn = dvrLastRtspSpawnAt.get(dvr.id) || 0;
     const minStaggerMs = dvrStreamCount < 4 ? 25 : 140;
@@ -1921,14 +1924,24 @@ export function createDahuaCctvManager({ db }) {
     const nowMs = Date.now();
     const outFrames = {};
     const dvrCache = new Map();
+    const visibleItems = items.slice(0, 36);
+    // For large multi-camera walls (> 6 cameras: 9, 16, 25, 36 tiles), use Zero-CPU Direct HTTP Snapshots
+    // instead of spawning 16–36 simultaneous ffmpeg RTSP processes that choke branch routers and server CPU!
+    const isLargeOverviewWall = visibleItems.length > 6;
+    if (isLargeOverviewWall && activeRtspStreams.size > 0) {
+      for (const [k, st] of activeRtspStreams.entries()) {
+        try { if (st.proc) st.proc.kill(); } catch (_) {}
+        activeRtspStreams.delete(k);
+      }
+    }
 
-    for (const it of items.slice(0, 24)) {
+    for (const it of visibleItems) {
       const dvrId = String((it && it.dvr_id) || '').trim();
       const ch = Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1));
       const hd = Boolean(it && it.hd);
       const sinceAt = Number((it && it.since_at) || 0);
       const sinceSeq = Number((it && it.since_seq) || 0);
-      const wantBatch = Boolean(it && it.buffered);
+      const wantBatch = Boolean(it && it.buffered) && !isLargeOverviewWall;
       if (!dvrId) continue;
 
       let dvr = dvrCache.get(dvrId);
@@ -1956,10 +1969,11 @@ export function createDahuaCctvManager({ db }) {
 
       // Trigger background refresh without blocking the HTTP response!
       if (!isCurrentlyDead) {
+        const snapshotRefreshIntervalMs = isLargeOverviewWall ? 420 : 240;
         if (dvr.connection_mode === 'direct') {
-          const rtspStreaming = ensureRtspLiveStream(dvr, dvr.host, Number(dvr.rtsp_port || 554) || 554, ch, hd, 'direct');
+          const rtspStreaming = !isLargeOverviewWall && ensureRtspLiveStream(dvr, dvr.host, Number(dvr.rtsp_port || 554) || 554, ch, hd, 'direct');
           const cur = frameCache.get(cacheKey);
-          if (!rtspStreaming && (!cur || nowMs - cur.at > 220) && !inflightDirect.has(cacheKey)) {
+          if (!rtspStreaming && (!cur || nowMs - cur.at > snapshotRefreshIntervalMs) && !inflightDirect.has(cacheKey)) {
             getFrame({ dvrId: dvr.id, channel: ch, hd, waitMs: 3000 }).catch(() => {});
           }
         } else if (dvr.connection_mode === 'router') {
@@ -1971,15 +1985,14 @@ export function createDahuaCctvManager({ db }) {
           const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
           const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
           if (rHost) {
-            // Start RTSP live stream immediately (even before router probe finishes if router_rtsp_port is configured!)
-            const canTryRtsp = !rCached || rCached.rtspOpen !== false;
+            const canTryRtsp = !isLargeOverviewWall && (!rCached || rCached.rtspOpen !== false);
             const rtspStreaming = canTryRtsp
               ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
               : false;
             const cur = frameCache.get(cacheKey);
-            // Simultaneous HTTP + RTSP Dual-Start: while RTSP is locking onto the first keyframe,
+            // Simultaneous HTTP + RTSP Dual-Start: while RTSP is locking onto the first keyframe (or in large overview walls),
             // fire HTTP snapshot immediately so the first frame appears in <250ms!
-            if (!rtspStreaming && (!cur || nowMs - cur.at > 260) && !inflightDirect.has(cacheKey)) {
+            if (!rtspStreaming && (!cur || nowMs - cur.at > snapshotRefreshIntervalMs) && !inflightDirect.has(cacheKey)) {
               const p = fetchDirectSnapshot(
                 { ...dvr, host: rHost, http_port: rPort },
                 ch,
@@ -4132,8 +4145,28 @@ export function createDahuaCctvManager({ db }) {
     };
   }
 
+  function stopAllBackgroundWallStreams() {
+    let killed = 0;
+    for (const [k, st] of activeRtspStreams.entries()) {
+      try { if (st.proc) st.proc.kill(); } catch (_) {}
+      activeRtspStreams.delete(k);
+      killed++;
+    }
+    for (const [k, hub] of activeFmp4Hubs.entries()) {
+      if (hub.clients.size === 0 && hub.muxClients.size === 0) {
+        if (hub.idleTimer) { clearTimeout(hub.idleTimer); hub.idleTimer = null; }
+        try { if (hub.proc) hub.proc.kill(); } catch (_) {}
+        activeFmp4Hubs.delete(k);
+        killed++;
+      }
+    }
+    return { ok: true, stopped: killed };
+  }
+
   async function handleAction({ action, payload = {}, actor = '', role = 'super' }) {
     switch (String(action || '')) {
+      case 'stop_wall_streams':
+        return stopAllBackgroundWallStreams();
       case 'probe_channels_signal':
         return probeChannelsSignal({ skipped: payload.skipped || [] });
       case 'poll_wall_frames':
