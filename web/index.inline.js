@@ -7837,6 +7837,76 @@
       }
     };
 
+    const tickHdPlayout = () => {
+      if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
+      if (!modal.classList.contains('show')) return;
+      if (cctvBufferMode === 'smooth3s' && !document.hidden && hdPlayQueue.length > 0) {
+        const isRtsp = String(hdTransport || '').includes('rtsp');
+        if (!hdBufferReady) {
+          if (!isRtsp || hdPlayQueue.length >= 16 || (Date.now() - hdCreatedAt >= 2800)) {
+            hdBufferReady = true;
+          } else {
+            const pct = Math.min(99, Math.round((hdPlayQueue.length / 16) * 100));
+            if (badge) badge.textContent = '🌊 جاري ملء بفرنج السلاسة (' + pct + '%)...';
+            setTimeout(tickHdPlayout, 68);
+            return;
+          }
+        }
+        const nextFr = hdPlayQueue.shift();
+        if (hdPlayQueue.length > 44) hdPlayQueue.shift();
+        const bufSec = (hdPlayQueue.length / 14).toFixed(1) + 's';
+        paintHdFrame(nextFr.b64, nextFr.at, '🌊 Buffer ' + bufSec);
+      }
+      setTimeout(tickHdPlayout, 68);
+    };
+
+    const loopHd = async () => {
+      if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
+      if (!modal.classList.contains('show')) return;
+      if (document.hidden) {
+        setTimeout(loopHd, 400);
+        return;
+      }
+      const useBuffered = cctvBufferMode === 'smooth3s';
+      try {
+        const res = await callCctvApi('cctvAction', 'cctv_action', {
+          action: 'poll_wall_frames',
+          payload: {
+            items: [{ dvr_id: item.dvrId, channel: item.channel, hd: wantHd, buffered: useBuffered, since_at: hdSinceAt, since_seq: hdSinceSeq }],
+          },
+        });
+        if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
+        const f = res && res.frames && res.frames[tileKey];
+        if (f && f.ok) {
+          hdMime = f.mime || hdMime;
+          hdTransport = f.transport || hdTransport;
+          if (f.latest_seq) hdSinceSeq = Number(f.latest_seq);
+          if (f.at) hdSinceAt = Number(f.at);
+
+          if (useBuffered && Array.isArray(f.batch) && f.batch.length > 0) {
+            if (!cctvHdLastDataUrl) {
+              paintHdFrame(f.batch[0].b64, f.batch[0].at, '🌊 بفرنج...');
+            }
+            for (const fr of f.batch) {
+              if (fr && fr.b64) hdPlayQueue.push(fr);
+            }
+            if (hdPlayQueue.length > 52) {
+              hdPlayQueue.splice(0, hdPlayQueue.length - 52);
+            }
+          } else if (f.changed && f.image) {
+            paintHdFrame(f.image, f.at, '');
+          }
+        } else if (!cctvHdLastDataUrl && empty) {
+          empty.textContent = (f && f.error) || '⏳ جاري جلب البث المباشر عالي الدقة HD...';
+        }
+        setTimeout(loopHd, useBuffered ? 220 : 125);
+      } catch (e) {
+        if (myHdEpoch !== cctvHdEpoch || hdMseVideoReady) return;
+        if (badge) { badge.className = 'badge amber'; badge.textContent = '⏳ إعادة المحاولة...'; }
+        setTimeout(loopHd, 900);
+      }
+    };
+
     const startHdSnapshotLoop = () => {
       if (hdFallbackStarted || hdMseVideoReady || myHdEpoch !== cctvHdEpoch) return;
       hdFallbackStarted = true;
@@ -7845,9 +7915,6 @@
     };
 
     if (cctvEngineMode !== 'legacy' && vid) {
-      // Start snapshot/RTSP loop immediately so IP cameras & H.265 streams display live frames in <250ms with zero freeze
-      // while the hardware H.264 fMP4/MSE stream initializes in parallel!
-      startHdSnapshotLoop();
       cctvHdActivePlayer = startNextGenVideoStreamSession({
         dvrId: item.dvrId,
         channel: item.channel,
@@ -7876,77 +7943,7 @@
       return;
     }
 
-    const tickHdPlayout = () => {
-      if (myHdEpoch !== cctvHdEpoch) return;
-      if (!modal.classList.contains('show')) return;
-      if (cctvBufferMode === 'smooth3s' && !document.hidden && hdPlayQueue.length > 0) {
-        const isRtsp = String(hdTransport || '').includes('rtsp');
-        if (!hdBufferReady) {
-          if (!isRtsp || hdPlayQueue.length >= 16 || (Date.now() - hdCreatedAt >= 2800)) {
-            hdBufferReady = true;
-          } else {
-            const pct = Math.min(99, Math.round((hdPlayQueue.length / 16) * 100));
-            if (badge) badge.textContent = '🌊 جاري ملء بفرنج السلاسة (' + pct + '%)...';
-            setTimeout(tickHdPlayout, 68);
-            return;
-          }
-        }
-        const nextFr = hdPlayQueue.shift();
-        if (hdPlayQueue.length > 44) hdPlayQueue.shift();
-        const bufSec = (hdPlayQueue.length / 14).toFixed(1) + 's';
-        paintHdFrame(nextFr.b64, nextFr.at, '🌊 Buffer ' + bufSec);
-      }
-      setTimeout(tickHdPlayout, 68);
-    };
-    tickHdPlayout();
-
-    const loopHd = async () => {
-      if (myHdEpoch !== cctvHdEpoch) return;
-      if (!modal.classList.contains('show')) return;
-      if (document.hidden) {
-        setTimeout(loopHd, 400);
-        return;
-      }
-      const useBuffered = cctvBufferMode === 'smooth3s';
-      try {
-        const res = await callCctvApi('cctvAction', 'cctv_action', {
-          action: 'poll_wall_frames',
-          payload: {
-            items: [{ dvr_id: item.dvrId, channel: item.channel, hd: wantHd, buffered: useBuffered, since_at: hdSinceAt, since_seq: hdSinceSeq }],
-          },
-        });
-        if (myHdEpoch !== cctvHdEpoch) return;
-        const f = res && res.frames && res.frames[tileKey];
-        if (f && f.ok) {
-          hdMime = f.mime || hdMime;
-          hdTransport = f.transport || hdTransport;
-          if (f.latest_seq) hdSinceSeq = Number(f.latest_seq);
-          if (f.at) hdSinceAt = Number(f.at);
-
-          if (useBuffered && Array.isArray(f.batch) && f.batch.length > 0) {
-            if (!cctvHdLastDataUrl) {
-              paintHdFrame(f.batch[0].b64, f.batch[0].at, '🌊 بفرنج...');
-            }
-            for (const fr of f.batch) {
-              if (fr && fr.b64) hdPlayQueue.push(fr);
-            }
-            if (hdPlayQueue.length > 52) {
-              hdPlayQueue.splice(0, hdPlayQueue.length - 52);
-            }
-          } else if (f.changed && f.image) {
-            paintHdFrame(f.image, f.at, '');
-          }
-        } else if (!cctvHdLastDataUrl && empty) {
-          empty.textContent = (f && f.error) || '⏳ جاري جلب البث المباشر عالي الدقة HD...';
-        }
-        setTimeout(loopHd, useBuffered ? 220 : 125);
-      } catch (e) {
-        if (myHdEpoch !== cctvHdEpoch) return;
-        if (badge) { badge.className = 'badge amber'; badge.textContent = '⏳ إعادة المحاولة...'; }
-        setTimeout(loopHd, 900);
-      }
-    };
-    loopHd();
+    startHdSnapshotLoop();
   }
 
   function closeCctvHdModal() {
