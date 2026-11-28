@@ -940,7 +940,7 @@ export function createDahuaCctvManager({ db }) {
   const dvrIpChannelFallbackUntil = new Map(); // `${dvrId}:${ch}` -> timestamp ms when parent DVR HTTP/RTSP failed for a hybrid IP cam
   const rtspMainStreamFallbackChannels = new Set(); // `${dvrId}:${ch}` channels (like Imou ONVIF IP cams) where subtype=1 is empty and subtype=0 must be used even on small tiles
 
-  function ensureRtspLiveStream(dvr, targetHost, rtspPort, channel, hd = false, transportTag = 'router') {
+  function ensureRtspLiveStream(dvr, targetHost, rtspPort, channel, hd = false, transportTag = 'router', allowMainSubtype = false) {
     if (!dvr || !dvr.id || !targetHost || !rtspPort) return false;
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
     const tileKey = `${dvr.id}:${ch}`;
@@ -970,7 +970,7 @@ export function createDahuaCctvManager({ db }) {
       return existing.frameCount > 0;
     }
 
-    if (activeRtspStreams.size >= 24) return false;
+    if (activeRtspStreams.size >= 36) return false;
 
     let dvrStreamCount = 0;
     for (const st of activeRtspStreams.values()) {
@@ -979,23 +979,26 @@ export function createDahuaCctvManager({ db }) {
     if (dvrStreamCount >= 16) return false;
 
     const lastSpawn = dvrLastRtspSpawnAt.get(dvr.id) || 0;
-    const minStaggerMs = dvrStreamCount < 4 ? 40 : 140;
+    const minStaggerMs = dvrStreamCount < 4 ? 35 : 110;
     const nextAllowedAt = Math.max(nowMs, lastSpawn + minStaggerMs);
     dvrLastRtspSpawnAt.set(dvr.id, nextAllowedAt);
     const spawnDelayMs = Math.max(0, nextAllowedAt - nowMs);
 
     const userEnc = encodeURIComponent(String(dvr.username || 'admin'));
     const passEnc = encodeURIComponent(String(dvr.password || ''));
-    const sub = hd ? 0 : 1;
+    // Over branch VDSL routers, only request Main Stream (subtype=0) when viewing a single/enlarged camera (allowMainSubtype=true).
+    // In 4/9/16/25 multi-camera grids, always pull Sub Stream (subtype=1) from the branch router so its upload link never saturates!
+    const useMainSub = Boolean(hd && allowMainSubtype && !rtspMainStreamFallbackChannels.has(tileKey));
+    const sub = useMainSub ? 0 : 1;
     const customRtspPath = dvr.rtsp_path ? String(dvr.rtsp_path).trim() : '';
     const rtspUrl = customRtspPath
       ? `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}${customRtspPath.startsWith('/') ? '' : '/'}${customRtspPath}`
       : `rtsp://${userEnc}:${passEnc}@${targetHost}:${rtspPort}/cam/realmonitor?channel=${ch}&subtype=${sub}`;
-    // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen (1280x720 HD / 854x480 SD @ 15 FPS)
+    // Normalize Dahua anamorphic 1080N (960x1080), CIF (352x288) & Imou IP 1080p/2K into true 16:9 Widescreen
     const vf = hd
-      ? 'fps=15,scale=1280:720:flags=fast_bilinear'
-      : 'fps=15,scale=854:480:flags=fast_bilinear';
-    const qv = hd ? '3' : '4';
+      ? (allowMainSubtype ? 'fps=15,scale=1280:720:flags=fast_bilinear' : 'fps=12,scale=854:480:flags=fast_bilinear')
+      : 'fps=12,scale=640:360:flags=fast_bilinear';
+    const qv = hd ? '3' : '5';
 
     const state = {
       proc: null,
@@ -1033,12 +1036,13 @@ export function createDahuaCctvManager({ db }) {
             '-loglevel', 'error',
             '-fflags', 'nobuffer',
             '-flags', 'low_delay',
-            '-probesize', '320000',
-            '-analyzeduration', '1000000',
+            '-probesize', '160000',
+            '-analyzeduration', '600000',
             '-rtsp_transport', 'tcp',
             '-timeout', '5000000',
             '-i', rtspUrl,
             '-an',
+            '-threads', '1',
             '-vf', vf,
             '-f', 'image2pipe',
             '-vcodec', 'mjpeg',
@@ -1090,9 +1094,8 @@ export function createDahuaCctvManager({ db }) {
           }
           const jpg = Buffer.from(carry.subarray(soi, eoi + 2));
           carry = carry.subarray(eoi + 2);
-          // Reject pre-keyframe or blank black frames (< 6,200 bytes at 854x480 -q:v 4).
-          // Real decoded camera frames at 854x480 -q:v 4 are 7.5KB-45KB, whereas pre-IDR / blank black frames are 3KB-5.5KB.
-          if (jpg.length >= 6200) {
+          // Reject corrupt or tiny blank frames (< 2,800 bytes).
+          if (jpg.length >= 2800) {
             const ts = Date.now();
             if (state.frameCount === 0) {
               writeCctvLog(
@@ -1121,6 +1124,12 @@ export function createDahuaCctvManager({ db }) {
       const cleanup = () => {
         activeRtspStreams.delete(cacheKey);
         if (state.frameCount === 0 && Date.now() <= state.until) {
+          if (state.subUsed === 0) {
+            // Main Stream (subtype=0) failed on this channel (e.g. October Ch1); fall back to Sub Stream (subtype=1) immediately!
+            rtspMainStreamFallbackChannels.add(tileKey);
+            rtspFailCooldown.delete(tileKey);
+            return;
+          }
           const remCam = parseRemoteChannelsMap(dvr)[String(ch)];
           if (remCam && remCam.host) {
             dvrIpChannelFallbackUntil.set(tileKey, Date.now() + 600_000);
@@ -1136,7 +1145,7 @@ export function createDahuaCctvManager({ db }) {
               error: `القناة رقم ${ch} غير موصلة على الـ DVR`,
             });
           }
-          rtspFailCooldown.set(tileKey, Date.now() + 25_000);
+          rtspFailCooldown.set(tileKey, Date.now() + 12_000);
         }
       };
       proc.once('exit', cleanup);
@@ -1155,20 +1164,25 @@ export function createDahuaCctvManager({ db }) {
   setInterval(() => {
     const nowMs = Date.now();
     for (const [key, st] of activeRtspStreams.entries()) {
-      const stalledStartup = st.frameCount === 0 && st.proc && (nowMs - st.startedAt > 6500);
+      const stalledStartup = st.frameCount === 0 && st.proc && (nowMs - st.startedAt > (st.subUsed === 0 ? 4200 : 6500));
       const stalledMidstream = st.frameCount > 0 && (nowMs - st.lastFrameAt > 9500);
       if (nowMs > st.until || stalledStartup || stalledMidstream) {
         if (stalledStartup) {
           const tk = `${st.dvrId}:${st.ch}`;
-          const fails = (channelFailCounts.get(tk) || 0) + 1;
-          channelFailCounts.set(tk, fails);
-          if (!verifiedWorkingChannels.has(tk)) {
-            deadChannelUntil.set(tk, {
-              until: nowMs + 180_000,
-              error: `القناة رقم ${st.ch} غير موصلة حالياً`,
-            });
+          if (st.subUsed === 0) {
+            rtspMainStreamFallbackChannels.add(tk);
+            rtspFailCooldown.delete(tk);
+          } else {
+            const fails = (channelFailCounts.get(tk) || 0) + 1;
+            channelFailCounts.set(tk, fails);
+            if (!verifiedWorkingChannels.has(tk)) {
+              deadChannelUntil.set(tk, {
+                until: nowMs + 180_000,
+                error: `القناة رقم ${st.ch} غير موصلة حالياً`,
+              });
+            }
+            rtspFailCooldown.set(tk, nowMs + 12_000);
           }
-          rtspFailCooldown.set(tk, nowMs + 25_000);
         }
         try { if (st.proc) st.proc.kill(); } catch (_) { }
         activeRtspStreams.delete(key);
@@ -2187,21 +2201,19 @@ export function createDahuaCctvManager({ db }) {
             const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
             const rRtspPort = (rCached && rCached.rtspPort) || Number(dvr.router_rtsp_port || 554) || 554;
             if (rHost) {
-              // When go2rtc is active, never spawn duplicate ffmpeg.exe RTSP MJPEG workers inside pollWallFrames
-              // because getOrCreateFmp4Hub already opens the RTSP stream for every visible tile!
-              const useRtspFramePipe = !fs.existsSync(GO2RTC_EXE);
-              const canTryRtsp = useRtspFramePipe && (!rCached || rCached.rtspOpen !== false);
+              const allowMainSub = Boolean(exclusive || visibleItems.length <= 2);
+              const canTryRtsp = !rCached || rCached.rtspOpen !== false;
               const rtspStreaming = canTryRtsp
-                ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router')
+                ? ensureRtspLiveStream(dvr, rHost, rRtspPort, ch, hd, 'router', allowMainSub)
                 : false;
               const cur = frameCache.get(cacheKey);
               const canTryHttp = !rCached || rCached.tcpOpen !== false;
-              const needHttpFallback = !cur || (nowMs - cur.at > 850);
+              const needHttpFallback = !cur || (nowMs - cur.at > 1100);
               if (canTryHttp && !rtspStreaming && needHttpFallback && !inflightDirect.has(cacheKey)) {
                 const p = fetchDirectSnapshot(
                   { ...dvr, host: rHost, http_port: rPort },
                   ch,
-                  hd
+                  false
                 )
                   .then((res) => {
                     verifiedWorkingChannels.add(tileKey);
