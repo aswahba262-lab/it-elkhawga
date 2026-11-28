@@ -5316,78 +5316,21 @@
   }
 
   // Smart Auto-Skip & Auto-Restore state for No-Signal / Video-Loss CCTV Channels
+  // Zero-Reload Architecture: never calls renderCctvWall() while streams are running so active cameras stay 100% steady!
   const cctvAutoSkippedChannels = new Map(); // `${dvrId}:${channel}` -> { dvrId, channel, branchName, camLabel, reason, at }
-  let cctvAutoSkipRerenderTimer = null;
   let cctvSignalMonitorTimer = null;
   let cctvSignalProbeBusy = false;
-  let cctvProbeCanvas = null;
-  let cctvProbeCtx = null;
 
-  // Checks if a <video> or <img> frame is a 100% flat digital black "NO VIDEO" blank generator output
-  // by sampling the center 50% of the frame (avoiding top/bottom Dahua OSD timestamps/titles).
-  function isFlatDigitalBlackFrame(mediaEl) {
-    try {
-      if (!mediaEl) return false;
-      const w = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
-      const h = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
-      if (w < 32 || h < 32) return false;
-      if (!cctvProbeCanvas) {
-        cctvProbeCanvas = document.createElement('canvas');
-        cctvProbeCanvas.width = 24;
-        cctvProbeCanvas.height = 18;
-        cctvProbeCtx = cctvProbeCanvas.getContext('2d', { willReadFrequently: true });
+  function hideSkippedTileInPlace(dvrId, channel) {
+    const computed = getVisibleCctvTiles();
+    const pageTiles = (computed && computed.pageTiles) || [];
+    for (let i = 0; i < pageTiles.length; i++) {
+      const t = pageTiles[i];
+      if (t && t.dvrId === dvrId && Number(t.channel) === Number(channel)) {
+        const tileEl = $('cctvTile_' + i);
+        if (tileEl) tileEl.style.display = 'none';
       }
-      if (!cctvProbeCtx) return false;
-      // Draw only the center 50% region (x: 25%..75%, y: 25%..75%) into 24x18
-      cctvProbeCtx.drawImage(mediaEl, Math.round(w * 0.25), Math.round(h * 0.25), Math.round(w * 0.5), Math.round(h * 0.5), 0, 0, 24, 18);
-      const data = cctvProbeCtx.getImageData(0, 0, 24, 18).data;
-      let minL = 255;
-      let maxL = 0;
-      let sumL = 0;
-      const count = 24 * 18;
-      for (let i = 0; i < data.length; i += 4) {
-        const luma = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
-        if (luma < minL) minL = luma;
-        if (luma > maxL) maxL = luma;
-        sumL += luma;
-      }
-      const avgL = sumL / count;
-      const rangeL = maxL - minL;
-      // A real camera sensor (even in darkness) has sensor grain/contrast; a DVR "NO VIDEO" generator is flat digital black
-      return avgL < 16 && rangeL <= 4;
-    } catch (_) {
-      return false;
     }
-  }
-
-  function checkBase64ImageHasSignal(b64Str, mime) {
-    if (!b64Str || b64Str.length < 400) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      const img = new Image();
-      const tm = setTimeout(() => resolve(true), 1500);
-      img.onload = () => {
-        clearTimeout(tm);
-        resolve(!isFlatDigitalBlackFrame(img));
-      };
-      img.onerror = () => {
-        clearTimeout(tm);
-        resolve(false);
-      };
-      img.src = 'data:' + (mime || 'image/jpeg') + ';base64,' + b64Str;
-    });
-  }
-
-  function scheduleCctvAutoSkipRerender() {
-    if (cctvAutoSkipRerenderTimer) clearTimeout(cctvAutoSkipRerenderTimer);
-    cctvAutoSkipRerenderTimer = setTimeout(() => {
-      cctvAutoSkipRerenderTimer = null;
-      renderCctvHealthBar();
-      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
-      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
-      if (camOpen && !hdOpen) {
-        renderCctvWall();
-      }
-    }, 420);
   }
 
   function markCctvChannelNoSignal(dvrId, channel, reason) {
@@ -5397,7 +5340,7 @@
     const ch = Number(channel || 1);
     const totalCh = Math.max(1, Number(dvr.channels_count || 8));
 
-    // Count how many channels would still remain visible on this DVR so we never hide 100% of a branch if its router is temporarily rebooting
+    // Never hide all channels of a DVR if the whole branch router is offline
     let currentlySkippedForDvr = 0;
     for (let i = 1; i <= totalCh; i++) {
       if (i === ch) continue;
@@ -5410,7 +5353,9 @@
     const key = dvr.id + ':' + ch;
     const customTitle = (dvr.channel_names && dvr.channel_names[String(ch)]) || '';
     const camLabel = customTitle ? ('كاميرا ' + ch + ' · ' + customTitle) : ('كاميرا ' + ch);
-    const alreadySkipped = cctvAutoSkippedChannels.has(key) || (Array.isArray(dvr.dead_channels) && dvr.dead_channels.includes(ch));
+
+    // Hide the tile in-place via CSS display:none so working cameras on the wall are NEVER reloaded or interrupted!
+    hideSkippedTileInPlace(dvr.id, ch);
 
     cctvAutoSkippedChannels.set(key, {
       dvrId: dvr.id,
@@ -5423,34 +5368,36 @@
     if (!Array.isArray(dvr.dead_channels)) dvr.dead_channels = [];
     if (!dvr.dead_channels.includes(ch)) dvr.dead_channels.push(ch);
 
-    if (!alreadySkipped) {
-      scheduleCctvAutoSkipRerender();
-    } else {
-      renderCctvHealthBar();
-    }
+    renderCctvHealthBar();
     return true;
   }
 
   async function probeSkippedCctvChannelsNow(manualNotify) {
     if (cctvSignalProbeBusy) return;
     if (!cctvDvrs.length) return;
-    cctvSignalProbeBusy = true;
-    try {
-      const skippedMap = new Map();
-      for (const [k, v] of cctvAutoSkippedChannels.entries()) {
-        skippedMap.set(k, { dvr_id: v.dvrId, channel: v.channel });
-      }
-      for (const d of cctvDvrs) {
-        if (Array.isArray(d.dead_channels)) {
-          for (const ch of d.dead_channels) {
-            const k = d.id + ':' + Number(ch);
-            if (!skippedMap.has(k)) skippedMap.set(k, { dvr_id: d.id, channel: Number(ch) });
-          }
+    const skippedMap = new Map();
+    for (const [k, v] of cctvAutoSkippedChannels.entries()) {
+      skippedMap.set(k, { dvr_id: v.dvrId, channel: v.channel });
+    }
+    for (const d of cctvDvrs) {
+      if (Array.isArray(d.dead_channels)) {
+        for (const ch of d.dead_channels) {
+          const k = d.id + ':' + Number(ch);
+          if (!skippedMap.has(k)) skippedMap.set(k, { dvr_id: d.id, channel: Number(ch) });
         }
       }
-      const skippedArr = Array.from(skippedMap.values());
+    }
+    const skippedArr = Array.from(skippedMap.values());
+    // When there are no skipped channels, do 0 network requests so live streaming is never touched!
+    if (!skippedArr.length) {
+      if (manualNotify) toast('✓ جميع الكاميرات المعروضة تعمل ولا توجد قنوات متخطاة');
+      return;
+    }
+
+    cctvSignalProbeBusy = true;
+    try {
       if (manualNotify) {
-        toast('🔄 جاري فحص الكاميرات المتخطاة وإشارات الـ DVR...');
+        toast('🔄 جاري فحص الكاميرات المتخطاة (' + skippedArr.length + ')...');
       }
 
       const res = await callCctvApi('cctvAction', 'cctv_action', {
@@ -5459,27 +5406,22 @@
       });
       if (!res || !res.ok) return;
 
-      let changed = false;
+      let restoredAny = false;
       const restoredLabels = [];
 
-      // 1. Restore channels whose video signal returned (and verify the frame is not a flat digital black "NO VIDEO" screen)
       if (Array.isArray(res.restored) && res.restored.length > 0) {
         for (const r of res.restored) {
           const dvrId = String(r.dvr_id || '');
           const ch = Number(r.channel || 0);
-          if (r.image) {
-            const hasRealPicture = await checkBase64ImageHasSignal(r.image, r.mime);
-            if (!hasRealPicture) continue;
-          }
           const key = dvrId + ':' + ch;
           const prevInfo = cctvAutoSkippedChannels.get(key);
           const dvr = cctvDvrs.find((d) => d.id === dvrId);
-          if (cctvAutoSkippedChannels.delete(key)) changed = true;
+          if (cctvAutoSkippedChannels.delete(key)) restoredAny = true;
           if (dvr && Array.isArray(dvr.dead_channels)) {
             const idx = dvr.dead_channels.indexOf(ch);
             if (idx !== -1) {
               dvr.dead_channels.splice(idx, 1);
-              changed = true;
+              restoredAny = true;
             }
           }
           const bName = (prevInfo && prevInfo.branchName) || (dvr && dvr.name) || dvrId;
@@ -5488,26 +5430,16 @@
         }
       }
 
-      // 2. Skip channels newly reporting hardware VideoLoss on the DVR
-      if (cctvSettings.auto_hide_empty !== false && Array.isArray(res.video_loss) && res.video_loss.length > 0) {
-        for (const vl of res.video_loss) {
-          if (markCctvChannelNoSignal(vl.dvr_id, vl.channel, 'فقدان إشارة الكاميرا على الـ DVR (Video Loss)')) {
-            changed = true;
-          }
-        }
-      }
-
+      renderCctvHealthBar();
       if (restoredLabels.length > 0) {
         toast('🎥 عادت الصورة وتم إرجاع: ' + restoredLabels.join(' ، '));
-      } else if (manualNotify && !changed) {
+        const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
+        const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
+        if (restoredAny && camOpen && !hdOpen) {
+          renderCctvWall();
+        }
+      } else if (manualNotify) {
         toast('لا تزال الكاميرات المتخطاة بدون إشارة صورة حالياً');
-      }
-
-      renderCctvHealthBar();
-      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
-      const hdOpen = $('cctvHdModal') && $('cctvHdModal').classList.contains('show');
-      if (changed && camOpen && !hdOpen) {
-        renderCctvWall();
       }
     } catch (_) {
     } finally {
@@ -5521,7 +5453,7 @@
       const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
       if (!camOpen || document.hidden) return;
       probeSkippedCctvChannelsNow(false);
-    }, 35_000);
+    }, 60_000);
   }
 
   function isChannelSkipped(dvr, ch) {
@@ -6791,20 +6723,6 @@
               st.statusDotEl.style.boxShadow = '0 0 8px #10b981';
             }
             st.videoEl.play().catch(() => {});
-            // Check 1.4s after playback starts if this channel is outputting a flat digital black "NO VIDEO" screen
-            if (cctvSettings.auto_hide_empty !== false) {
-              setTimeout(() => {
-                if (cancelled || !st.startedPlayback || !st.videoEl) return;
-                if (isFlatDigitalBlackFrame(st.videoEl)) {
-                  setTimeout(() => {
-                    if (cancelled || !st.startedPlayback || !st.videoEl) return;
-                    if (isFlatDigitalBlackFrame(st.videoEl)) {
-                      markCctvChannelNoSignal(st.dvrId, st.channel, 'لا توجد صورة في الكاميرا (No Video Signal)');
-                    }
-                  }, 1400);
-                }
-              }, 1400);
-            }
           };
 
           sb.addEventListener('updateend', () => {
@@ -7493,15 +7411,9 @@
             }
           } else if (f.dead) {
             if (dotEl) dotEl.style.background = '#ef4444';
-            if (tileInfo.dvr) {
-              if (!Array.isArray(tileInfo.dvr.dead_channels)) tileInfo.dvr.dead_channels = [];
-              if (!tileInfo.dvr.dead_channels.includes(tileInfo.channel)) {
-                tileInfo.dvr.dead_channels.push(tileInfo.channel);
-                if (cctvSettings.auto_hide_empty !== false) {
-                  renderCctvWall();
-                  return;
-                }
-              }
+            if (cctvSettings.auto_hide_empty !== false) {
+              markCctvChannelNoSignal(tileInfo.dvrId, tileInfo.channel, f.error);
+              return;
             }
             if (!imgEl.dataset.lastSrc && msgEl) {
               msgEl.style.display = 'block';
@@ -8019,10 +7931,6 @@
     await loadCctvDvrs(false);
     renderCctvWall();
     ensureCctvAutoSignalLoop();
-    setTimeout(() => {
-      const camOpen = $('view-cameras') && $('view-cameras').classList.contains('active');
-      if (camOpen) probeSkippedCctvChannelsNow(false);
-    }, 1800);
     // Auto-discover microphone-enabled channels once in the background so `🎙️` badges appear automatically
     for (const d of cctvDvrs) {
       if (d && d.enabled !== false && !d.audio_scanned && !cctvAudioScanAttempted.has(d.id)) {

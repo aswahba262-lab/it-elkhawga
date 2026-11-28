@@ -3536,18 +3536,6 @@ export function createDahuaCctvManager({ db }) {
 
       let carry = Buffer.alloc(0);
       const tileKey = `${dvr.id}:${ch}`;
-      const initWatchdog = setTimeout(() => {
-        if (!hub.initBuf && activeFmp4Hubs.get(hubKey) === hub) {
-          deadChannelUntil.set(tileKey, {
-            until: Date.now() + 45_000,
-            error: 'لا توجد صورة في هذه الكاميرا حالياً (No Signal)',
-          });
-          for (const muxCb of hub.muxClients) {
-            try { muxCb({ type: 'no_signal', hub }); } catch (_) {}
-          }
-          try { proc.kill(); } catch (_) {}
-        }
-      }, 5800);
 
       proc.stdout.on('data', (chunk) => {
         hub.lastDataAt = Date.now();
@@ -3559,7 +3547,6 @@ export function createDahuaCctvManager({ db }) {
           const ftyp = boxes.find((b) => b.type === 'ftyp');
           const moov = boxes.find((b) => b.type === 'moov');
           if (ftyp && moov) {
-            clearTimeout(initWatchdog);
             deadChannelUntil.delete(tileKey);
             channelFailCounts.delete(tileKey);
             const initEnd = moov.end;
@@ -3627,13 +3614,19 @@ export function createDahuaCctvManager({ db }) {
       });
 
       proc.on('close', () => {
-        clearTimeout(initWatchdog);
         const hadInit = Boolean(hub.initBuf);
+        const failCnt = !hadInit ? ((channelFailCounts.get(tileKey) || 0) + 1) : 0;
         if (!hadInit) {
-          deadChannelUntil.set(tileKey, {
-            until: Date.now() + 45_000,
-            error: 'لا توجد صورة في هذه الكاميرا حالياً (No Signal)',
-          });
+          channelFailCounts.set(tileKey, failCnt);
+          // Only mark channel dead after 2 consecutive zero-init exits on a DVR that has other working channels
+          if (failCnt >= 2 && !verifiedWorkingChannels.has(tileKey)) {
+            deadChannelUntil.set(tileKey, {
+              until: Date.now() + 90_000,
+              error: 'لا توجد صورة في هذه الكاميرا حالياً (No Signal)',
+            });
+          }
+        } else {
+          verifiedWorkingChannels.add(tileKey);
         }
         activeFmp4Hubs.delete(hubKey);
         for (const clientRes of hub.clients) {
@@ -3642,13 +3635,10 @@ export function createDahuaCctvManager({ db }) {
               clientRes.writeHead(502, {
                 'Content-Type': 'application/json; charset=utf-8',
                 'Access-Control-Allow-Origin': '*',
-                'Access-Control-Expose-Headers': 'X-Cctv-No-Signal',
-                'X-Cctv-No-Signal': hadInit ? '0' : '1',
               });
               clientRes.end(JSON.stringify({
                 ok: false,
-                no_signal: !hadInit,
-                error: hadInit ? 'انقطع اتصال RTSP بكاميرا الفرع' : 'لا توجد صورة في هذه الكاميرا حالياً',
+                error: 'انقطع اتصال RTSP بكاميرا الفرع',
               }));
             } else if (!clientRes.writableEnded) {
               clientRes.end();
@@ -3657,7 +3647,7 @@ export function createDahuaCctvManager({ db }) {
         }
         hub.clients.clear();
         for (const muxCb of hub.muxClients) {
-          try { muxCb({ type: hadInit ? 'close' : 'no_signal', hub }); } catch (_) {}
+          try { muxCb({ type: (!hadInit && failCnt >= 2) ? 'no_signal' : 'close', hub }); } catch (_) {}
         }
         hub.muxClients.clear();
       });
