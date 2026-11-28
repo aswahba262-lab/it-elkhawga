@@ -1037,11 +1037,16 @@ export function createDahuaCctvManager({ db }) {
       const cleanup = () => {
         activeRtspStreams.delete(cacheKey);
         if (state.frameCount === 0 && Date.now() <= state.until) {
+          const remCam = parseRemoteChannelsMap(dvr)[String(ch)];
+          if (remCam && remCam.host) {
+            dvrIpChannelFallbackUntil.set(tileKey, Date.now() + 600_000);
+            deadChannelUntil.delete(tileKey);
+            return;
+          }
           const fails = (channelFailCounts.get(tileKey) || 0) + 1;
           channelFailCounts.set(tileKey, fails);
-          // If this channel has never produced a valid frame and RTSP exited with 0 frames (like Doki ch 4..8, October ch 12..16),
-          // mark it dead immediately so auto_hide_empty removes the empty tile!
-          if (!verifiedWorkingChannels.has(tileKey)) {
+          const dvrHasAnyWorking = Array.from(verifiedWorkingChannels).some((k) => k.startsWith(`${dvr.id}:`));
+          if (!verifiedWorkingChannels.has(tileKey) && fails >= 2 && dvrHasAnyWorking) {
             deadChannelUntil.set(tileKey, {
               until: Date.now() + 180_000,
               error: `القناة رقم ${ch} غير موصلة على الـ DVR`,
@@ -1881,7 +1886,7 @@ export function createDahuaCctvManager({ db }) {
       if (!rHost) {
         throw new Error(`لم يتم تحديد الـ IP الخارجي لراوتر الفرع (${dvr.name})`);
       }
-      if (rState && rState.rtspOpen) {
+      if (rState && rState.rtspOpen && !hasValidRemCam) {
         ensureRtspLiveStream(dvr, rHost, rState.rtspPort || 554, ch, hd, 'router');
       }
       const cachedR = frameCache.get(cacheKey);
