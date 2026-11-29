@@ -1088,8 +1088,8 @@ export function createDahuaCctvManager({ db }) {
     // Using `-vsync 0` outputs every real camera frame at exact 1.0x real-world wallclock speed with zero filter buffering!
     const vf = hd
       ? (useMainSub ? 'scale=1280:720:flags=fast_bilinear' : 'scale=960:540:flags=bicubic,unsharp=3:3:0.55:3:3:0.0')
-      : 'scale=640:360:flags=fast_bilinear';
-    const qv = hd ? '3' : '5';
+      : 'scale=540:304:flags=fast_bilinear';
+    const qv = hd ? '3' : '6';
 
     const state = {
       proc: null,
@@ -3495,22 +3495,22 @@ export function createDahuaCctvManager({ db }) {
             '-loglevel', 'error',
             '-fflags', 'nobuffer',
             '-flags', 'low_delay',
-            '-probesize', '32768',
-            '-analyzeduration', '500000',
+            '-probesize', '16384',
+            '-analyzeduration', '220000',
             '-rtsp_transport', 'tcp',
             '-i', rtspUrl,
             '-vn',
-            '-acodec', 'pcm_s16le',
+            '-c:a', 'aac',
+            '-b:a', '32k',
             '-ar', '16000',
             '-ac', '1',
             '-flush_packets', '1',
-            '-f', 's16le',
+            '-f', 'adts',
             'pipe:1',
           ],
           { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
         );
         let gotRtspAudio = false;
-        let pcmCarry = Buffer.alloc(0);
         const wrapper = {
           destroy: () => {
             try { proc.kill(); } catch (_) { }
@@ -3526,13 +3526,7 @@ export function createDahuaCctvManager({ db }) {
             directAudioReqs.delete(streamKey);
             return;
           }
-          pcmCarry = pcmCarry.length ? Buffer.concat([pcmCarry, chunk]) : chunk;
-          // Emit in ~250ms chunks (8000 bytes @ 16kHz 16-bit mono) for silky smooth Web Audio playback
-          while (pcmCarry.length >= 6400) {
-            const slice = pcmCarry.subarray(0, 6400);
-            pcmCarry = pcmCarry.subarray(6400);
-            ingestRawAudioBytes(dvr.id, ch, 'audio/pcm16k', slice);
-          }
+          ingestRawAudioBytes(dvr.id, ch, 'audio/aac', chunk);
         });
 
         proc.on('close', () => {
@@ -3668,9 +3662,12 @@ export function createDahuaCctvManager({ db }) {
     let useDirectRouterAudio = false;
     let routerDvrForAudio = dvr;
     if (dvr.connection_mode === 'router') {
-      const rState = await ensureRouterDirectStatus(dvr, false);
-      const rHost = (rState && rState.routerHost) || String(dvr.router_host || '').trim();
-      const rPort = (rState && rState.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
+      const rCached = routerReachabilityCache.get(dvr.id);
+      if (!rCached || (Date.now() - rCached.checkedAt > 35_000)) {
+        ensureRouterDirectStatus(dvr, false).catch(() => { });
+      }
+      const rHost = (rCached && rCached.routerHost) || String(dvr.router_host || '').trim();
+      const rPort = (rCached && rCached.routerPort) || Number(dvr.router_http_port || 8085) || 8085;
       if (!rHost) {
         throw new Error(`عنوان راوتر الفرع (${dvr.name}) غير محدد`);
       }
