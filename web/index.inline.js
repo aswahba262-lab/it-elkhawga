@@ -7571,7 +7571,14 @@
       const ov = cctvTileStreamOverride.get(tileKey);
       if (ov === 'hd') return true;
       if (ov === 'sd') return false;
-      if (cctvStreamQualityMode === 'main') return true;
+      if (cctvStreamQualityMode === 'main') {
+        // VMS Bandwidth & CPU Guard: auto-cap simultaneous Main HD to <= 4 tiles (1x1 / 2x2)
+        // so 9/16/25-camera walls never choke 1Mbps branch VDSL upload or spawn 20+ HD transcoders.
+        // Individual tiles can still be forced to HD via their SD/HD badge, and enlarging opens Full HD.
+        if (pageTiles.length <= 4) return true;
+        if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
+        return false;
+      }
       if (cctvStreamQualityMode === 'sub') return false;
       if (pageTiles.length >= 2) {
         if (cctvFocusedTileKey && cctvFocusedTileKey === tileKey) return true;
@@ -7580,9 +7587,9 @@
       return true;
     };
 
-    const qualitySummaryLabel = cctvStreamQualityMode === 'main'
+    const qualitySummaryLabel = (cctvStreamQualityMode === 'main' && pageTiles.length <= 4)
       ? 'Main Stream HD'
-      : 'Sub Stream SD';
+      : (cctvStreamQualityMode === 'main' ? 'Smart SD (HD ≤4)' : 'Sub Stream SD');
 
     if ($('cctvActiveStatsBadge')) {
       $('cctvActiveStatsBadge').textContent =
