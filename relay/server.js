@@ -549,6 +549,7 @@ function json(res, status, body) {
       'Access-Control-Allow-Origin': CORS_ORIGIN,
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+      'Access-Control-Allow-Private-Network': 'true',
     });
     return res.end();
   }
@@ -561,6 +562,7 @@ function json(res, status, body) {
     'Access-Control-Allow-Origin': CORS_ORIGIN,
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+    'Access-Control-Allow-Private-Network': 'true',
   };
   if (res.__acceptGzip && raw.length >= 1024) {
     const gz = zlib.gzipSync(raw, { level: zlib.constants.Z_BEST_SPEED });

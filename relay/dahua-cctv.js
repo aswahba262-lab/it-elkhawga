@@ -4769,6 +4769,7 @@ export function createDahuaCctvManager({ db }) {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
       'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Private-Network': 'true',
     });
 
     if (res.socket && typeof res.socket.setNoDelay === 'function') {
@@ -4935,6 +4936,7 @@ export function createDahuaCctvManager({ db }) {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
       'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Private-Network': 'true',
     });
 
     if (res.socket && typeof res.socket.setNoDelay === 'function') {
