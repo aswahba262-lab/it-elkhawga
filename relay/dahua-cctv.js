@@ -4611,7 +4611,13 @@ export function createDahuaCctvManager({ db }) {
         try { prevDetach(); } catch (_) { }
       }
       for (const [k, oldHub] of activeFmp4Hubs.entries()) {
-        if (oldHub.dvrId === dvr.id && (!oldHub.hd || oldHub.ch !== Number(channel))) {
+        // Only stop background Sub-Stream hubs that have NO other active viewers (preserves multi-user concurrent viewing!)
+        if (
+          oldHub.dvrId === dvr.id &&
+          (!oldHub.hd || oldHub.ch !== Number(channel)) &&
+          oldHub.clients.size === 0 &&
+          oldHub.muxClients.size === 0
+        ) {
           if (oldHub.idleTimer) {
             clearTimeout(oldHub.idleTimer);
             oldHub.idleTimer = null;
@@ -4926,13 +4932,13 @@ export function createDahuaCctvManager({ db }) {
     res.on('close', detachAll);
     res.on('error', detachAll);
 
-    // Immediately stop previous wall streams not in the new view so switching branches frees 100% of router upload in 0ms!
+    // Immediately stop previous wall streams that have NO remaining active viewers (supports multi-user viewing while freeing unused streams in 0ms!)
     const requestedPrefixSet = new Set(
       validItems.map((it) => `${String((it && it.dvr_id) || '').trim()}:${Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1))}:${Boolean(it && it.hd) ? 1 : 0}`)
     );
     for (const [k, oldHub] of activeFmp4Hubs.entries()) {
       const pfx = `${oldHub.dvrId}:${oldHub.ch}:${oldHub.hd ? 1 : 0}`;
-      if (!requestedPrefixSet.has(pfx) && (Boolean(exclusive) || (oldHub.clients.size === 0 && oldHub.muxClients.size === 0))) {
+      if (!requestedPrefixSet.has(pfx) && oldHub.clients.size === 0 && oldHub.muxClients.size === 0) {
         if (oldHub.idleTimer) {
           clearTimeout(oldHub.idleTimer);
           oldHub.idleTimer = null;
