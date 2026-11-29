@@ -3073,7 +3073,13 @@ const server = http.createServer(async (req, res) => {
             proxyRes.on('data', (c) => chunks.push(c));
             proxyRes.on('end', () => {
               const rawBuf = Buffer.concat(chunks);
-              const outHeaders = { ...proxyRes.headers, Vary: 'Accept-Encoding' };
+              const outHeaders = {
+                ...proxyRes.headers,
+                Vary: 'Accept-Encoding',
+                'Access-Control-Allow-Origin': CORS_ORIGIN,
+                'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+                'Access-Control-Allow-Private-Network': 'true',
+              };
               if (res.__acceptGzip && rawBuf.length >= 1024 && !outHeaders['content-encoding']) {
                 const gz = zlib.gzipSync(rawBuf, { level: zlib.constants.Z_BEST_SPEED });
                 outHeaders['Content-Encoding'] = 'gzip';
@@ -3194,7 +3200,12 @@ const server = http.createServer(async (req, res) => {
           timeout: 25000,
         },
         (proxyRes) => {
-          const outHeaders = { ...proxyRes.headers };
+          const outHeaders = {
+            ...proxyRes.headers,
+            'Access-Control-Allow-Origin': CORS_ORIGIN,
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Allow-Private-Network': 'true',
+          };
           if (
             url.pathname === '/' ||
             url.pathname === '/index.html' ||
