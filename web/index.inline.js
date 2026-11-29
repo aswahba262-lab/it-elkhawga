@@ -8555,7 +8555,10 @@
     const warmCached = cctvFrameVault.get(tileKey);
     const fitCss = cctvAspectFitMode === 'contain' ? 'contain' : 'fill';
     img.style.objectFit = fitCss;
-    if (vid) vid.style.objectFit = fitCss;
+    if (vid) {
+      vid.style.objectFit = fitCss;
+      vid.style.display = 'none';
+    }
     if (warmCached && (warmCached.blob || warmCached.src)) {
       if (warmCached.blob) {
         const wUrl = URL.createObjectURL(warmCached.blob);
@@ -8651,6 +8654,7 @@
             cctvHdLastDataUrl = dUrl;
             img.src = dUrl;
             img.style.display = 'block';
+            if (vid) vid.style.display = 'none';
             if (empty) empty.style.display = 'none';
             hdFrameCounter += 1;
             const nowT = Date.now();

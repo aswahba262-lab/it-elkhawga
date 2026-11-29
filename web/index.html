@@ -2001,8 +2001,8 @@
 
               <!-- مساحة عرض الكاميرا المكبرة -->
               <div id="cctvHdViewport" style="position:relative;width:100%;height:100%;flex:1;background:#000000;overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;touch-action:none;">
-                <video id="cctvHdVideo" muted playsinline autoplay style="width:100%;height:100%;display:none;object-fit:fill;background:#000000;transform-origin:center center;transition:transform 0.08s ease-out;"></video>
-                <img id="cctvHdImg" alt="CCTV HD" draggable="false" style="width:100%;height:100%;display:none;object-fit:fill;transform-origin:center center;transition:transform 0.08s ease-out;">
+                <video id="cctvHdVideo" muted playsinline autoplay style="position:absolute;inset:0;width:100%;height:100%;display:none;object-fit:fill;background:#000000;transform-origin:center center;transition:transform 0.08s ease-out;"></video>
+                <img id="cctvHdImg" alt="CCTV HD" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;display:none;object-fit:fill;transform-origin:center center;transition:transform 0.08s ease-out;">
                 <div id="cctvHdEmpty" style="color:#94a3b8;font-size:14px;padding:48px;text-align:center;">⚡ جاري فتح البث الحي المباشر...</div>
 
                 <!-- لوحة تحكم الكاميرات المتحركة PTZ العائمة -->
@@ -2350,7 +2350,7 @@
     </div>
   </div>
 
-  <script src="tauri-shim.js?v=554"></script>
-  <script src="index.inline.js?v=554"></script>
+  <script src="tauri-shim.js?v=555"></script>
+  <script src="index.inline.js?v=555"></script>
 </body>
 </html>

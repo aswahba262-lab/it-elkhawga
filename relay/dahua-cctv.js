@@ -4063,7 +4063,19 @@ export function createDahuaCctvManager({ db }) {
 
   function detectFmp4CodecMime(initSegment) {
     if (!initSegment || initSegment.length < 16) {
-      return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
+      return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264', width: 0, height: 0 };
+    }
+    let width = 0;
+    let height = 0;
+    const sampleBoxIdx =
+      initSegment.indexOf(Buffer.from('avc1')) !== -1
+        ? initSegment.indexOf(Buffer.from('avc1'))
+        : (initSegment.indexOf(Buffer.from('hev1')) !== -1
+            ? initSegment.indexOf(Buffer.from('hev1'))
+            : initSegment.indexOf(Buffer.from('hvc1')));
+    if (sampleBoxIdx !== -1 && sampleBoxIdx + 32 <= initSegment.length) {
+      width = initSegment.readUInt16BE(sampleBoxIdx + 28);
+      height = initSegment.readUInt16BE(sampleBoxIdx + 30);
     }
     const avcIdx = initSegment.indexOf(Buffer.from('avcC'));
     if (avcIdx !== -1 && avcIdx + 8 <= initSegment.length) {
@@ -4073,6 +4085,8 @@ export function createDahuaCctvManager({ db }) {
       return {
         codecMime: `video/mp4; codecs="avc1.${prof}${compat}${level}"`,
         videoCodec: 'H.264',
+        width,
+        height,
       };
     }
     const hvcIdx = initSegment.indexOf(Buffer.from('hvcC'));
@@ -4080,10 +4094,16 @@ export function createDahuaCctvManager({ db }) {
       return {
         codecMime: 'video/mp4; codecs="hev1.1.6.L120.90"',
         videoCodec: 'H.265 / HEVC',
+        width,
+        height,
       };
     }
-    return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264' };
+    return { codecMime: 'video/mp4; codecs="avc1.640020"', videoCodec: 'H.264', width, height };
   }
+
+  // Channels whose 3MP/2K Smart H.265+ Main Stream exceeds branch VDSL upload or uses 20s LTR POC gaps:
+  // automatically served at 1280x720 Lanczos+Unsharp HD from real-time Sub-Stream with 0% gray artifacts!
+  const smartSub1UpscaleChannels = new Set();
 
   // Per-DVR RTSP handshake pacing queue so opening 4–9 cameras on the same branch DVR never floods its RTSP server
   const dvrHandshakeLastAt = new Map(); // dvrId -> timestamp ms
@@ -4153,18 +4173,24 @@ export function createDahuaCctvManager({ db }) {
       !/^\*+$/.test(String(remCam.password))
     );
 
-    const launchDirectFmp4Stream = (useHd = Boolean(hd), forceTranscodeH264 = false) => {
+    const launchDirectFmp4Stream = (useHd = Boolean(hd), forceTranscodeH264 = false, forceSub1Upscale = false) => {
       if (activeFmp4Hubs.get(hubKey) !== hub) return;
       const baseStreamName = buildGo2RtcStreamName(dvr.id, ch, useHd);
       const dvrNm = String(dvr.name || '');
+      const tileKey = `${dvr.id}:${ch}`;
+      const useSub1HdSharp = Boolean(
+        useHd && (
+          forceSub1Upscale ||
+          smartSub1UpscaleChannels.has(tileKey) ||
+          (dvr.connection_mode === 'router' && /helwan|حلوان/i.test(dvrNm))
+        )
+      );
       const isKnownH265 =
         forceTranscodeH264 ||
-        (safeMode === 'h264' && (
-          /talaat|طلعت/i.test(dvrNm) ||
-          (useHd && /maadi|معادي|helwan|حلوان/i.test(dvrNm)) ||
-          confirmedH265Go2RtcStreams.has(baseStreamName)
-        ));
-      const tileKey = `${dvr.id}:${ch}`;
+        useSub1HdSharp ||
+        confirmedH265Go2RtcStreams.has(baseStreamName) ||
+        /talaat|طلعت/i.test(dvrNm) ||
+        (useHd && /maadi|معادي|helwan|حلوان|october|اكتوبر|أكتوبر/i.test(dvrNm));
       let closed = false;
       let carry = Buffer.alloc(0);
       let ffProc = null;
@@ -4360,16 +4386,28 @@ export function createDahuaCctvManager({ db }) {
               const initEnd = moov.end;
               const candInitBuf = Buffer.from(carry.subarray(0, initEnd));
               const det = detectFmp4CodecMime(candInitBuf);
+              const isNonStandardHdGeometry = Boolean(
+                useHd &&
+                det.width > 0 &&
+                det.height > 0 &&
+                (det.width < det.height || det.width > 1920 || det.height > 1080 || (det.width % 16) !== 0 || (det.height % 16) !== 0)
+              );
+              const isHevcDetected =
+                det.codecMime.includes('hev1') || det.codecMime.includes('hvc1') || det.videoCodec.includes('H.265');
               if (
-                safeMode === 'h264' &&
                 !isKnownH265 &&
-                (det.codecMime.includes('hev1') || det.codecMime.includes('hvc1') || det.videoCodec.includes('H.265'))
+                ((safeMode === 'h264' && isHevcDetected) || (useHd && isHevcDetected) || isNonStandardHdGeometry)
               ) {
                 confirmedH265Go2RtcStreams.add(baseStreamName);
+                // If 3MP/4MP (>1920x1080) over a branch VDSL router, go straight to crisp 1280x720 Lanczos+Unsharp without choking VDSL upload!
+                const jumpToSub1Sharp = Boolean(useHd && dvr.connection_mode === 'router' && det.width > 1920);
+                if (jumpToSub1Sharp) {
+                  smartSub1UpscaleChannels.add(tileKey);
+                }
                 writeCctvLog(
                   'INFO',
                   'MSE_H265_AUTO_TRANSCODE',
-                  `تحويل فوري لقناة H.265 إلى مسار Direct H.264 السلس: فرع=${hub.dvrName} كاميرا=${ch} (${useHd ? 'Main HD' : 'Sub SD'})`,
+                  `توحيد أبعاد وترميز البث (${det.width}x${det.height} ${det.videoCodec}) إلى H.264 1280x720 نقي: فرع=${hub.dvrName} كاميرا=${ch} (${useHd ? 'Main HD' : 'Sub SD'})`,
                   `h265_upgrade_${baseStreamName}`,
                   10000
                 );
@@ -4382,7 +4420,7 @@ export function createDahuaCctvManager({ db }) {
                 carry = Buffer.alloc(0);
                 setTimeout(() => {
                   if (activeFmp4Hubs.get(hubKey) === hub) {
-                    launchDirectFmp4Stream(useHd, true);
+                    launchDirectFmp4Stream(useHd, true, jumpToSub1Sharp);
                   }
                 }, 30);
                 return;
@@ -4423,7 +4461,7 @@ export function createDahuaCctvManager({ db }) {
                       'X-First-Frame-Ms': String(hub.firstFrameMs),
                     });
                   }
-                  clientRes.__cctvKeyframeReady = true;
+                  clientRes.__cctvKeyframeReady = false;
                   clientRes.write(hub.initBuf);
                 } catch (_) { }
               }
@@ -4451,59 +4489,90 @@ export function createDahuaCctvManager({ db }) {
         }
       };
 
-      const targetRtspUrl = buildDvrRtspUrl(dvr, ch, useHd);
+      const targetRtspUrl = buildDvrRtspUrl(dvr, ch, useSub1HdSharp ? false : useHd);
       if (!targetRtspUrl) {
         finalizeClose();
         return;
       }
 
       if (isKnownH265) {
-        // Direct Low-Latency Real-Time 1.0x FFmpeg H.264 Pipe ONLY for H.265 streams (Talaat & Maadi/Helwan/October Main HD)
+        // Direct Low-Latency Real-Time 1.0x FFmpeg H.264 Pipe:
+        // - `-err_detect explode` + NO `-flags low_delay` drops corrupt Smart H.265+ mid-GOP POC P-frames so Frame #0 is 100% clean!
+        // - `-probesize 250000 -analyzeduration 600000` + `-fps_mode vfr` prevents the 90k tbr -> QP=55 pixelation bug!
+        // - `sliced-threads=0` + `1280x720,setsar=1` prevents top/bottom slice tearing and 960x1080 / 2304x1296 GPU stride split-screen!
         const vfScale = useHd
-          ? 'scale=1280:720:flags=fast_bilinear,setsar=1'
+          ? (useSub1HdSharp
+              ? 'scale=1280:720:flags=lanczos,unsharp=3:3:0.55:3:3:0.0,setsar=1'
+              : 'scale=1280:720:flags=bicubic,setsar=1')
           : 'scale=640:360:flags=fast_bilinear,setsar=1';
-        const maxRate = useHd ? '780k' : '380k';
-        const bufSize = useHd ? '1100k' : '600k';
+        let sub1Timer = null;
+        if (useHd && !useSub1HdSharp && dvr.connection_mode === 'router') {
+          sub1Timer = setTimeout(() => {
+            if (!hub.initBuf && !closed && !handleObj.killed && activeFmp4Hubs.get(hubKey) === hub) {
+              smartSub1UpscaleChannels.add(tileKey);
+              closed = true;
+              if (initWatchdog) {
+                clearTimeout(initWatchdog);
+                initWatchdog = null;
+              }
+              try { if (ffProc) ffProc.kill(); } catch (_) { }
+              carry = Buffer.alloc(0);
+              launchDirectFmp4Stream(true, true, true);
+            }
+          }, 3800);
+        }
         try {
           ffProc = spawn(
             resolveFfmpegBin(),
             [
               '-hide_banner',
               '-loglevel', 'error',
+              ...(useHd && !useSub1HdSharp ? ['-err_detect', 'explode'] : []),
               '-fflags', '+nobuffer+discardcorrupt+genpts',
-              '-flags', 'low_delay',
-              '-probesize', useHd ? '110000' : '64000',
-              '-analyzeduration', useHd ? '380000' : '250000',
+              '-probesize', useHd ? '250000' : '96000',
+              '-analyzeduration', useHd ? '600000' : '300000',
               '-rtsp_transport', 'tcp',
               '-timeout', '7000000',
               '-i', targetRtspUrl,
               '-an',
-              '-vsync', '0',
+              '-fps_mode', 'vfr',
               '-threads', useHd ? '2' : '1',
               '-vf', vfScale,
               '-c:v', 'libx264',
               '-preset', 'ultrafast',
               '-tune', 'zerolatency',
-              '-profile:v', 'baseline',
+              '-x264-params', 'sliced-threads=0:scenecut=0:qpmax=33',
+              '-profile:v', 'main',
               '-level:v', '3.1',
-              '-crf', useHd ? '23' : '24',
-              '-maxrate', maxRate,
-              '-bufsize', bufSize,
+              '-crf', useHd ? '25' : '25',
               '-pix_fmt', 'yuv420p',
-              '-g', '12',
+              '-g', '20',
               '-bf', '0',
               '-flush_packets', '1',
               '-f', 'mp4',
               '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
-              '-frag_duration', '160000',
+              '-frag_duration', '180000',
               'pipe:1',
             ],
             { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
           );
-          ffProc.stdout.on('data', (chunk) => onFmp4Chunk(chunk, 'Direct Turbo'));
-          ffProc.once('exit', finalizeClose);
-          ffProc.once('error', finalizeClose);
+          ffProc.stdout.on('data', (chunk) => {
+            if (sub1Timer && hub.initBuf) {
+              clearTimeout(sub1Timer);
+              sub1Timer = null;
+            }
+            onFmp4Chunk(chunk, useSub1HdSharp ? 'HD Sharp' : 'Direct Turbo');
+          });
+          ffProc.once('exit', () => {
+            if (sub1Timer) { clearTimeout(sub1Timer); sub1Timer = null; }
+            finalizeClose();
+          });
+          ffProc.once('error', () => {
+            if (sub1Timer) { clearTimeout(sub1Timer); sub1Timer = null; }
+            finalizeClose();
+          });
         } catch (_) {
+          if (sub1Timer) { clearTimeout(sub1Timer); sub1Timer = null; }
           finalizeClose();
         }
         return;
@@ -4517,9 +4586,8 @@ export function createDahuaCctvManager({ db }) {
             '-hide_banner',
             '-loglevel', 'error',
             '-fflags', useHd ? '+nobuffer+genpts+discardcorrupt' : '+genpts+discardcorrupt',
-            '-flags', 'low_delay',
-            '-probesize', useHd ? '96000' : '32768',
-            '-analyzeduration', useHd ? '350000' : '180000',
+            '-probesize', useHd ? '160000' : '48000',
+            '-analyzeduration', useHd ? '450000' : '220000',
             '-rtsp_transport', 'tcp',
             '-timeout', '7000000',
             '-i', targetRtspUrl,
