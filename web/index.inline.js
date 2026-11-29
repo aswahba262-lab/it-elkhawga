@@ -5200,6 +5200,7 @@
 
   let cctvWebRtcAvailableState = 'unknown'; // 'unknown' | 'ok' | 'blocked'
   let cctvWebRtcCheckedAt = 0;
+  const cctvTabSessionId = 'tab_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
 
   function buildCctvTileDomId(dvrId, channel) {
     const safeDvr = String(dvrId || '').replace(/[^A-Za-z0-9_-]/g, '_');
@@ -6634,6 +6635,8 @@
       if (telemetryTimer) clearInterval(telemetryTimer);
       lastMeasureAt = Date.now();
       bytesCounter = 0;
+      let lastVideoPos = -1;
+      let stallCount = 0;
       telemetryTimer = setInterval(() => {
         if (cancelled || !videoEl) return;
         const nowMs = Date.now();
@@ -6642,11 +6645,34 @@
         bytesCounter = 0;
         lastMeasureAt = nowMs;
 
-        // Smooth steady playback at 1.0x natural speed without cyclic hard-seeks or buffer underruns:
-        // Only hard-seek if the tab was backgrounded and lag exceeded 10 seconds; otherwise use a gentle 1.04x
-        // playbackRate nudge when lag drifts above threshold so motion stays 100% smooth and natural.
+        // Smooth steady playback + automatic TimeRanges gap-jumper & freeze healer:
         if (videoEl.buffered && videoEl.buffered.length > 0) {
-          const bufEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
+          const bLen = videoEl.buffered.length;
+          const firstStart = videoEl.buffered.start(0);
+          const bufEnd = videoEl.buffered.end(bLen - 1);
+          const lastRangeStart = videoEl.buffered.start(bLen - 1);
+
+          // Jump immediately if playhead is before first buffered range or stuck at a disjoint TimeRanges gap
+          if (videoEl.currentTime < firstStart - 0.05) {
+            try { videoEl.currentTime = firstStart + 0.04; } catch (_) { }
+          } else if (bLen > 1 && videoEl.currentTime < lastRangeStart - 0.05 && videoEl.currentTime >= videoEl.buffered.end(0) - 0.15) {
+            try { videoEl.currentTime = Math.max(lastRangeStart, bufEnd - 0.45); } catch (_) { }
+          }
+
+          // Detect frozen playhead when data exists ahead in buffer (e.g. analog Main Stream B-frame/underrun)
+          const curT = Number(videoEl.currentTime || 0);
+          if (Math.abs(curT - lastVideoPos) < 0.02) {
+            stallCount += 1;
+            if (stallCount >= 2 && bufEnd - curT > 0.35) {
+              try { videoEl.currentTime = Math.max(lastRangeStart, bufEnd - 0.35); } catch (_) { }
+              try { videoEl.play().catch(() => { }); } catch (_) { }
+              stallCount = 0;
+            }
+          } else {
+            lastVideoPos = curT;
+            stallCount = 0;
+          }
+
           const lagSec = Math.max(0, bufEnd - videoEl.currentTime);
           const hardJumpThreshold = 9.0;
           const gentleCatchupThreshold = cctvBufferMode === 'smooth3s' ? 4.0 : 2.8;
@@ -6795,6 +6821,7 @@
         channel: String(channel || 1),
         hd: hd ? '1' : '0',
         mode: remuxMode,
+        tab_sid: cctvTabSessionId,
         _t: String(Date.now()),
       });
       if (tok) qs.set('token', tok);
@@ -6804,7 +6831,7 @@
         if (abortCtrl) {
           try { abortCtrl.abort(); } catch (_) { }
         }
-      }, 9500);
+      }, 13500);
 
       const resp = await fetch(mseUrl, {
         method: 'GET',
@@ -6894,32 +6921,36 @@
         }
       };
 
+      const maybeStartHdPlayback = () => {
+        if (startedPlayback || cancelled || !videoEl || videoEl.readyState < 2 || !(videoEl.videoWidth > 0)) return;
+        let bufSpan = 0;
+        try {
+          if (videoEl.buffered && videoEl.buffered.length > 0) {
+            const idxB = videoEl.buffered.length - 1;
+            const bStart = videoEl.buffered.start(idxB);
+            const bEnd = videoEl.buffered.end(idxB);
+            bufSpan = bEnd - bStart;
+            // Skip Dahua DVR's historical GOP burst on connect so video starts right at the real live edge!
+            if (bufSpan > 0.9) {
+              videoEl.currentTime = Math.max(bStart, bEnd - 0.42);
+            } else if (videoEl.currentTime < bStart) {
+              videoEl.currentTime = bStart;
+            }
+          }
+        } catch (_) { }
+        if (bufSpan >= 0.22 || videoEl.readyState >= 3 || Date.now() - sessionStartAt > 1250) {
+          startedPlayback = true;
+          videoEl.play().catch(() => { });
+          markVideoPlaying(
+            remuxMode === 'copy' ? 'MSE 0-Copy' : 'MSE H.264',
+            detectedCodec
+          );
+        }
+      };
+
       sourceBuffer.addEventListener('updateend', () => {
         appending = false;
-        if (!startedPlayback && videoEl && videoEl.readyState >= 2) {
-          let bufSpan = 0;
-          try {
-            if (videoEl.buffered && videoEl.buffered.length > 0) {
-              const bStart = videoEl.buffered.start(videoEl.buffered.length - 1);
-              const bEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
-              bufSpan = bEnd - bStart;
-              // Skip Dahua DVR's 3-second historical GOP burst on connect so video starts right at the real live edge!
-              if (bufSpan > 0.9) {
-                videoEl.currentTime = Math.max(bStart, bEnd - 0.45);
-              } else if (videoEl.currentTime < bStart) {
-                videoEl.currentTime = bStart;
-              }
-            }
-          } catch (_) { }
-          if (bufSpan >= 0.25 || Date.now() - sessionStartAt > 1800) {
-            startedPlayback = true;
-            videoEl.play().catch(() => { });
-            markVideoPlaying(
-              remuxMode === 'copy' ? 'MSE 0-Copy' : 'MSE H.264',
-              detectedCodec
-            );
-          }
-        }
+        maybeStartHdPlayback();
         // Trim buffered history older than 18 seconds once every ~14s so RAM stays 100% flat without thrashing SourceBuffer
         try {
           if (
@@ -6939,16 +6970,9 @@
         pumpSourceBuffer();
       });
 
-      videoEl.addEventListener('loadeddata', () => {
-        if (!startedPlayback) {
-          startedPlayback = true;
-          videoEl.play().catch(() => { });
-          markVideoPlaying(
-            remuxMode === 'copy' ? 'MSE 0-Copy' : 'MSE H.264',
-            detectedCodec
-          );
-        }
-      }, { once: true });
+      videoEl.addEventListener('canplay', () => {
+        maybeStartHdPlayback();
+      });
 
       const reader = resp.body.getReader();
       (async () => {
@@ -7008,7 +7032,10 @@
       }
 
       try {
+        // Use WebRTC UDP only for Sub-Stream (`!hd`): Analog/Hybrid DVR Main Stream HD (`subtype=0`)
+        // frequently uses H.265/HEVC (October/Maadi/Helwan/Talaat) or 4.5s GOPs where Direct fMP4/MSE locks 2x faster without cold-start timeout!
         const canTryWebRtc =
+          !hd &&
           cctvWebRtcAvailableState === 'ok' &&
           typeof RTCPeerConnection !== 'undefined' &&
           window.location &&
@@ -7285,12 +7312,54 @@
 
       for (let i = 0; i < slotStates.length; i++) {
         const st = slotStates[i];
-        if (!st.startedPlayback || !st.videoEl) continue;
+        if (!st || st.failed || !st.videoEl) continue;
+        if (!st.startedPlayback) {
+          if (st.videoEl.readyState >= 2 && st.videoEl.videoWidth > 0 && st.videoEl.buffered && st.videoEl.buffered.length > 0) {
+            try {
+              const idxB = st.videoEl.buffered.length - 1;
+              const bStart = st.videoEl.buffered.start(idxB);
+              const bEnd = st.videoEl.buffered.end(idxB);
+              if (bEnd - bStart >= 0.15) {
+                st.startedPlayback = true;
+                st.videoEl.style.display = 'block';
+                if (st.imgFallbackEl) st.imgFallbackEl.style.display = 'none';
+                if (st.statusOverlayEl) st.statusOverlayEl.style.display = 'none';
+                st.videoEl.currentTime = bEnd - bStart > 0.9 ? Math.max(bStart, bEnd - 0.42) : bStart;
+                st.videoEl.play().catch(() => { });
+              }
+            } catch (_) { }
+          }
+          continue;
+        }
         const kbps = st.bytesCounter > 0 ? Math.max(40, Math.round((st.bytesCounter * 8) / (dtSec * 1000))) : (st.hd ? 420 : 135);
         st.bytesCounter = 0;
 
         if (st.videoEl.buffered && st.videoEl.buffered.length > 0) {
-          const bufEnd = st.videoEl.buffered.end(st.videoEl.buffered.length - 1);
+          const bLen = st.videoEl.buffered.length;
+          const firstStart = st.videoEl.buffered.start(0);
+          const lastStart = st.videoEl.buffered.start(bLen - 1);
+          const bufEnd = st.videoEl.buffered.end(bLen - 1);
+
+          // Auto-heal disjoint TimeRanges gaps (e.g. warm hub reconnect) so small tiles NEVER freeze!
+          if (st.videoEl.currentTime < firstStart - 0.05) {
+            try { st.videoEl.currentTime = firstStart + 0.04; } catch (_) { }
+          } else if (bLen > 1 && st.videoEl.currentTime < lastStart - 0.05 && st.videoEl.currentTime >= st.videoEl.buffered.end(0) - 0.15) {
+            try { st.videoEl.currentTime = Math.max(lastStart, bufEnd - 0.42); } catch (_) { }
+          }
+
+          const curPos = Number(st.videoEl.currentTime || 0);
+          if (st._lastPos !== undefined && Math.abs(curPos - st._lastPos) < 0.02) {
+            st._stallTicks = (st._stallTicks || 0) + 1;
+            if (st._stallTicks >= 2 && bufEnd - curPos > 0.35) {
+              try { st.videoEl.currentTime = Math.max(lastStart, bufEnd - 0.35); } catch (_) { }
+              try { st.videoEl.play().catch(() => { }); } catch (_) { }
+              st._stallTicks = 0;
+            }
+          } else {
+            st._lastPos = curPos;
+            st._stallTicks = 0;
+          }
+
           const lagSec = Math.max(0, bufEnd - st.videoEl.currentTime);
           const gentleCatchup = cctvBufferMode === 'smooth3s' ? 4.0 : 2.8;
           const steadyTarget = cctvBufferMode === 'smooth3s' ? 2.4 : 1.1;
@@ -7314,6 +7383,17 @@
     }, 1250);
 
     let muxWorker = null;
+    let muxReconnectScheduled = false;
+    const scheduleFullMuxReconnect = () => {
+      if (cancelled || muxReconnectScheduled || boundEpoch !== cctvStreamEpoch) return;
+      muxReconnectScheduled = true;
+      setTimeout(() => {
+        if (!cancelled && boundEpoch === cctvStreamEpoch && $('view-cameras') && $('view-cameras').classList.contains('active') && cctvActiveSubTab === 'live' && !($('cctvHdModal') && $('cctvHdModal').classList.contains('show'))) {
+          renderCctvWall();
+        }
+      }, 1100);
+    };
+
     const handleSlotError = (st, errObj) => {
       if (!st || cancelled || boundEpoch !== cctvStreamEpoch) return;
       st.failed = true;
@@ -7324,6 +7404,26 @@
       }
       if (errObj && errObj.code === 'bridge_fallback' && st.tileInfo && boundEpoch === cctvStreamEpoch) {
         st.fallbackPlayer = startWallBinaryStreamSession([st.tileInfo], shouldUseHdFn, boundEpoch);
+        return;
+      }
+      if (errObj && errObj.code === 'stream_closed' && st.tileInfo && boundEpoch === cctvStreamEpoch) {
+        setTimeout(() => {
+          if (!cancelled && boundEpoch === cctvStreamEpoch && !($('cctvHdModal') && $('cctvHdModal').classList.contains('show'))) {
+            st.fallbackPlayer = startNextGenVideoStreamSession({
+              dvrId: st.dvrId,
+              channel: st.channel,
+              hd: st.hd,
+              staggerMs: 120,
+              videoEl: st.videoEl,
+              imgFallbackEl: st.imgFallbackEl,
+              statusOverlayEl: st.statusOverlayEl,
+              statusDotEl: st.statusDotEl,
+              fpsBadgeEl: st.fpsBadgeEl,
+              timeBadgeEl: st.timeBadgeEl,
+              codecBadgeEl: null,
+            });
+          }
+        }, 900);
         return;
       }
       if (st.statusDotEl) st.statusDotEl.style.background = '#ef4444';
@@ -7345,7 +7445,9 @@
         hd: st.hd,
         mode: 'h264',
       }));
-      const muxUrl = `${absOrigin}/api/cctv/mse-mux` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
+      const muxQs = new URLSearchParams({ tab_sid: cctvTabSessionId });
+      if (tok) muxQs.set('token', tok);
+      const muxUrl = `${absOrigin}/api/cctv/mse-mux?${muxQs.toString()}`;
 
       // Offload all HTTP stream reading, binary framing, and 55ms chunk coalescing to a Dedicated Web Worker Thread!
       muxWorker = spawnCctvMuxWorker();
@@ -7368,6 +7470,8 @@
             }
           } else if (msg.type === 'slot_err') {
             handleSlotError(slotStates[msg.slotIdx], msg.err || {});
+          } else if (msg.type === 'ended' || msg.type === 'fatal') {
+            scheduleFullMuxReconnect();
           }
         };
         muxWorker.postMessage({
@@ -7459,9 +7563,13 @@
           telemetryTimer = null;
         }
         if (muxWorker) {
-          try { muxWorker.postMessage({ cmd: 'stop' }); } catch (_) { }
-          try { muxWorker.terminate(); } catch (_) { }
+          const wRef = muxWorker;
           muxWorker = null;
+          try { wRef.postMessage({ cmd: 'stop' }); } catch (_) { }
+          // Give the Worker 140ms to execute ctrl.abort() cleanly on the fetch stream before hard-terminating
+          setTimeout(() => {
+            try { wRef.terminate(); } catch (_) { }
+          }, 140);
         }
         if (abortCtrl) {
           try { abortCtrl.abort(); } catch (_) { }
@@ -7824,10 +7932,6 @@
           cctvWebRtcCheckedAt = Date.now();
           try { testPc.close(); } catch (_) { }
           testPc = null;
-          // Upgrade live wall seamlessly to native UDP WebRTC!
-          if ($('view-cameras') && $('view-cameras').classList.contains('active') && cctvActiveSubTab === 'live' && !($('cctvHdModal') && $('cctvHdModal').classList.contains('show'))) {
-            renderCctvWall();
-          }
         } catch (_) {
           cctvWebRtcAvailableState = 'blocked';
           cctvWebRtcCheckedAt = Date.now();
@@ -7836,10 +7940,10 @@
       })();
     }
 
-    // Smart Dual-Engine Dispatch:
-    // 1. When WebRTC UDP (:8794) is verified reachable (`cctvWebRtcAvailableState === 'ok'`), run native C++ WebRTC (UDP) (~200ms latency, 0 :8787 proxy hops)!
-    // 2. Otherwise (or while probing), run our Dedicated Background Web Worker 1-Socket MSE Engine!
-    if (cctvWebRtcAvailableState === 'ok' && pageTiles.length <= 9) {
+    // Smart Engine Dispatch:
+    // Keep ALL multi-camera grids (>= 2 tiles) on the 1-Socket Dedicated Worker MSE-MUX engine so the browser
+    // NEVER opens 4–9 parallel connections or hits HTTP/1.1 connection limits; use direct single-session only for 1x1!
+    if (cctvWebRtcAvailableState === 'ok' && pageTiles.length === 1) {
       pageTiles.forEach((tileInfo, idx) => {
         const tileKey = tileInfo.dvrId + ':' + tileInfo.channel;
         const tileId = buildCctvTileDomId(tileInfo.dvrId, tileInfo.channel);
@@ -9649,8 +9753,11 @@
         hdModal.style.height = isFs ? 'calc(100vh - 12px)' : 'calc(100vh - 108px)';
       }
       wakeCctvHdHud();
-      if (!isHdOpen && $('view-cameras') && $('view-cameras').classList.contains('active')) {
-        renderCctvWall();
+      // Update wall container height smoothly in-place on fullscreen enter/exit WITHOUT destroying & rebuilding <video> players!
+      const wall = $('cctvWallGrid');
+      if (wall && cctvRenderedPageTiles && cctvRenderedPageTiles.length > 0) {
+        wall.style.height = isFs ? 'calc(100vh - 54px)' : 'calc(100vh - 146px)';
+        wall.style.minHeight = isFs ? 'calc(100vh - 54px)' : '500px';
       }
     });
 

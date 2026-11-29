@@ -4087,6 +4087,17 @@ export function createDahuaCctvManager({ db }) {
 
   // Per-DVR RTSP handshake pacing queue so opening 4–9 cameras on the same branch DVR never floods its RTSP server
   const dvrHandshakeLastAt = new Map(); // dvrId -> timestamp ms
+  const activeTabMuxSessions = new Map(); // tabSid -> detachAll() for instant 0ms mux teardown across proxies
+
+  function extractTabSidFromReq(req) {
+    try {
+      if (!req || !req.url) return '';
+      const u = new URL(req.url, 'http://127.0.0.1');
+      return String(u.searchParams.get('tab_sid') || '').trim().slice(0, 64);
+    } catch (_) {
+      return '';
+    }
+  }
 
   function getOrCreateFmp4Hub(dvr, channel, hd = false, mode = 'h264') {
     const ch = Math.max(1, Math.min(64, Number(channel || 1) || 1));
@@ -4285,7 +4296,7 @@ export function createDahuaCctvManager({ db }) {
         hub.muxClients.clear();
       };
 
-      const watchdogTimeoutMs = useHd ? 5500 : 6200;
+      const watchdogTimeoutMs = useHd ? 9500 : 6500;
       initWatchdog = setTimeout(() => {
         if (!hub.initBuf && !closed) {
           try { if (ffProc) ffProc.kill(); } catch (_) { }
@@ -4295,22 +4306,36 @@ export function createDahuaCctvManager({ db }) {
 
       const broadcastFragment = (fragBuf) => {
         hub.latestFragment = fragBuf;
-        if (isKeyframeMoofFragment(fragBuf)) {
+        const isKf = isKeyframeMoofFragment(fragBuf);
+        if (isKf) {
           hub.gopChunks = [fragBuf];
+          hub.gopBytes = fragBuf.length;
           hub.isKeyframeAligned = true;
-        } else if (hub.gopChunks.length > 0 && hub.gopChunks.length < 14) {
-          hub.gopChunks.push(fragBuf);
+        } else if (hub.isKeyframeAligned && hub.gopChunks.length > 0) {
+          if ((hub.gopBytes || 0) + fragBuf.length <= 2 * 1024 * 1024 && hub.gopChunks.length < 96) {
+            hub.gopChunks.push(fragBuf);
+            hub.gopBytes = (hub.gopBytes || 0) + fragBuf.length;
+          } else {
+            // GOP exceeded safety cap: clear partial GOP instead of keeping [0..13] and creating a mid-GOP timestamp hole!
+            hub.gopChunks = [];
+            hub.gopBytes = 0;
+            hub.isKeyframeAligned = false;
+          }
         }
         for (const clientRes of hub.clients) {
           try {
             if (clientRes.headersSent && !clientRes.writableEnded) {
+              if (!clientRes.__cctvKeyframeReady) {
+                if (!isKf) continue;
+                clientRes.__cctvKeyframeReady = true;
+              }
               clientRes.write(fragBuf);
             }
           } catch (_) { }
         }
         for (const muxCb of hub.muxClients) {
           try {
-            muxCb({ type: 'chunk', hub, data: fragBuf });
+            muxCb({ type: 'chunk', hub, data: fragBuf, isKeyframe: isKf });
           } catch (_) { }
         }
       };
@@ -4398,6 +4423,7 @@ export function createDahuaCctvManager({ db }) {
                       'X-First-Frame-Ms': String(hub.firstFrameMs),
                     });
                   }
+                  clientRes.__cctvKeyframeReady = true;
                   clientRes.write(hub.initBuf);
                 } catch (_) { }
               }
@@ -4432,12 +4458,12 @@ export function createDahuaCctvManager({ db }) {
       }
 
       if (isKnownH265) {
-        // Direct Low-Latency Real-Time 1.0x FFmpeg H.264 Pipe ONLY for H.265 streams (Talaat & Maadi/Helwan Main HD)
+        // Direct Low-Latency Real-Time 1.0x FFmpeg H.264 Pipe ONLY for H.265 streams (Talaat & Maadi/Helwan/October Main HD)
         const vfScale = useHd
-          ? 'scale=1280:720:flags=fast_bilinear'
-          : 'scale=640:360:flags=fast_bilinear';
-        const maxRate = useHd ? '1100k' : '380k';
-        const bufSize = useHd ? '1600k' : '600k';
+          ? 'scale=1280:720:flags=fast_bilinear,setsar=1'
+          : 'scale=640:360:flags=fast_bilinear,setsar=1';
+        const maxRate = useHd ? '780k' : '380k';
+        const bufSize = useHd ? '1100k' : '600k';
         try {
           ffProc = spawn(
             resolveFfmpegBin(),
@@ -4446,10 +4472,10 @@ export function createDahuaCctvManager({ db }) {
               '-loglevel', 'error',
               '-fflags', '+nobuffer+discardcorrupt+genpts',
               '-flags', 'low_delay',
-              '-probesize', useHd ? '180000' : '64000',
-              '-analyzeduration', useHd ? '500000' : '250000',
+              '-probesize', useHd ? '110000' : '64000',
+              '-analyzeduration', useHd ? '380000' : '250000',
               '-rtsp_transport', 'tcp',
-              '-timeout', '6500000',
+              '-timeout', '7000000',
               '-i', targetRtspUrl,
               '-an',
               '-vsync', '0',
@@ -4460,7 +4486,7 @@ export function createDahuaCctvManager({ db }) {
               '-tune', 'zerolatency',
               '-profile:v', 'baseline',
               '-level:v', '3.1',
-              '-crf', useHd ? '22' : '24',
+              '-crf', useHd ? '23' : '24',
               '-maxrate', maxRate,
               '-bufsize', bufSize,
               '-pix_fmt', 'yuv420p',
@@ -4483,19 +4509,19 @@ export function createDahuaCctvManager({ db }) {
         return;
       }
 
-      // 0% CPU Native Zero-Transcode Remux (-c:v copy) — fast 32KB probe for instant lock
+      // 0% CPU Native Zero-Transcode Remux (-c:v copy) — tuned probe for instant Analog/IP lock
       try {
         ffProc = spawn(
           resolveFfmpegBin(),
           [
             '-hide_banner',
             '-loglevel', 'error',
-            '-fflags', '+genpts+discardcorrupt',
+            '-fflags', useHd ? '+nobuffer+genpts+discardcorrupt' : '+genpts+discardcorrupt',
             '-flags', 'low_delay',
-            '-probesize', useHd ? '320000' : '32768',
-            '-analyzeduration', useHd ? '900000' : '180000',
+            '-probesize', useHd ? '96000' : '32768',
+            '-analyzeduration', useHd ? '350000' : '180000',
             '-rtsp_transport', 'tcp',
-            '-timeout', '6000000',
+            '-timeout', '7000000',
             '-i', targetRtspUrl,
             '-an',
             '-c:v', 'copy',
@@ -4575,9 +4601,15 @@ export function createDahuaCctvManager({ db }) {
       return;
     }
 
-    // If opening an enlarged HD stream (`hd === true`), immediately stop any background Sub-Stream hubs on the SAME DVR
-    // so slow VDSL branch routers (e.g. Maadi / Helwan) dedicate 100% of their upload bandwidth to the enlarged HD camera!
+    // If opening an enlarged HD stream (`hd === true`), immediately detach any active wall mux session for this browser tab
+    // AND stop background Sub-Stream hubs on the SAME DVR so slow VDSL branch routers dedicate 100% of upload to the enlarged camera!
+    const tabSid = extractTabSidFromReq(req);
     if (hd) {
+      if (tabSid && activeTabMuxSessions.has(tabSid)) {
+        const prevDetach = activeTabMuxSessions.get(tabSid);
+        activeTabMuxSessions.delete(tabSid);
+        try { prevDetach(); } catch (_) { }
+      }
       for (const [k, oldHub] of activeFmp4Hubs.entries()) {
         if (oldHub.dvrId === dvr.id && (!oldHub.hd || oldHub.ch !== Number(channel))) {
           if (oldHub.idleTimer) {
@@ -4604,6 +4636,7 @@ export function createDahuaCctvManager({ db }) {
       hub.idleTimer = null;
     }
 
+    res.__cctvKeyframeReady = false;
     hub.clients.add(res);
 
     if (hub.initBuf) {
@@ -4621,6 +4654,7 @@ export function createDahuaCctvManager({ db }) {
       try {
         res.write(hub.initBuf);
         if (hub.isKeyframeAligned && hub.gopChunks && hub.gopChunks.length > 0) {
+          res.__cctvKeyframeReady = true;
           res.write(Buffer.concat(hub.gopChunks));
         }
       } catch (_) { }
@@ -4851,16 +4885,26 @@ export function createDahuaCctvManager({ db }) {
       } catch (_) { }
     };
 
+    const tabSid = extractTabSidFromReq(req);
+    if (tabSid && activeTabMuxSessions.has(tabSid)) {
+      const prevDetach = activeTabMuxSessions.get(tabSid);
+      activeTabMuxSessions.delete(tabSid);
+      try { prevDetach(); } catch (_) { }
+    }
+
     const subscriptions = []; // Array<{ hub, cb }>
 
     const detachAll = () => {
       if (closed) return;
       closed = true;
+      if (tabSid && activeTabMuxSessions.get(tabSid) === detachAll) {
+        activeTabMuxSessions.delete(tabSid);
+      }
       for (const sub of subscriptions) {
         const { hub, cb } = sub;
         hub.muxClients.delete(cb);
         if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
-          const keepWarmMs = 3500;
+          const keepWarmMs = 5500;
           hub.idleTimer = setTimeout(() => {
             if (hub.clients.size === 0 && hub.muxClients.size === 0) {
               try { if (hub.proc) hub.proc.kill(); } catch (_) { }
@@ -4871,7 +4915,12 @@ export function createDahuaCctvManager({ db }) {
         }
       }
       subscriptions.length = 0;
+      try { if (!res.writableEnded) res.end(); } catch (_) { }
     };
+
+    if (tabSid) {
+      activeTabMuxSessions.set(tabSid, detachAll);
+    }
 
     req.on('close', detachAll);
     res.on('close', detachAll);
@@ -4943,6 +4992,7 @@ export function createDahuaCctvManager({ db }) {
         }
 
         let sentMeta = false;
+        let sentKeyframe = false;
         const sendMetaOnce = () => {
           if (sentMeta || closed) return;
           sentMeta = true;
@@ -4962,9 +5012,14 @@ export function createDahuaCctvManager({ db }) {
           if (closed) return;
           if (evt.type === 'init') {
             sendMetaOnce();
+            sentKeyframe = true;
             writeMuxPacket(slotIdx, 2, evt.data);
           } else if (evt.type === 'chunk') {
             if (!sentMeta) sendMetaOnce();
+            if (!sentKeyframe) {
+              if (!evt.isKeyframe) return;
+              sentKeyframe = true;
+            }
             writeMuxPacket(slotIdx, 2, evt.data);
           } else if (evt.type === 'bridge_fallback') {
             writeMuxPacket(slotIdx, 3, JSON.stringify({
@@ -4997,6 +5052,7 @@ export function createDahuaCctvManager({ db }) {
           sendMetaOnce();
           writeMuxPacket(slotIdx, 2, hub.initBuf);
           if (hub.isKeyframeAligned && hub.gopChunks && hub.gopChunks.length > 0) {
+            sentKeyframe = true;
             writeMuxPacket(slotIdx, 2, Buffer.concat(hub.gopChunks));
           }
         }
