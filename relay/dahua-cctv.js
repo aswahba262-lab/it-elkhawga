@@ -4618,20 +4618,25 @@ export function createDahuaCctvManager({ db }) {
   }
 
   const rtspPortStatusCache = new Map(); // `${host}:${port}` -> { open: boolean, at: number }
+  const rtspPortInFlight = new Map(); // `${host}:${port}` -> Promise<boolean>
 
   function checkRtspTcpPortFast(host, port, timeoutMs = 1100) {
     const key = `${host}:${port}`;
     const nowMs = Date.now();
     const cached = rtspPortStatusCache.get(key);
-    if (cached && nowMs - cached.at < 25_000) {
+    if (cached && nowMs - cached.at < (cached.open ? 120_000 : 12_000)) {
       return Promise.resolve(cached.open);
     }
-    return new Promise((resolve) => {
+    if (rtspPortInFlight.has(key)) {
+      return rtspPortInFlight.get(key);
+    }
+    const p = new Promise((resolve) => {
       const sock = new net.Socket();
       let done = false;
       const finish = (open) => {
         if (done) return;
         done = true;
+        rtspPortInFlight.delete(key);
         try { sock.destroy(); } catch (_) { }
         rtspPortStatusCache.set(key, { open, at: Date.now() });
         resolve(open);
@@ -4642,6 +4647,8 @@ export function createDahuaCctvManager({ db }) {
       sock.on('timeout', () => finish(false));
       sock.connect(Number(port || 554), host);
     });
+    rtspPortInFlight.set(key, p);
+    return p;
   }
 
   async function subscribeClientToFmp4Stream({ dvrId, channel = 1, hd = false, mode = 'copy', actor = '', role = 'super', req, res }) {
@@ -4736,7 +4743,7 @@ export function createDahuaCctvManager({ db }) {
     const cleanup = () => {
       hub.clients.delete(res);
       if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
-        const keepWarmMs = 5000;
+        const keepWarmMs = hub.hd ? 8000 : 60000;
         hub.idleTimer = setTimeout(() => {
           if (hub.clients.size === 0 && hub.muxClients.size === 0) {
             try { if (hub.proc) hub.proc.kill(); } catch (_) { }
@@ -4979,7 +4986,7 @@ export function createDahuaCctvManager({ db }) {
         const { hub, cb } = sub;
         hub.muxClients.delete(cb);
         if (hub.clients.size === 0 && hub.muxClients.size === 0 && !hub.idleTimer) {
-          const keepWarmMs = 5500;
+          const keepWarmMs = hub.hd ? 8000 : 60000;
           hub.idleTimer = setTimeout(() => {
             if (hub.clients.size === 0 && hub.muxClients.size === 0) {
               try { if (hub.proc) hub.proc.kill(); } catch (_) { }
@@ -5001,13 +5008,18 @@ export function createDahuaCctvManager({ db }) {
     res.on('close', detachAll);
     res.on('error', detachAll);
 
-    // Immediately stop previous wall streams that have NO remaining active viewers (supports multi-user viewing while freeing unused streams in 0ms!)
+    // Keep up to 16 recent Sub-Stream (0-Copy) hubs warm for 60s so swiping pages / enlarging / returning is 80ms instant!
     const requestedPrefixSet = new Set(
       validItems.map((it) => `${String((it && it.dvr_id) || '').trim()}:${Math.max(1, Math.min(64, Number((it && it.channel) || 1) || 1))}:${Boolean(it && it.hd) ? 1 : 0}`)
     );
     for (const [k, oldHub] of activeFmp4Hubs.entries()) {
       const pfx = `${oldHub.dvrId}:${oldHub.ch}:${oldHub.hd ? 1 : 0}`;
-      if (!requestedPrefixSet.has(pfx) && oldHub.clients.size === 0 && oldHub.muxClients.size === 0) {
+      if (
+        !requestedPrefixSet.has(pfx) &&
+        oldHub.clients.size === 0 &&
+        oldHub.muxClients.size === 0 &&
+        (oldHub.hd || activeFmp4Hubs.size > 16)
+      ) {
         if (oldHub.idleTimer) {
           clearTimeout(oldHub.idleTimer);
           oldHub.idleTimer = null;

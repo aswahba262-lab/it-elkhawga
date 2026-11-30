@@ -1,3 +1,7 @@
 {
-    "CodeGPT.apiKey": "Antigravity"
+  "CodeGPT.apiKey": "Antigravity",
+  "git.autofetch": false,
+  "java.import.gradle.enabled": false,
+  "java.autobuild.enabled": false,
+  "gradle.autoDetect": "off"
 }
