@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { createWhatsAppBot } from './whatsapp-bot.js';
 import { createDahuaCctvManager } from './dahua-cctv.js';
 import { createBiometricsManager } from './biometrics.js';
+import { createUiSkinManager } from './ui-skin.js';
 
 const lanKeepAliveAgent = new http.Agent({
   keepAlive: true,
@@ -29,6 +30,7 @@ if (!ADMIN_KEY) {
   process.exit(1);
 }
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const uiSkin = createUiSkinManager({ dataDir: DATA_DIR });
 const db = new DatabaseSync(path.join(DATA_DIR, 'relay.db'));
 db.exec(`
   PRAGMA journal_mode=WAL;
@@ -952,6 +954,32 @@ const server = http.createServer(async (req, res) => {
     };
 
     if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, {ok:true, version: RELAY_VERSION, ts: now()});
+    if (url.pathname === '/api/ui-skin') {
+      if (req.method === 'GET') {
+        return json(res, 200, { ok: true, ...uiSkin.get() });
+      }
+      if (req.method === 'POST') {
+        const hdrTok = bearer(req);
+        const candTok = hdrTok || String(url.searchParams.get('token') || '').trim();
+        const isAdminKeyOk = Boolean(ADMIN_KEY && hdrTok === ADMIN_KEY);
+        const jwtVerified = isAdminKeyOk ? null : verifyAdminJwtToken(candTok);
+        if (!isAdminKeyOk && !jwtVerified) {
+          return json(res, 401, { ok: false, error: 'غير مصرح — يرجى تسجيل الدخول أولاً' });
+        }
+        const role = jwtVerified && jwtVerified.claims ? String(jwtVerified.claims.role || '').toLowerCase() : 'super';
+        const actor = jwtVerified && jwtVerified.claims ? String(jwtVerified.claims.sub || 'super') : 'super';
+        if (role !== 'super') {
+          return json(res, 403, { ok: false, error: 'تغيير المظهر العام للمنظومة متاح للسوبر أدمن فقط' });
+        }
+        const body = await readBody(req, 16384).catch(() => ({}));
+        try {
+          const updated = uiSkin.set(body.skin, actor);
+          return json(res, 200, { ok: true, ...updated });
+        } catch (e) {
+          return json(res, 400, { ok: false, error: e.message || 'طلب غير صالح' });
+        }
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/api/v1/version') {
       const ci = findNewestSetupInstaller('IT ELKHAWGA Client_');
       return json(res, 200, { ok: true, version: RELAY_VERSION, latest_client_version: (ci && ci.version) || '1.1.2' });
