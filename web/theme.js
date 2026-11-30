@@ -192,6 +192,21 @@
   apply(preferred());
   applySkin(preferredSkin(), false);
 
+  // تحميل ملف الثيم الاختياري المعزول (skin-executive.css) تلقائياً سواء من :8790 أو عند التصفح عبر :8787 بدون لمس سيرفر Rust
+  (function injectExecutiveSkinStylesheet() {
+    try {
+      var loc = window.location;
+      var cssHref = (loc.port === '8790' || (loc.protocol === 'https:' && loc.hostname !== 'tauri.localhost'))
+        ? (loc.origin + '/styles/skin-executive.css?v=' + Date.now())
+        : ('http://' + ((loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1') + ':8790/styles/skin-executive.css?v=' + Date.now());
+      var link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.id = 'itkExecutiveSkinCss';
+      link.href = cssHref;
+      (document.head || document.documentElement).appendChild(link);
+    } catch (e) {}
+  })();
+
   document.addEventListener('click', function (e) {
     var btn = e.target.closest && e.target.closest('[data-theme-toggle]');
     if (btn) { e.preventDefault(); toggle(); }
