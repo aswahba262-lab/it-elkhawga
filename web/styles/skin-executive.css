@@ -1,370 +1,542 @@
 /* ==========================================================================
-   IT ELKHAWGA — الثيم الاختياري الحديث (Executive Cloud Console Skin)
-   مُعزول بنسبة 100% تحت html[data-ui-skin="executive"].
-   عند اختيار الثيم الأصلي (data-ui-skin="classic") لا تتفعل أي قاعدة من هذا الملف إطلاقاً.
+   IT ELKHAWGA — الثيم الاختياري الرسمي (هوية موقع شركة الخواجة www.elkhawaga.com)
+   مستخرج 1:1 من متغيرات القالب الرسمي للشركة:
+     • Champagne Bronze (--wdtPrimaryColor): #D9A05B
+     • Warm Copper Hover (--wdtLinkHoverColor): #DD7210
+     • Matte Onyx (--e-global-color-33ebf68): #101010 / #000000
+     • Deep Charcoal (--wdtTertiaryColor): #1E1E1E / #2B2B2B
+     • Warm Stone Text (--wdtBodyTxtColor): #A9A9A9
+     • Fonts: Marcellus + Mulish + Tajawal
+     • Motion: 375ms cubic-bezier(0.7, 0, 0.3, 1)
+   مُعزول 100% تحت html[data-ui-skin="executive"] — لا يمس الثيم الأصلي إطلاقاً.
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Marcellus&family=Mulish:wght@500;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap');
 
-/* زر تبديل الثيم الخاص بالسوبر أدمن فقط (يظهر بجانب شارة السوبر أدمن في الشريط العلوي) */
+/* زر السوبر أدمن في الشريط العلوي */
 .itk-skin-switcher {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   height: 34px;
-  padding: 0 13px;
+  padding: 0 14px;
   border-radius: 999px;
-  font-family: var(--font-ar, 'Cairo', sans-serif);
-  font-size: 12px;
+  font-family: 'Tajawal', 'Cairo', sans-serif;
+  font-size: 12.5px;
   font-weight: 800;
   cursor: pointer;
-  border: 1px solid rgba(199, 154, 43, 0.42);
-  background: linear-gradient(135deg, rgba(227, 185, 78, 0.16), rgba(15, 76, 129, 0.12));
+  border: 1px solid rgba(217, 160, 91, 0.48);
+  background: linear-gradient(135deg, rgba(217, 160, 91, 0.16), rgba(16, 16, 16, 0.08));
   color: var(--text);
-  transition: all 0.2s ease;
+  transition: all 375ms cubic-bezier(0.7, 0, 0.3, 1);
   white-space: nowrap;
+  -webkit-user-select: none;
   user-select: none;
 }
 .itk-skin-switcher:hover {
   transform: translateY(-1px);
-  border-color: rgba(37, 99, 235, 0.55);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.16);
+  border-color: #D9A05B;
+  box-shadow: 0 6px 20px rgba(217, 160, 91, 0.24);
 }
 .itk-skin-switcher .skin-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #eab308;
-  box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.22);
+  background: #94a3b8;
+  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.22);
 }
 html[data-ui-skin="executive"] .itk-skin-switcher {
-  border-color: rgba(14, 165, 233, 0.48);
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(16, 185, 129, 0.14));
+  background: linear-gradient(135deg, #D9A05B 0%, #C28640 100%);
+  color: #101010 !important;
+  border-color: #E5B578;
+  box-shadow: 0 6px 18px rgba(217, 160, 91, 0.28);
 }
 html[data-ui-skin="executive"] .itk-skin-switcher .skin-dot {
-  background: #0ea5e9;
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.25);
+  background: #101010;
+  box-shadow: 0 0 0 3px rgba(16, 16, 16, 0.20);
 }
 
-/* انتقال ناعم لحظة تبديل المظهر */
 html.skin-anim *,
 html.skin-anim *::before,
 html.skin-anim *::after {
-  transition: background-color 0.28s ease, border-color 0.28s ease, color 0.22s ease, box-shadow 0.28s ease !important;
+  transition: background-color 350ms cubic-bezier(0.7, 0, 0.3, 1),
+              border-color 350ms cubic-bezier(0.7, 0, 0.3, 1),
+              color 250ms ease,
+              box-shadow 350ms cubic-bezier(0.7, 0, 0.3, 1) !important;
 }
 
 /* ==========================================================================
-   1. متغيرات الثيم التنفيذي الحديث — الوضع النهاري (Executive Slate & Obsidian Sidebar)
+   1. الوضع النهاري الفاخر — Warm Showroom Ivory & Matte Onyx (كتالوج الخواجة النهاري)
    ========================================================================== */
 html[data-ui-skin="executive"] {
-  --bg: #f1f5f9;
-  --bg-2: #e8eef6;
-  --surface: #ffffff;
-  --surface-solid: #ffffff;
-  --surface-2: #f8fafc;
-  --surface-3: #eff4fa;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text: #0f172a;
-  --text-2: #1e293b;
-  --muted: #64748b;
-  --primary: #2563eb;
-  --primary-2: #0ea5e9;
-  --accent: #0284c7;
-  --accent-2: #38bdf8;
-  --primary-glow: rgba(37, 99, 235, 0.22);
-  --success: #10b981;
-  --success-bg: rgba(16, 185, 129, 0.11);
-  --danger: #ef4444;
-  --danger-bg: rgba(239, 68, 68, 0.10);
-  --warning: #f59e0b;
-  --warning-bg: rgba(245, 158, 11, 0.12);
-  --radius: 14px;
-  --radius-sm: 10px;
-  --shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.08), 0 4px 12px -2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --font-ar: 'IBM Plex Sans Arabic', 'Cairo', 'Segoe UI', sans-serif;
-  --glass-bg: rgba(255, 255, 255, 0.88);
-  --glass-bg-strong: rgba(255, 255, 255, 0.95);
-  --glass-border: #e2e8f0;
-  --glass-shadow-sm: 0 4px 16px rgba(15, 23, 42, 0.05);
+  --bg: #F6F2EB;
+  --bg-2: #EDE6DA;
+  --surface: #FFFEFC;
+  --surface-solid: #FFFEFC;
+  --surface-2: #F9F6F0;
+  --surface-3: #F0EAE0;
+  --border: #E5DDD0;
+  --border-strong: #D4C7B4;
+  --text: #141210;
+  --text-2: #2B2620;
+  --muted: #786E62;
+  --primary: #B87D38;
+  --primary-2: #D9A05B;
+  --accent: #D9A05B;
+  --accent-2: #DD7210;
+  --primary-glow: rgba(217, 160, 91, 0.24);
+  --success: #15803d;
+  --success-bg: rgba(21, 128, 61, 0.10);
+  --danger: #b91c1c;
+  --danger-bg: rgba(185, 28, 28, 0.09);
+  --warning: #b45309;
+  --warning-bg: rgba(217, 160, 91, 0.16);
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow: 0 14px 36px rgba(20, 16, 10, 0.08);
+  --shadow-sm: 0 3px 18px rgba(20, 16, 10, 0.05);
+  --font-ar: 'Tajawal', 'Cairo', 'Segoe UI', sans-serif;
+  --font-en: 'Mulish', 'Plus Jakarta Sans', sans-serif;
+  --glass-bg: #FFFEFC;
+  --glass-bg-strong: #FFFFFF;
+  --glass-bg-soft: #FAF7F2;
+  --glass-border: #E5DDD0;
+  --glass-border-strong: #D4C7B4;
+  --glass-highlight: rgba(217, 160, 91, 0.28);
+  --glass-shadow: 0 16px 40px rgba(20, 16, 10, 0.08);
+  --glass-shadow-sm: 0 4px 20px rgba(20, 16, 10, 0.05);
 }
 
-html[data-ui-skin="executive"] .mono {
-  font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+/* إلغاء الهالات الملونة القديمة بالكامل */
+html[data-ui-skin="executive"] body::before {
+  display: none !important;
 }
 
 html[data-ui-skin="executive"]:not([data-theme="dark"]) body {
   background:
-    radial-gradient(50% 38% at 15% 0%, rgba(37, 99, 235, 0.06), transparent 65%),
-    radial-gradient(45% 35% at 92% 5%, rgba(14, 165, 233, 0.07), transparent 60%),
-    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    radial-gradient(55% 42% at 90% 0%, rgba(217, 160, 91, 0.11), transparent 62%),
+    radial-gradient(48% 38% at 8% 95%, rgba(217, 160, 91, 0.07), transparent 60%),
+    linear-gradient(180deg, #FAF7F2 0%, #F3EDE2 100%) !important;
+  background-attachment: fixed;
 }
 
-/* القائمة الجانبية التنفيذية الداكنة (Obsidian Executive Dock) في كلا الوضعين */
+/* الشعار والعناوين الإنجليزية بخط Marcellus الرسمي في موقع elkhawaga.com */
+html[data-ui-skin="executive"] .brand-name,
+html[data-ui-skin="executive"] .auth-brand h1,
+html[data-ui-skin="executive"] .auth-foot-team {
+  font-family: 'Marcellus', 'Cinzel', Georgia, serif !important;
+  letter-spacing: 0.06em !important;
+}
+
+html[data-ui-skin="executive"] .stat-num,
+html[data-ui-skin="executive"] .ring-center b,
+html[data-ui-skin="executive"] .live-pill b,
+html[data-ui-skin="executive"] .mini-stat strong {
+  font-family: 'Mulish', sans-serif !important;
+}
+
+/* ==========================================================================
+   القائمة الجانبية الفاخرة (Elkhawaga Matte Onyx Sidebar — #101010 + #D9A05B)
+   ========================================================================== */
 html[data-ui-skin="executive"] .sidebar {
-  width: 234px;
-  min-width: 234px;
-  background: linear-gradient(180deg, #090e1a 0%, #0f172a 100%) !important;
-  border-inline-end: 1px solid rgba(56, 189, 248, 0.14) !important;
-  box-shadow: 10px 0 32px rgba(2, 6, 23, 0.18);
-  padding: 14px 12px;
+  width: 238px;
+  min-width: 238px;
+  margin: 14px 14px 14px 0 !important;
+  border-radius: 18px !important;
+  background: linear-gradient(180deg, #141414 0%, #0C0C0C 100%) !important;
+  border: 1px solid rgba(217, 160, 91, 0.24) !important;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.28) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  padding: 16px 12px !important;
+}
+
+html[data-ui-skin="executive"] .sidebar::after {
+  background: linear-gradient(90deg, transparent, rgba(217, 160, 91, 0.55), transparent) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .brand {
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-  padding: 6px 6px 15px;
+  border-bottom: 1px solid rgba(217, 160, 91, 0.18) !important;
+  padding: 4px 6px 16px !important;
+  margin-bottom: 10px !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .brand-logo {
-  background: #ffffff;
-  border: 2px solid rgba(56, 189, 248, 0.35);
-  border-radius: 13px;
-  box-shadow: 0 8px 20px rgba(14, 165, 233, 0.22);
+  background: #FFFFFF !important;
+  border: 2px solid #D9A05B !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 22px rgba(217, 160, 91, 0.22) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .brand-name {
-  color: #f8fafc !important;
-  letter-spacing: 0.4px;
-  font-size: 13.5px;
+  color: #FFFFFF !important;
+  font-size: 14px !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .brand-sub {
-  color: #38bdf8 !important;
-  font-weight: 700;
+  color: #D9A05B !important;
+  font-weight: 700 !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-group-label {
-  color: #64748b !important;
-  font-size: 10px;
-  letter-spacing: 0.6px;
+  color: #8E857B !important;
+  font-size: 10.5px !important;
+  letter-spacing: 0.5px !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-group-label::after {
-  background: rgba(148, 163, 184, 0.14) !important;
+  background: rgba(217, 160, 91, 0.16) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-item {
-  color: #cbd5e1 !important;
-  border-radius: 10px;
-  padding: 9.5px 12px;
-  font-weight: 600;
-  position: relative;
+  color: #D6D1C9 !important;
+  border-radius: 10px !important;
+  padding: 10px 13px !important;
+  font-weight: 700 !important;
+  border: 1px solid transparent !important;
+  transition: all 375ms cubic-bezier(0.7, 0, 0.3, 1) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-item svg {
-  color: #94a3b8;
-  transition: color 0.18s ease, transform 0.18s ease;
+  color: #A9A9A9 !important;
+  transition: color 375ms cubic-bezier(0.7, 0, 0.3, 1), transform 375ms cubic-bezier(0.7, 0, 0.3, 1) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-item:hover {
-  background: rgba(56, 189, 248, 0.09) !important;
-  border-color: rgba(56, 189, 248, 0.16) !important;
-  color: #ffffff !important;
+  background: rgba(217, 160, 91, 0.11) !important;
+  border-color: rgba(217, 160, 91, 0.26) !important;
+  color: #FFFFFF !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-item:hover svg {
-  color: #38bdf8;
-  transform: scale(1.06);
+  color: #D9A05B !important;
+  transform: translateX(-2px);
 }
 
+/* العنصر النشط بنفس زر موقع elkhawaga.com تماماً (#D9A05B خلفية + #101010 نص داكن أنيق) */
 html[data-ui-skin="executive"] .sidebar .nav-item.active {
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.92) 0%, rgba(14, 165, 233, 0.85) 100%) !important;
-  color: #ffffff !important;
-  border-color: rgba(125, 211, 252, 0.35) !important;
-  box-shadow: 0 8px 20px -4px rgba(14, 165, 233, 0.45) !important;
-  font-weight: 700;
+  background: linear-gradient(135deg, #E3B171 0%, #D9A05B 55%, #C38641 100%) !important;
+  color: #101010 !important;
+  border-color: #E8BE86 !important;
+  box-shadow: 0 8px 22px rgba(217, 160, 91, 0.30) !important;
+  font-weight: 800 !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-item.active svg {
-  color: #ffffff !important;
+  color: #101010 !important;
+  stroke-width: 2.1;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-count {
-  background: rgba(15, 23, 42, 0.65) !important;
-  color: #7dd3fc !important;
-  border-color: rgba(56, 189, 248, 0.25) !important;
+  background: #222222 !important;
+  color: #D9A05B !important;
+  border: 1px solid rgba(217, 160, 91, 0.28) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .nav-item.active .nav-count {
-  background: rgba(255, 255, 255, 0.22) !important;
-  color: #ffffff !important;
-  border-color: transparent !important;
+  background: #101010 !important;
+  color: #D9A05B !important;
+  border-color: #101010 !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .sidebar-foot {
-  border-top-color: rgba(148, 163, 184, 0.14) !important;
+  border-top: 1px solid rgba(217, 160, 91, 0.18) !important;
 }
 
 html[data-ui-skin="executive"] .sidebar .side-status {
-  background: rgba(15, 23, 42, 0.85) !important;
-  border-color: rgba(148, 163, 184, 0.18) !important;
-  color: #e2e8f0 !important;
+  background: #1B1B1B !important;
+  border: 1px solid rgba(217, 160, 91, 0.20) !important;
+  color: #EAE5DC !important;
 }
 
-/* الشريط العلوي الزجاجي الثابت (Sticky Glass Console Topbar) */
+/* ==========================================================================
+   الشريط العلوي والبطاقات والأزرار والجداول (Teapoy Architectural Precision)
+   ========================================================================== */
 html[data-ui-skin="executive"] .main {
-  padding: 0 28px 38px;
+  padding: 20px 28px 42px !important;
 }
 
 html[data-ui-skin="executive"] .topbar {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  margin: 0 -28px 22px;
-  padding: 14px 28px;
-  background: rgba(255, 255, 255, 0.84);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--border);
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 20px;
 }
 
 html[data-ui-skin="executive"] .page-title {
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
-/* البطاقات والأزرار والجداول بأسلوب SaaS الحديث */
 html[data-ui-skin="executive"] .card,
 html[data-ui-skin="executive"] .ring-card {
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--shadow-sm) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: border-color 375ms cubic-bezier(0.7, 0, 0.3, 1), box-shadow 375ms cubic-bezier(0.7, 0, 0.3, 1);
+}
+
+html[data-ui-skin="executive"] .card::before {
+  background: linear-gradient(90deg, transparent, rgba(217, 160, 91, 0.38), transparent) !important;
 }
 
 html[data-ui-skin="executive"]:not([data-theme="dark"]) .hero {
-  background: linear-gradient(135deg, #ffffff 0%, #f0f7ff 100%);
-  border: 1px solid rgba(37, 99, 235, 0.18);
-  box-shadow: 0 10px 30px -6px rgba(37, 99, 235, 0.08);
+  background: linear-gradient(135deg, #FFFFFF 0%, #FAF5EC 100%) !important;
+  border: 1px solid rgba(217, 160, 91, 0.35) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 12px 32px rgba(20, 16, 10, 0.06) !important;
 }
 
+/* أزرار الخواجة الرسمية (#D9A05B -> #DD7210 مع حركة 375ms الانسيابية) */
 html[data-ui-skin="executive"] .btn {
-  border-radius: 10px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  border-radius: 10px !important;
+  font-weight: 800 !important;
+  transition: all 375ms cubic-bezier(0.7, 0, 0.3, 1) !important;
 }
 
-html[data-ui-skin="executive"] .btn-primary {
-  background: linear-gradient(135deg, #2563eb 0%, #0284c7 100%);
-  box-shadow: 0 6px 18px -2px rgba(37, 99, 235, 0.35);
+html[data-ui-skin="executive"] .btn-primary,
+html[data-ui-skin="executive"] .dev-pill.active,
+html[data-ui-skin="executive"] .client-tab.active {
+  background: linear-gradient(135deg, #E2AE6C 0%, #D9A05B 55%, #C2853E 100%) !important;
+  color: #101010 !important;
+  border: 1px solid #E5B67B !important;
+  box-shadow: 0 8px 20px rgba(217, 160, 91, 0.26) !important;
 }
 
-html[data-ui-skin="executive"] .stat {
-  position: relative;
-  overflow: hidden;
+html[data-ui-skin="executive"] .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #E8BA7E 0%, #DD7210 100%) !important;
+  color: #FFFFFF !important;
+  border-color: #DD7210 !important;
+  box-shadow: 0 10px 24px rgba(221, 114, 16, 0.30) !important;
+  transform: translateY(-2px);
 }
 
-html[data-ui-skin="executive"] .stat::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  inset-inline-start: 0;
-  inset-inline-end: 0;
-  height: 3px;
-  background: linear-gradient(90deg, #2563eb, #0ea5e9);
-  opacity: 0.85;
+html[data-ui-skin="executive"] .dev-pill.active b {
+  background: rgba(16, 16, 16, 0.16) !important;
+  color: #101010 !important;
 }
 
-html[data-ui-skin="executive"] .device-card {
-  border-radius: 14px;
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .btn-ghost {
+  background: #FAF7F2 !important;
+  border: 1px solid #D8CBB8 !important;
+  color: #2B2620 !important;
 }
 
-html[data-ui-skin="executive"] .table th {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .btn-ghost:hover:not(:disabled) {
+  border-color: #D9A05B !important;
+  color: #9A6324 !important;
+  background: #FFFDF9 !important;
 }
 
-/* شاشة تسجيل الدخول في الثيم الحديث */
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .input,
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .copy-box,
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .dev-search {
+  background: #FAF7F2 !important;
+  border: 1px solid #D8CBB8 !important;
+  color: #141210 !important;
+}
+
+html[data-ui-skin="executive"] .input:focus,
+html[data-ui-skin="executive"] .dev-search:focus-within {
+  border-color: #D9A05B !important;
+  box-shadow: 0 0 0 3px rgba(217, 160, 91, 0.20) !important;
+}
+
+html[data-ui-skin="executive"] .badge.violet {
+  background: rgba(217, 160, 91, 0.16) !important;
+  color: #9A6324 !important;
+  border-color: rgba(217, 160, 91, 0.36) !important;
+}
+
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .table th {
+  background: #F4EFE6 !important;
+  color: #5E5346 !important;
+  border-bottom: 1px solid #DFD4C3 !important;
+}
+
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .table td {
+  background: #FFFEFC !important;
+  border-bottom: 1px solid #EFE8DC !important;
+}
+
+html[data-ui-skin="executive"]:not([data-theme="dark"]) .table tbody tr:hover td {
+  background: #FAF4E8 !important;
+}
+
+/* شاشة تسجيل الدخول بهوية الخواجة الملكية (#101010 + #D9A05B) */
 html[data-ui-skin="executive"] .auth-brand {
   background:
-    radial-gradient(65% 55% at 85% 15%, rgba(14, 165, 233, 0.28), transparent 62%),
-    radial-gradient(58% 52% at 15% 90%, rgba(16, 185, 129, 0.20), transparent 60%),
-    linear-gradient(155deg, #030712 0%, #0b172a 55%, #061224 100%) !important;
-  border-inline-end-color: rgba(56, 189, 248, 0.22) !important;
+    radial-gradient(60% 50% at 85% 15%, rgba(217, 160, 91, 0.24), transparent 62%),
+    radial-gradient(50% 45% at 15% 88%, rgba(221, 114, 16, 0.14), transparent 60%),
+    linear-gradient(150deg, #080808 0%, #141414 55%, #0D0D0D 100%) !important;
+  border-inline-end: 1px solid rgba(217, 160, 91, 0.26) !important;
 }
 
-html[data-ui-skin="executive"] .auth-kicker {
-  background: rgba(14, 165, 233, 0.14) !important;
-  border-color: rgba(56, 189, 248, 0.36) !important;
-  color: #7dd3fc !important;
-}
-
-html[data-ui-skin="executive"] .auth-kicker-dot {
-  background: #38bdf8 !important;
-  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.22) !important;
+html[data-ui-skin="executive"] .auth-orb-blue {
+  background: radial-gradient(circle, rgba(217, 160, 91, 0.26), transparent 70%) !important;
 }
 
 html[data-ui-skin="executive"] .auth-brand h1 {
-  background: linear-gradient(100deg, #ffffff 0%, #bae6fd 55%, #38bdf8 100%) !important;
+  background: linear-gradient(100deg, #FFFFFF 0%, #F3D9B1 52%, #D9A05B 100%) !important;
   -webkit-background-clip: text !important;
   background-clip: text !important;
   color: transparent !important;
 }
 
 /* ==========================================================================
-   2. الوضع الليلي داخل الثيم التنفيذي الحديث (Deep Carbon Cyan-Emerald Console)
+   2. الوضع الليلي الملكي الرسمي لموقع الخواجة (Signature Matte Onyx #101010 & #D9A05B)
+   مطابق 100% لألوان الواجهة الرئيسية في www.elkhawaga.com
    ========================================================================== */
 html[data-ui-skin="executive"][data-theme="dark"] {
-  --bg: #050811;
-  --bg-2: #090e1a;
-  --surface: #0d1424;
-  --surface-solid: #0d1424;
-  --surface-2: #111b2e;
-  --surface-3: #17233b;
-  --border: rgba(56, 189, 248, 0.13);
-  --border-strong: rgba(56, 189, 248, 0.24);
-  --text: #f8fafc;
-  --text-2: #cbd5e1;
-  --muted: #94a3b8;
-  --primary: #0ea5e9;
-  --primary-2: #38bdf8;
-  --accent: #10b981;
-  --accent-2: #34d399;
-  --primary-glow: rgba(14, 165, 233, 0.26);
-  --glass-bg: rgba(13, 20, 36, 0.80);
-  --glass-bg-strong: rgba(13, 20, 36, 0.92);
-  --glass-border: rgba(56, 189, 248, 0.15);
+  color-scheme: dark;
+  --bg: #101010;
+  --bg-2: #161616;
+  --surface: #1B1B1B;
+  --surface-solid: #1B1B1B;
+  --surface-2: #222222;
+  --surface-3: #2B2B2B;
+  --border: rgba(217, 160, 91, 0.16);
+  --border-strong: rgba(217, 160, 91, 0.28);
+  --text: #FFFFFF;
+  --text-2: #E0DDD7;
+  --muted: #A9A9A9;
+  --primary: #D9A05B;
+  --primary-2: #E6B577;
+  --accent: #D9A05B;
+  --accent-2: #DD7210;
+  --primary-glow: rgba(217, 160, 91, 0.25);
+  --success: #34d399;
+  --success-bg: rgba(52, 211, 153, 0.12);
+  --danger: #f87171;
+  --danger-bg: rgba(248, 113, 113, 0.12);
+  --warning: #D9A05B;
+  --warning-bg: rgba(217, 160, 91, 0.15);
+  --shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 6px 22px rgba(0, 0, 0, 0.38);
+  --glass-bg: #1B1B1B;
+  --glass-bg-strong: #202020;
+  --glass-bg-soft: #161616;
+  --glass-border: rgba(217, 160, 91, 0.16);
+  --glass-border-strong: rgba(217, 160, 91, 0.28);
 }
 
 html[data-ui-skin="executive"][data-theme="dark"] body {
   background:
-    radial-gradient(50% 42% at 12% 0%, rgba(14, 165, 233, 0.15), transparent 62%),
-    radial-gradient(45% 40% at 92% 8%, rgba(16, 185, 129, 0.10), transparent 58%),
-    linear-gradient(170deg, #050811 0%, #080d1a 55%, #0a1120 100%) !important;
+    radial-gradient(55% 45% at 88% 0%, rgba(217, 160, 91, 0.09), transparent 60%),
+    radial-gradient(45% 40% at 10% 95%, rgba(221, 114, 16, 0.05), transparent 58%),
+    linear-gradient(180deg, #0D0D0D 0%, #121212 55%, #101010 100%) !important;
+  background-attachment: fixed;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .topbar {
-  background: rgba(9, 14, 26, 0.84);
-  border-bottom-color: rgba(56, 189, 248, 0.14);
+html[data-ui-skin="executive"][data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: #2B2B2B;
+  background-clip: padding-box;
+}
+html[data-ui-skin="executive"][data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: #D9A05B;
+  background-clip: padding-box;
 }
 
 html[data-ui-skin="executive"][data-theme="dark"] .sidebar {
-  background: linear-gradient(180deg, #04070f 0%, #090e1a 100%) !important;
-  border-inline-end-color: rgba(56, 189, 248, 0.14) !important;
+  background: linear-gradient(180deg, #0A0A0A 0%, #141414 100%) !important;
+  border-color: rgba(217, 160, 91, 0.22) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .topbar {
+  background: #171717 !important;
+  border-color: rgba(217, 160, 91, 0.18) !important;
 }
 
 html[data-ui-skin="executive"][data-theme="dark"] .hero {
-  background: linear-gradient(135deg, rgba(14, 25, 45, 0.95) 0%, rgba(8, 15, 29, 0.90) 100%) !important;
-  border-color: rgba(56, 189, 248, 0.22) !important;
+  background: linear-gradient(135deg, #201D18 0%, #161616 100%) !important;
+  border: 1px solid rgba(217, 160, 91, 0.28) !important;
 }
 
 html[data-ui-skin="executive"][data-theme="dark"] .hero.blocked {
-  background: linear-gradient(135deg, rgba(55, 15, 24, 0.90) 0%, rgba(16, 12, 24, 0.90) 100%) !important;
-  border-color: rgba(248, 113, 113, 0.32) !important;
+  background: linear-gradient(135deg, #2C1416 0%, #171314 100%) !important;
+  border-color: rgba(248, 113, 113, 0.34) !important;
 }
 
-@media (max-width: 760px) {
+html[data-ui-skin="executive"][data-theme="dark"] .btn-ghost,
+html[data-ui-skin="executive"][data-theme="dark"] .input,
+html[data-ui-skin="executive"][data-theme="dark"] .copy-box,
+html[data-ui-skin="executive"][data-theme="dark"] .dev-search {
+  background: #141414 !important;
+  border: 1px solid rgba(217, 160, 91, 0.22) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .btn-ghost:hover:not(:disabled) {
+  border-color: #D9A05B !important;
+  color: #D9A05B !important;
+  background: #1F1C18 !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] select.input option {
+  background: #1B1B1B !important;
+  color: #FFFFFF !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .badge.violet {
+  background: rgba(217, 160, 91, 0.16) !important;
+  color: #EBC088 !important;
+  border-color: rgba(217, 160, 91, 0.35) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .table th {
+  background: #22201C !important;
+  color: #D9A05B !important;
+  border-bottom: 1px solid rgba(217, 160, 91, 0.20) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .table td {
+  background: #181818 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .table tbody tr:nth-child(even) td {
+  background: #1C1C1C !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .table tbody tr:hover td {
+  background: rgba(217, 160, 91, 0.08) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .list-item,
+html[data-ui-skin="executive"][data-theme="dark"] .mode-option,
+html[data-ui-skin="executive"][data-theme="dark"] .empty {
+  background: #151515 !important;
+  border-color: rgba(217, 160, 91, 0.15) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .mode-option.selected {
+  background: linear-gradient(135deg, rgba(217, 160, 91, 0.18), rgba(221, 114, 16, 0.08)) !important;
+  border-color: #D9A05B !important;
+  box-shadow: 0 0 0 3px rgba(217, 160, 91, 0.14) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="dark"] .modal,
+html[data-ui-skin="executive"][data-theme="dark"] .toast,
+html[data-ui-skin="executive"][data-theme="dark"] .device-card-header,
+html[data-ui-skin="executive"][data-theme="dark"] .power-list {
+  background: #1C1C1C !important;
+  border-color: rgba(217, 160, 91, 0.24) !important;
+}
+
+@media (max-width: 960px) {
   html[data-ui-skin="executive"] .sidebar {
-    width: 100%;
-    min-width: 0;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 0 16px 16px !important;
   }
   html[data-ui-skin="executive"] .main {
-    padding: 0 14px 30px;
-  }
-  html[data-ui-skin="executive"] .topbar {
-    margin: 0 -14px 16px;
-    padding: 12px 14px;
+    padding: 14px 14px 32px !important;
   }
 }
