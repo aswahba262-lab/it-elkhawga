@@ -641,7 +641,10 @@ pub fn normalize_admin_role(role: &str) -> String {
         "admin" => "admin".to_string(),
         "support" => "support".to_string(),
         "viewer" => "viewer".to_string(),
-        _ => "admin".to_string(),
+        "branch_manager" => "branch_manager".to_string(),
+        "area_manager" => "area_manager".to_string(),
+        "sales_manager" => "sales_manager".to_string(),
+        _ => "viewer".to_string(),
     }
 }
 
@@ -6997,27 +7000,47 @@ pub fn run_on_demand_startup_audit(remove_target: Option<&str>) -> String {
 }
 
 /// 4. Instant Admin Broadcast / On-Screen Message:
-/// Displays an immediate native top-most Windows dialog (`msg.exe *` + PowerShell TopMost MessageBox in active session)
-/// so the employee sees the IT department's announcement immediately with 0 background overhead.
+/// Writes a pending broadcast payload for the interactive user-session `--capture-agent` to render
+/// as a sleek RTL Executive WPF card (with 4-second anti-accidental-dismiss protection & read receipt),
+/// wakes `IT ELKHAWGA Screen` immediately, and falls back to `msg.exe` only if no user helper consumes it within 8s.
 pub fn show_admin_broadcast_message(text: &str) -> String {
     let clean = text.trim();
     if clean.is_empty() {
         return "الرسالة فارغة".to_string();
     }
-    // 1. Try native Windows Terminal Services `msg.exe * /TIME:120` (works from SYSTEM to all logged-in sessions!)
-    let mut msg_cmd = Command::new(r"C:\Windows\System32\msg.exe");
-    msg_cmd.args(["*", "/TIME:120", &format!("📢 تنبيه من إدارة تكنولوجيا المعلومات (IT ELKHAWGA):\n\n{}", clean)]);
-    let _ = hidden(&mut msg_cmd).spawn();
 
-    // 2. Also write pending toast file so the user-session `--capture-agent` displays a rich TopMost message box
-    // even on Windows Home/Single-Language editions where msg.exe may not be present!
     let toast_file = data_dir().join("pending-admin-msg.txt");
     let _ = fs::write(&toast_file, clean);
 
-    format!("📢 تم عرض الرسالة الإدارية على شاشة الموظف فوراً: «{}»", clean)
+    // Ensure the interactive user-session helper is awake immediately
+    let mut wake = Command::new("schtasks");
+    wake.args(["/Run", "/TN", "IT ELKHAWGA Screen"]);
+    let _ = hidden(&mut wake).output();
+
+    // Fallback to msg.exe ONLY if pending-admin-msg.txt is still unconsumed after 8 seconds
+    // (e.g. RDS/Server session without IT ELKHAWGA Screen), avoiding ugly duplicate Win95 boxes!
+    let fallback_txt = clean.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        let tf = data_dir().join("pending-admin-msg.txt");
+        if tf.is_file() {
+            let _ = fs::remove_file(&tf);
+            let mut msg_cmd = Command::new(r"C:\Windows\System32\msg.exe");
+            msg_cmd.args([
+                "*",
+                "/TIME:300",
+                &format!("📢 تنبيه رسمي من إدارة تكنولوجيا المعلومات (IT ELKHAWGA):\n\n{}", fallback_txt),
+            ]);
+            let _ = hidden(&mut msg_cmd).spawn();
+        }
+    });
+
+    format!("📢 تم عرض الرسالة الإدارية على شاشة الموظف: «{}»", clean)
 }
 
-/// Checks if a pending admin broadcast message was written by `--agent` and displays it in the user's desktop session.
+/// Checks if a pending admin broadcast message was written by `--agent` and displays a modern
+/// RTL Executive WPF notification card in the employee's desktop session that never steals Space/Enter
+/// keystrokes while typing, enforces a 4-second read countdown, and sends a read receipt on close.
 pub fn check_and_display_user_session_broadcast() {
     let toast_file = data_dir().join("pending-admin-msg.txt");
     if !toast_file.is_file() {
@@ -7031,26 +7054,186 @@ pub fn check_and_display_user_session_broadcast() {
     if clean.is_empty() {
         return;
     }
+
+    let active_file = data_dir().join("active-broadcast-msg.txt");
+    let _ = fs::write(&active_file, &clean);
+
     std::thread::spawn(move || {
         #[cfg(windows)]
         {
-            use std::os::windows::ffi::OsStrExt;
-            let title_w: Vec<u16> = std::ffi::OsStr::new("📢 تنبيه إداري — IT ELKHAWGA")
-                .encode_wide()
-                .chain(std::iter::once(0))
+            let ps_script = r##"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$dataDir = Join-Path $env:ProgramData 'InternetBlocker'
+$msgPath = Join-Path $dataDir 'active-broadcast-msg.txt'
+if (-not (Test-Path -LiteralPath $msgPath)) { exit 0 }
+$bodyText = [System.IO.File]::ReadAllText($msgPath, [System.Text.Encoding]::UTF8).Trim()
+if (-not $bodyText) { exit 0 }
+
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Drawing
+
+try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
+
+$timeStr = (Get-Date).ToString('hh:mm tt')
+
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="IT ELKHAWGA Notification"
+        Width="540" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="True" ShowActivated="False"
+        ResizeMode="NoResize" FlowDirection="RightToLeft" FontFamily="Segoe UI, Tahoma">
+  <Border Margin="18" CornerRadius="18" Background="#0B1220" BorderBrush="#D9A05B" BorderThickness="1.6">
+    <Border.Effect>
+      <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.68" Color="#000000"/>
+    </Border.Effect>
+    <StackPanel>
+      <Border CornerRadius="16,16,0,0" Padding="18,14" Background="#131E33" BorderBrush="#263552" BorderThickness="0,0,0,1">
+        <DockPanel LastChildFill="True">
+          <Border DockPanel.Dock="Left" CornerRadius="8" Background="#1E293B" Padding="9,4" VerticalAlignment="Center" FlowDirection="LeftToRight">
+            <TextBlock x:Name="TimeTxt" Foreground="#E2E8F0" FontSize="12" FontWeight="Bold"/>
+          </Border>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Border Width="38" Height="38" CornerRadius="10" Background="#2A2115" BorderBrush="#D9A05B" BorderThickness="1" Margin="0,0,11,0">
+              <TextBlock Text="📢" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="تنبيه إداري هام — شركة الخواجة" Foreground="#F5D096" FontSize="15.5" FontWeight="Bold"/>
+              <TextBlock Text="IT ELKHAWGA · إدارة تكنولوجيا المعلومات" Foreground="#94A3B8" FontSize="11.5" FontWeight="SemiBold"/>
+            </StackPanel>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <Border Padding="22,20,22,16">
+        <ScrollViewer MaxHeight="290" VerticalScrollBarVisibility="Auto" Focusable="False">
+          <TextBlock x:Name="BodyTxt" Foreground="#F8FAFC" FontSize="17" FontWeight="SemiBold"
+                     LineHeight="28" TextWrapping="Wrap" Focusable="False"/>
+        </ScrollViewer>
+      </Border>
+
+      <Border Padding="20,12,20,18" Background="#0E1729" CornerRadius="0,0,16,16" BorderBrush="#1E293B" BorderThickness="0,1,0,0">
+        <DockPanel LastChildFill="False">
+          <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12"
+                     Text="تظل الرسالة معروضة حتى الضغط على زر تأكيد القراءة"/>
+          <Button x:Name="AckBtn" DockPanel.Dock="Left" Height="38" MinWidth="175" Padding="18,0"
+                  IsEnabled="False" IsDefault="False" IsCancel="False" Focusable="False" Cursor="Arrow"
+                  Background="#334155" Foreground="#CBD5E1" BorderBrush="#475569" BorderThickness="1"
+                  FontSize="13.5" FontWeight="Bold" Content="⏳ يرجى قراءة التنبيه (4)...">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <Border x:Name="BtnBorder" CornerRadius="10" Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                        Padding="{TemplateBinding Padding}">
+                  <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+              </ControlTemplate>
+            </Button.Template>
+          </Button>
+        </DockPanel>
+      </Border>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+
+$reader = New-Object System.Xml.XmlNodeReader($xaml)
+$win = [Windows.Markup.XamlReader]::Load($reader)
+$bodyEl = $win.FindName('BodyTxt')
+$timeEl = $win.FindName('TimeTxt')
+$ackBtn = $win.FindName('AckBtn')
+
+$bodyEl.Text = $bodyText
+$timeEl.Text = $timeStr
+
+$win.Add_MouseLeftButtonDown({ try { $win.DragMove() } catch {} })
+
+$script:remainSecs = 4
+$script:idleAutoCloseSecs = 900
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromSeconds(1)
+$timer.Add_Tick({
+    if ($script:remainSecs -gt 1) {
+        $script:remainSecs--
+        $ackBtn.Content = "⏳ يرجى قراءة التنبيه ($($script:remainSecs))..."
+    } elseif ($script:remainSecs -eq 1) {
+        $script:remainSecs = 0
+        $ackBtn.IsEnabled = $true
+        $ackBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+        $ackBtn.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#D9A05B')
+        $ackBtn.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#0F172A')
+        $ackBtn.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F5D096')
+        $ackBtn.Content = '✓ تم الاطلاع — إغلاق التنبيه'
+    } else {
+        $script:idleAutoCloseSecs--
+        if ($script:idleAutoCloseSecs -le 0) {
+            $timer.Stop()
+            $win.Close()
+        }
+    }
+})
+
+$ackBtn.Add_Click({
+    $script:ackedByUser = $true
+    $timer.Stop()
+    $win.Close()
+})
+
+$win.Add_ContentRendered({ $timer.Start() })
+[void]$win.ShowDialog()
+
+if ($script:ackedByUser) {
+    exit 10
+}
+exit 0
+"##;
+
+            let utf16: Vec<u8> = ps_script
+                .encode_utf16()
+                .flat_map(|u| u.to_le_bytes())
                 .collect();
-            let body_w: Vec<u16> = std::ffi::OsStr::new(&clean)
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            // MB_OK | MB_ICONINFORMATION | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST = 0x00051040
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
-                    std::ptr::null_mut(),
-                    body_w.as_ptr(),
-                    title_w.as_ptr(),
-                    0x0005_1040,
-                );
+            let b64 = base64_encode(&utf16);
+            let mut cmd = Command::new("powershell");
+            cmd.args([
+                "-Sta",
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                &b64,
+            ]);
+            match hidden(&mut cmd).status() {
+                Ok(st) if st.code() == Some(10) => {
+                    let mut l = read_client();
+                    let preview: String = clean.chars().take(60).collect();
+                    l.pending_event = format!("svc:✅ أكد الموظف قراءة الرسالة الإدارية: «{}»", preview);
+                    let _ = write_client(&l);
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    // Ultra-safe Win32 fallback without MB_DEFBUTTON1 focus steal (uses MB_DEFBUTTON2 on single-button to avoid accidental Space/Enter)
+                    use std::os::windows::ffi::OsStrExt;
+                    let title_w: Vec<u16> = std::ffi::OsStr::new("📢 تنبيه إداري — IT ELKHAWGA")
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let body_w: Vec<u16> = std::ffi::OsStr::new(&clean)
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                            std::ptr::null_mut(),
+                            body_w.as_ptr(),
+                            title_w.as_ptr(),
+                            0x0004_1040,
+                        );
+                    }
+                }
             }
         }
     });

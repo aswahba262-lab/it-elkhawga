@@ -66,6 +66,17 @@ if ($isAdminInstall) {
   "admin install-tasks done" | Out-File $log -Append
   exit 0
 }
+# Pre-create browser policy keys so running browsers attach live registry watchers immediately
+try {
+  foreach ($pk in @(
+    "HKLM:\SOFTWARE\Policies\Google\Chrome",
+    "HKLM:\SOFTWARE\Policies\Microsoft\Edge",
+    "HKLM:\SOFTWARE\Policies\BraveSoftware\Brave",
+    "HKLM:\SOFTWARE\Policies\Mozilla\Firefox"
+  )) {
+    if (-not (Test-Path $pk)) { New-Item -Path $pk -Force | Out-Null }
+  }
+} catch {}
 # Agent (SYSTEM, at boot, on user logon, AND every 5 minutes with auto-restart so it never stays offline)
 try {
   Unregister-ScheduledTask -TaskName "IT ELKHAWGA Agent" -Confirm:$false -ErrorAction SilentlyContinue

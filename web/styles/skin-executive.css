@@ -1,542 +1,3966 @@
 /* ==========================================================================
-   IT ELKHAWGA — الثيم الاختياري الرسمي (هوية موقع شركة الخواجة www.elkhawaga.com)
-   مستخرج 1:1 من متغيرات القالب الرسمي للشركة:
-     • Champagne Bronze (--wdtPrimaryColor): #D9A05B
-     • Warm Copper Hover (--wdtLinkHoverColor): #DD7210
-     • Matte Onyx (--e-global-color-33ebf68): #101010 / #000000
-     • Deep Charcoal (--wdtTertiaryColor): #1E1E1E / #2B2B2B
-     • Warm Stone Text (--wdtBodyTxtColor): #A9A9A9
-     • Fonts: Marcellus + Mulish + Tajawal
-     • Motion: 375ms cubic-bezier(0.7, 0, 0.3, 1)
-   مُعزول 100% تحت html[data-ui-skin="executive"] — لا يمس الثيم الأصلي إطلاقاً.
+   ELKHAWAGA SPATIAL DESKTOP OS (Architecture #1 — macOS / visionOS Command OS)
+   مُعزول 100% تحت html[data-ui-skin="executive"] في E:\IT-ELKHAWGA-Sandbox
+   لا يمس أي وظيفة برمجية — يحوّل المنظومة بالكامل إلى سطح مكتب فضائي متعدد النوافذ
+   مع إمكانية العودة الفورية للثيم الأصلي بضغطة زر واحدة للسوبر أدمن!
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Marcellus&family=Mulish:wght@500;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Marcellus&family=Mulish:wght@500;600;700;800&family=Tajawal:wght@400;500;700;800;900&display=swap');
 
-/* زر السوبر أدمن في الشريط العلوي */
+/* ── زر تبديل المظهر للسوبر أدمن (يعمل في الوضعين الكلاسيكي والفضائي) ── */
 .itk-skin-switcher {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 14px;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
   font-family: 'Tajawal', 'Cairo', sans-serif;
-  font-size: 12.5px;
+  font-size: 11.5px;
+  line-height: 1.2;
   font-weight: 800;
   cursor: pointer;
-  border: 1px solid rgba(217, 160, 91, 0.48);
-  background: linear-gradient(135deg, rgba(217, 160, 91, 0.16), rgba(16, 16, 16, 0.08));
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(217, 160, 91, 0.22));
   color: var(--text);
-  transition: all 375ms cubic-bezier(0.7, 0, 0.3, 1);
+  transition: all 0.22s ease;
   white-space: nowrap;
-  -webkit-user-select: none;
+  flex-shrink: 0;
   user-select: none;
 }
 .itk-skin-switcher:hover {
-  transform: translateY(-1px);
-  border-color: #D9A05B;
-  box-shadow: 0 6px 20px rgba(217, 160, 91, 0.24);
+  border-color: #34d399;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.28);
 }
 .itk-skin-switcher .skin-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #94a3b8;
-  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.22);
-}
-html[data-ui-skin="executive"] .itk-skin-switcher {
-  background: linear-gradient(135deg, #D9A05B 0%, #C28640 100%);
-  color: #101010 !important;
-  border-color: #E5B578;
-  box-shadow: 0 6px 18px rgba(217, 160, 91, 0.28);
-}
-html[data-ui-skin="executive"] .itk-skin-switcher .skin-dot {
-  background: #101010;
-  box-shadow: 0 0 0 3px rgba(16, 16, 16, 0.20);
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  flex-shrink: 0;
 }
 
-html.skin-anim *,
-html.skin-anim *::before,
-html.skin-anim *::after {
-  transition: background-color 350ms cubic-bezier(0.7, 0, 0.3, 1),
-              border-color 350ms cubic-bezier(0.7, 0, 0.3, 1),
-              color 250ms ease,
-              box-shadow 350ms cubic-bezier(0.7, 0, 0.3, 1) !important;
+/* إخفاء عناصر Spatial OS تماماً عند العودة للثيم الأصلي */
+html:not([data-ui-skin="executive"]) .spatial-only {
+  display: none !important;
+}
+
+/* منع أي قوائم منسدلة مغلقة من حجز مساحة */
+details.power-menu:not([open]) > .power-list {
+  display: none !important;
+}
+details.power-menu[open] > .power-list {
+  display: flex !important;
+  z-index: 1200 !important;
 }
 
 /* ==========================================================================
-   1. الوضع النهاري الفاخر — Warm Showroom Ivory & Matte Onyx (كتالوج الخواجة النهاري)
+   1. متغيرات وخلفية الفضاء الزجاجي (Deep Aurora Emerald & Warm Amber Obsidian)
    ========================================================================== */
-html[data-ui-skin="executive"] {
-  --bg: #F6F2EB;
-  --bg-2: #EDE6DA;
-  --surface: #FFFEFC;
-  --surface-solid: #FFFEFC;
-  --surface-2: #F9F6F0;
-  --surface-3: #F0EAE0;
-  --border: #E5DDD0;
-  --border-strong: #D4C7B4;
-  --text: #141210;
-  --text-2: #2B2620;
-  --muted: #786E62;
-  --primary: #B87D38;
-  --primary-2: #D9A05B;
+html[data-ui-skin="executive"],
+html[data-ui-skin="executive"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #070d0c;
+  --bg-2: #0c1614;
+  --surface: rgba(18, 28, 26, 0.72);
+  --surface-solid: #111b19;
+  --surface-2: rgba(24, 38, 35, 0.78);
+  --surface-3: rgba(32, 49, 45, 0.84);
+  --border: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(52, 211, 153, 0.34);
+  --text: #F4FBF9;
+  --text-2: #D5E6E1;
+  --muted: #8FA8A1;
+  --primary: #10b981;
+  --primary-2: #34d399;
   --accent: #D9A05B;
-  --accent-2: #DD7210;
-  --primary-glow: rgba(217, 160, 91, 0.24);
-  --success: #15803d;
-  --success-bg: rgba(21, 128, 61, 0.10);
-  --danger: #b91c1c;
-  --danger-bg: rgba(185, 28, 28, 0.09);
-  --warning: #b45309;
-  --warning-bg: rgba(217, 160, 91, 0.16);
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow: 0 14px 36px rgba(20, 16, 10, 0.08);
-  --shadow-sm: 0 3px 18px rgba(20, 16, 10, 0.05);
+  --accent-2: #EAC089;
+  --primary-glow: rgba(16, 185, 129, 0.28);
+  --success: #10b981;
+  --success-bg: rgba(16, 185, 129, 0.16);
+  --danger: #ef4444;
+  --danger-bg: rgba(239, 68, 68, 0.16);
+  --warning: #D9A05B;
+  --warning-bg: rgba(217, 160, 91, 0.18);
+  --radius: 20px;
+  --radius-sm: 12px;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
+  --shadow-sm: 0 10px 30px rgba(0, 0, 0, 0.42);
   --font-ar: 'Tajawal', 'Cairo', 'Segoe UI', sans-serif;
   --font-en: 'Mulish', 'Plus Jakarta Sans', sans-serif;
-  --glass-bg: #FFFEFC;
-  --glass-bg-strong: #FFFFFF;
-  --glass-bg-soft: #FAF7F2;
-  --glass-border: #E5DDD0;
-  --glass-border-strong: #D4C7B4;
-  --glass-highlight: rgba(217, 160, 91, 0.28);
-  --glass-shadow: 0 16px 40px rgba(20, 16, 10, 0.08);
-  --glass-shadow-sm: 0 4px 20px rgba(20, 16, 10, 0.05);
+  --glass-bg: rgba(22, 32, 30, 0.66);
+  --glass-bg-strong: rgba(16, 24, 23, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-border-strong: rgba(217, 160, 91, 0.35);
+  --glass-blur: 24px;
 }
 
-/* إلغاء الهالات الملونة القديمة بالكامل */
+html[data-ui-skin="executive"][data-theme="light"] {
+  color-scheme: light;
+  --bg: #E8F0EE;
+  --bg-2: #DCE7E4;
+  --surface: rgba(255, 255, 255, 0.80);
+  --surface-solid: #FFFFFF;
+  --surface-2: rgba(243, 248, 246, 0.88);
+  --surface-3: rgba(229, 239, 236, 0.94);
+  --border: rgba(15, 40, 34, 0.13);
+  --border-strong: rgba(16, 185, 129, 0.38);
+  --text: #0D1B18;
+  --text-2: #1E3530;
+  --muted: #556E67;
+  --primary: #059669;
+  --primary-2: #10b981;
+  --accent: #B57931;
+  --accent-2: #96601F;
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-bg-strong: rgba(255, 255, 255, 0.92);
+}
+
+html[data-ui-skin="executive"] body {
+  font-family: var(--font-ar);
+  overflow: hidden !important;
+  background:
+    radial-gradient(46% 42% at 62% 10%, rgba(217, 160, 91, 0.24), transparent 64%),
+    radial-gradient(50% 48% at 18% 26%, rgba(16, 185, 129, 0.22), transparent 66%),
+    radial-gradient(48% 45% at 86% 78%, rgba(16, 185, 129, 0.18), transparent 65%),
+    radial-gradient(38% 36% at 30% 85%, rgba(217, 160, 91, 0.14), transparent 65%),
+    linear-gradient(160deg, #050a09 0%, #0a1412 48%, #070e0d 100%) !important;
+  background-attachment: fixed;
+}
+
+html[data-ui-skin="executive"][data-theme="light"] body {
+  background:
+    radial-gradient(46% 42% at 62% 10%, rgba(217, 160, 91, 0.22), transparent 64%),
+    radial-gradient(50% 48% at 18% 26%, rgba(16, 185, 129, 0.20), transparent 66%),
+    linear-gradient(160deg, #EAF3F0 0%, #DFECE8 52%, #E9EFEA 100%) !important;
+}
+
 html[data-ui-skin="executive"] body::before {
   display: none !important;
 }
 
-html[data-ui-skin="executive"]:not([data-theme="dark"]) body {
-  background:
-    radial-gradient(55% 42% at 90% 0%, rgba(217, 160, 91, 0.11), transparent 62%),
-    radial-gradient(48% 38% at 8% 95%, rgba(217, 160, 91, 0.07), transparent 60%),
-    linear-gradient(180deg, #FAF7F2 0%, #F3EDE2 100%) !important;
-  background-attachment: fixed;
+/* إخفاء القائمة الجانبية القديمة والشريط العلوي التقليدي تماماً في الوضع الفضائي */
+html[data-ui-skin="executive"] .sidebar,
+html[data-ui-skin="executive"] .main > .topbar,
+html[data-ui-skin="executive"] .main > .credits-foot {
+  display: none !important;
 }
 
-/* الشعار والعناوين الإنجليزية بخط Marcellus الرسمي في موقع elkhawaga.com */
-html[data-ui-skin="executive"] .brand-name,
-html[data-ui-skin="executive"] .auth-brand h1,
-html[data-ui-skin="executive"] .auth-foot-team {
-  font-family: 'Marcellus', 'Cinzel', Georgia, serif !important;
-  letter-spacing: 0.06em !important;
+html[data-ui-skin="executive"] .app {
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  overflow: hidden !important;
+  position: relative;
 }
 
-html[data-ui-skin="executive"] .stat-num,
-html[data-ui-skin="executive"] .ring-center b,
-html[data-ui-skin="executive"] .live-pill b,
-html[data-ui-skin="executive"] .mini-stat strong {
-  font-family: 'Mulish', sans-serif !important;
+html[data-ui-skin="executive"] .main {
+  margin: 0 !important;
+  padding: 54px 14px 86px !important;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  position: relative;
+}
+
+/* داخل أي قسم مفتوح: تحرير أكثر من 92% من ارتفاع الشاشة مع انبثاق الـ Dock عند الطلب فقط */
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main {
+  padding: 50px 8px 10px !important;
 }
 
 /* ==========================================================================
-   القائمة الجانبية الفاخرة (Elkhawaga Matte Onyx Sidebar — #101010 + #D9A05B)
+   2. الشريط العلوي الفضائي (macOS Menu Bar) + كبسولة البحث والأوامر Spotlight
    ========================================================================== */
-html[data-ui-skin="executive"] .sidebar {
-  width: 238px;
-  min-width: 238px;
-  margin: 14px 14px 14px 0 !important;
-  border-radius: 18px !important;
-  background: linear-gradient(180deg, #141414 0%, #0C0C0C 100%) !important;
-  border: 1px solid rgba(217, 160, 91, 0.24) !important;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.28) !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  padding: 16px 12px !important;
+.sp-menubar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 46px;
+  z-index: 1100;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(8, 14, 13, 0.78);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+  font-size: 12px;
+  color: var(--text);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-menubar {
+  background: rgba(255, 255, 255, 0.84);
+  border-bottom-color: rgba(15, 40, 34, 0.11);
 }
 
-html[data-ui-skin="executive"] .sidebar::after {
-  background: linear-gradient(90deg, transparent, rgba(217, 160, 91, 0.55), transparent) !important;
+.sp-mb-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.sp-mb-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
 }
 
-html[data-ui-skin="executive"] .sidebar .brand {
-  border-bottom: 1px solid rgba(217, 160, 91, 0.18) !important;
-  padding: 4px 6px 16px !important;
+.sp-os-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  padding: 3px 10px 3px 12px;
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+.sp-os-brand:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.sp-os-brand img {
+  width: 58px;
+  height: 34px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1.5px solid #D9A05B;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  object-fit: contain;
+  padding: 2px 5px;
+  flex-shrink: 0;
+}
+.sp-os-brand strong {
+  font-family: 'Marcellus', serif;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: #EAC089;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-os-brand strong {
+  color: #8C581C;
+}
+
+.sp-mb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-mb-pill {
+  background: rgba(15, 40, 34, 0.06);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.sp-mb-pill:hover {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: var(--text);
+}
+.sp-mb-pill.ok {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.30);
+  background: rgba(16, 185, 129, 0.12);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-mb-pill.ok {
+  color: #047857;
+}
+.sp-mb-pill.danger {
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.32);
+  background: rgba(239, 68, 68, 0.12);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-mb-pill.danger {
+  color: #b91c1c;
+}
+.sp-mb-pill.gold {
+  background: linear-gradient(135deg, #E5B676, #BC7F38);
+  color: #110F0D !important;
+  border-color: #F0C993;
+  font-weight: 800;
+}
+.sp-clock {
+  font-family: var(--font-en);
+  font-weight: 700;
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+  padding: 0 4px;
+}
+
+@media (max-width: 1440px) {
+  #spAdminRolePill {
+    display: none !important;
+  }
+  .sp-os-brand strong {
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* كبسولة البحث والأوامر المدمجة داخل الشريط العلوي (Zero Extra Height) */
+.sp-spotlight-bar {
+  position: relative;
+  flex: 1 1 180px;
+  max-width: 270px;
+  min-width: 115px;
+  height: 31px;
+  border-radius: 999px;
+  padding: 0 6px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(28, 38, 36, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  cursor: text;
+  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-spotlight-bar {
+  background: rgba(15, 40, 34, 0.06);
+  border-color: rgba(15, 40, 34, 0.16);
+}
+.sp-spotlight-bar:focus-within {
+  flex-basis: 360px;
+  border-color: rgba(217, 160, 91, 0.68);
+  box-shadow: 0 0 18px rgba(217, 160, 91, 0.22);
+}
+.sp-spot-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(217, 160, 91, 0.42), rgba(217, 160, 91, 0.14));
+  border: 1px solid rgba(217, 160, 91, 0.55);
+  color: #F5D096;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-spot-icon {
+  color: #7C4A10;
+}
+.sp-spotlight-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ar);
+  font-size: 12px;
+  font-weight: 700;
+}
+.sp-spotlight-bar input::placeholder {
+  color: var(--text-2);
+  opacity: 0.78;
+  font-weight: 500;
+}
+.sp-spot-kbd {
+  font-family: var(--font-en);
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  flex-shrink: 0;
+}
+
+@media (max-width: 1060px) {
+  .sp-spotlight-bar { flex-basis: 185px; }
+  .sp-spot-kbd { display: none; }
+}
+
+/* نتائج البحث الفوري Spotlight Dropdown */
+.sp-spot-results {
+  position: fixed;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 28px));
+  max-height: min(420px, 62vh);
+  overflow-y: auto;
+  z-index: 1200;
+  padding: 8px;
+  border-radius: 18px;
+  background: rgba(15, 23, 21, 0.96);
+  -webkit-backdrop-filter: blur(28px);
+  backdrop-filter: blur(28px);
+  border: 1px solid rgba(217, 160, 91, 0.42);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+  display: none;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-spot-results {
+  background: rgba(255, 255, 255, 0.97);
+}
+.sp-spot-results.open {
+  display: block;
+  animation: spPop 0.16s ease;
+}
+.sp-spot-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: start;
+}
+.sp-spot-item:hover {
+  background: rgba(16, 185, 129, 0.15);
+}
+.sp-spot-item small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   3. غرفة العمليات الفضائية (3 نوافذ زجاجية متجاورة بنفس شاشة البداية!)
+   ========================================================================== */
+.sp-command-stage {
+  display: none;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  gap: 16px;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="stage"] .sp-command-stage {
+  display: grid;
+  grid-template-columns: 0.98fr 1.42fr 0.78fr;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="stage"] .main > .view {
+  display: none !important;
+}
+
+/* النافذة الزجاجية الموحدة بنمط macOS Spatial Glass Window */
+.sp-window {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 22px;
+  background: linear-gradient(165deg, rgba(32, 46, 43, 0.64) 0%, rgba(16, 24, 22, 0.78) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(26px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+  animation: spPop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-window {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(242, 248, 246, 0.92) 100%);
+  border-color: rgba(15, 40, 34, 0.14);
+  box-shadow: 0 18px 44px rgba(15, 40, 34, 0.10), inset 0 1px 0 #FFFFFF;
+}
+
+@keyframes spPop {
+  from { opacity: 0; transform: scale(0.975) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.sp-win-head {
+  height: 44px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  flex-shrink: 0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-win-head {
+  border-bottom-color: rgba(15, 40, 34, 0.09);
+}
+
+.sp-win-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-win-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sp-win-btn {
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-win-btn {
+  background: rgba(15, 40, 34, 0.06);
+  border-color: rgba(15, 40, 34, 0.14);
+}
+.sp-win-btn:hover {
+  background: rgba(16, 185, 129, 0.20);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: var(--text);
+}
+
+/* نقاط نوافذ macOS الثلاث */
+.sp-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  direction: ltr;
+  flex-shrink: 0;
+}
+.sp-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.85;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.sp-dot:hover {
+  transform: scale(1.18);
+  opacity: 1;
+}
+.sp-dot.close { background: #ef4444; box-shadow: 0 0 8px rgba(239, 68, 68, 0.45); }
+.sp-dot.split { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.45); }
+.sp-dot.max   { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.45); }
+
+.sp-win-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── النافذة 1: البث المباشر للفروع CCTV (2×2) ── */
+.sp-cctv-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sp-cctv-cell {
+  position: relative;
+  border-radius: 15px;
+  overflow: hidden;
+  background: radial-gradient(circle at center, #132220 0%, #091110 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+.sp-cctv-cell:hover {
+  transform: scale(1.015);
+  border-color: #34d399;
+}
+.sp-cctv-cell img,
+.sp-cctv-cell video.sp-cctv-vid {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #060c0b;
+}
+.sp-cctv-live {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: rgba(220, 38, 38, 0.90);
+  color: #fff;
+  font-family: var(--font-en);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 4px 10px rgba(220, 38, 38, 0.4);
+}
+.sp-cctv-live::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  animation: spBlink 1.4s infinite;
+}
+@keyframes spBlink { 50% { opacity: 0.3; } }
+
+.sp-cctv-label {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  max-width: calc(100% - 16px);
+  padding: 3px 10px;
+  border-radius: 9px;
+  background: rgba(8, 13, 12, 0.80);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #F8FAFC;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-cctv-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  padding: 10px;
+}
+
+/* ── النافذة 2: مصفوفة الأجهزة الذكية (Glowing Spatial Device Pods) ── */
+.sp-pod-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.sp-pod-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sp-pod-chip.active {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+  border-color: #34d399;
+}
+
+.sp-devices-topstrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.sp-mat-stats-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(11, 28, 23, 0.92);
+  border: 1px solid rgba(234, 192, 137, 0.28);
+  color: #e2f1ec;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.sp-pods-matrix {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-left: 4px;
+  padding-bottom: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-auto-rows: minmax(132px, max-content);
+  gap: 12px;
+  align-content: start;
+}
+
+.sp-pod {
+  position: relative;
+  padding: 14px 13px 12px;
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+  gap: 7px;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-pod {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.sp-pod:hover {
+  transform: translateY(-2px);
+}
+.sp-pod.is-open {
+  border-color: rgba(16, 185, 129, 0.45);
+  box-shadow: inset 0 0 18px rgba(16, 185, 129, 0.07);
+}
+.sp-pod.is-blocked {
+  border-color: rgba(239, 68, 68, 0.48);
+  box-shadow: inset 0 0 18px rgba(239, 68, 68, 0.08);
+}
+.sp-pod.is-usb {
+  border-color: rgba(217, 160, 91, 0.55);
+}
+
+.sp-pod-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+}
+.sp-pod.is-open .sp-pod-dot { background: #34d399; box-shadow: 0 0 8px #34d399; }
+.sp-pod.is-blocked .sp-pod-dot { background: #f87171; box-shadow: 0 0 8px #f87171; }
+
+.sp-pod-rd {
+  position: absolute;
+  top: 6px;
+  left: 7px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sp-pod-rd:hover {
+  background: rgba(217, 160, 91, 0.3);
+  color: #fff;
+}
+
+.sp-pod-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+}
+.sp-pod.is-blocked .sp-pod-ico {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.38);
+}
+.sp-pod.is-offline .sp-pod-ico {
+  background: rgba(148, 163, 184, 0.10);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+.sp-pod-ico svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+}
+
+.sp-pod-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sp-pod-sub {
+  font-size: 11px;
+  font-family: var(--font-ar);
+  font-weight: 700;
+  color: var(--muted);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-pod-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.sp-pod-ip {
+  font-family: var(--font-en);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.sp-matrix-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+/* مفتاح السحب الزجاجي على كبسولة الجهاز (iOS Spatial Switch) */
+.sp-ios-toggle {
+  position: relative;
+  width: 42px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(239, 68, 68, 0.35);
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.22s ease, border-color 0.22s ease;
+}
+.sp-ios-toggle.on {
+  background: linear-gradient(135deg, #10b981, #34d399);
+  border-color: #6ee7b7;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.42);
+}
+.sp-ios-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sp-ios-toggle.on::after {
+  transform: translateX(20px);
+}
+.sp-ios-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ── النافذة 3: رادار الشبكة وأمن USB الحي ── */
+.sp-radar-wrap {
+  flex: 1;
+  min-height: 185px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.sp-radar-circle {
+  position: relative;
+  width: min(215px, 100%);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  border: 1.5px solid rgba(52, 211, 153, 0.42);
+  background:
+    radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, rgba(16, 185, 129, 0.03) 60%, transparent 100%);
+  box-shadow: 0 0 32px rgba(16, 185, 129, 0.16), inset 0 0 26px rgba(16, 185, 129, 0.12);
+  overflow: hidden;
+}
+.sp-radar-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(52, 211, 153, 0.20);
+  pointer-events: none;
+}
+.sp-radar-ring.r1 { inset: 18%; }
+.sp-radar-ring.r2 { inset: 36%; border-color: rgba(217, 160, 91, 0.24); }
+.sp-radar-cross-h,
+.sp-radar-cross-v {
+  position: absolute;
+  background: rgba(52, 211, 153, 0.14);
+  pointer-events: none;
+}
+.sp-radar-cross-h { left: 0; right: 0; top: 50%; height: 1px; }
+.sp-radar-cross-v { top: 0; bottom: 0; left: 50%; width: 1px; }
+
+.sp-radar-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(52, 211, 153, 0.42) 0deg, rgba(52, 211, 153, 0.08) 42deg, transparent 70deg);
+  animation: spRadarSpin 5.5s linear infinite;
+  pointer-events: none;
+}
+@keyframes spRadarSpin {
+  to { transform: rotate(360deg); }
+}
+
+.sp-radar-blip {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 10px #34d399;
+  cursor: pointer;
+  z-index: 3;
+}
+.sp-radar-blip.blocked {
+  background: #ef4444;
+  box-shadow: 0 0 10px #ef4444;
+}
+.sp-radar-blip.usb {
+  background: #EAC089;
+  box-shadow: 0 0 10px #EAC089;
+}
+
+.sp-sec-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.sp-sec-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  cursor: pointer;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: all 0.18s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-sec-strip {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.sp-sec-strip:hover {
+  border-color: rgba(217, 160, 91, 0.5);
+  background: rgba(217, 160, 91, 0.12);
+}
+.sp-sec-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.sp-sec-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* ==========================================================================
+   4. نوافذ الأقسام الكاملة ووضع تقسيم الشاشة (Single Window & Split 2-Windows!)
+   ========================================================================== */
+html[data-ui-skin="executive"] body[data-sp-mode="window"] .main {
+  display: grid !important;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="split"] .main {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="window"] .sp-command-stage,
+html[data-ui-skin="executive"] body[data-sp-mode="split"] .sp-command-stage {
+  display: none !important;
+}
+
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main > .view {
+  display: none !important;
+}
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main > .view.active,
+html[data-ui-skin="executive"] body[data-sp-mode="split"] .main > .view.sp-secondary-active {
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  height: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 0 12px 12px !important;
+  border-radius: 16px !important;
+  background: linear-gradient(165deg, rgba(26, 38, 36, 0.78) 0%, rgba(12, 19, 18, 0.88) 100%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(165%) !important;
+  backdrop-filter: blur(26px) saturate(165%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] body:not([data-sp-mode="stage"]) .main > .view.active,
+html[data-ui-skin="executive"][data-theme="light"] body[data-sp-mode="split"] .main > .view.sp-secondary-active {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.90) 0%, rgba(242, 248, 246, 0.95) 100%) !important;
+  border-color: rgba(15, 40, 34, 0.15) !important;
+}
+
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main > .view.active > *,
+html[data-ui-skin="executive"] body[data-sp-mode="split"] .main > .view.sp-secondary-active > * {
+  flex-shrink: 0 !important;
+}
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main > .view > #spDevCockpit {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+}
+
+/* شريط عنوان النافذة الرشيق أعلى كل قسم */
+.sp-injected-winbar {
+  display: none;
+}
+html[data-ui-skin="executive"] .sp-injected-winbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  margin: 0 -12px 7px;
+  padding: 5px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(14, 22, 20, 0.90);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  flex-shrink: 0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-injected-winbar {
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom-color: rgba(15, 40, 34, 0.10);
+}
+
+/* ==========================================================================
+   5. شريط الأيقونات الزجاجي السفلي المكبّر (macOS Auto-Hide Floating Dock)
+   ========================================================================== */
+.sp-dock-wrap {
+  position: fixed;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1350;
+  max-width: calc(100vw - 20px);
+  transition: transform 0.12s ease-out, opacity 0.12s ease-out;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="stage"] .sp-dock-wrap {
+  transition: none;
+}
+
+/* داخل الأقسام يختفي الـ Dock تلقائياً لتوفير كامل الشاشة وينبثق عند اقتراب الماوس من الأسفل أو فتح قائمة فرعية */
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]):not(.sp-dock-peek):not(:has(#spDockPopover.open)) .sp-dock-wrap {
+  transform: translateX(-50%) translateY(calc(100% + 22px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sp-dock-sensor {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 11px;
+  z-index: 1340;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="stage"] .sp-dock-sensor {
+  display: none !important;
+}
+.sp-dock-sensor-pill {
+  width: 96px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.42);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.35);
+  transition: width 0.2s ease, background 0.2s ease;
+}
+.sp-dock-sensor:hover .sp-dock-sensor-pill {
+  width: 130px;
+  background: #EAC089;
+}
+
+.sp-dock {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 8px 14px 7px;
+  border-radius: 24px;
+  background: rgba(20, 29, 27, 0.72);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  backdrop-filter: blur(28px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(15, 40, 34, 0.16);
+  box-shadow: 0 16px 40px rgba(15, 40, 34, 0.14), inset 0 1px 0 #FFFFFF;
+}
+
+.sp-dock-item {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-family: var(--font-ar);
+  transition: transform 0.20s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: bottom center;
+}
+.sp-dock-item:hover {
+  transform: translateY(-7px) scale(1.15);
+}
+.sp-dock-item.neighbor {
+  transform: translateY(-3px) scale(1.06);
+}
+
+.sp-dock-ico {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.38), inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.sp-dock-ico svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ألوان أيقونات الـ Dock الزجاجية ثلاثية الأبعاد مطابقة للصورة */
+.sp-dock-ico.c-stage   { background: linear-gradient(145deg, rgba(16, 185, 129, 0.36), rgba(217, 160, 91, 0.30)); color: #A7F3D0; border-color: rgba(110, 231, 183, 0.5); }
+.sp-dock-ico.c-devices { background: linear-gradient(145deg, rgba(16, 185, 129, 0.32), rgba(6, 78, 59, 0.65)); color: #6EE7B7; border-color: rgba(52, 211, 153, 0.48); }
+.sp-dock-ico.c-relay   { background: linear-gradient(145deg, rgba(56, 189, 248, 0.36), rgba(14, 116, 144, 0.68)); color: #7DD3FC; border-color: rgba(125, 211, 252, 0.52); }
+.sp-dock-ico.c-cctv    { background: linear-gradient(145deg, rgba(217, 160, 91, 0.38), rgba(92, 58, 18, 0.68)); color: #FDE68A; border-color: rgba(234, 192, 137, 0.52); }
+.sp-dock-ico.c-bio     { background: linear-gradient(145deg, rgba(20, 184, 166, 0.36), rgba(15, 118, 110, 0.68)); color: #5EEAD4; border-color: rgba(94, 234, 212, 0.50); }
+.sp-dock-ico.c-shield  { background: linear-gradient(145deg, rgba(217, 160, 91, 0.34), rgba(120, 72, 20, 0.65)); color: #FCD34D; border-color: rgba(251, 191, 36, 0.45); }
+.sp-dock-ico.c-wa      { background: linear-gradient(145deg, rgba(34, 197, 94, 0.38), rgba(21, 128, 61, 0.70)); color: #86EFAC; border-color: rgba(134, 239, 172, 0.52); }
+.sp-dock-ico.c-arch    { background: linear-gradient(145deg, rgba(217, 160, 91, 0.30), rgba(68, 64, 60, 0.70)); color: #F5D096; border-color: rgba(217, 160, 91, 0.45); }
+.sp-dock-ico.c-sys     { background: linear-gradient(145deg, rgba(148, 163, 184, 0.28), rgba(30, 41, 59, 0.70)); color: #E2E8F0; border-color: rgba(203, 213, 225, 0.38); }
+
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico {
+  box-shadow: 0 6px 14px rgba(15, 40, 34, 0.14), inset 0 1px 0 #FFFFFF;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-stage,
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-devices,
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-relay,
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-bio,
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-wa { color: #064E3B; }
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-cctv,
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-shield,
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-arch { color: #78350F; }
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-ico.c-sys { color: #1E293B; }
+
+.sp-dock-item.active .sp-dock-ico {
+  box-shadow: 0 0 22px rgba(52, 211, 153, 0.45), inset 0 0 12px rgba(255, 255, 255, 0.28);
+  border-color: #6EE7B7;
+}
+.sp-dock-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.sp-dock-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+}
+.sp-dock-item.active .sp-dock-dot {
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+.sp-dock-badge {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-family: var(--font-en);
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #091110;
+}
+
+.sp-dock-sep {
+  width: 1px;
+  height: 40px;
+  margin: 0 2px 14px;
+  background: rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+/* قائمة الأقسام الفرعية المنبثقة فوق أيقونة الـ Dock (مثل درع المواقع/المجموعات أو النظام) */
+.sp-dock-popover {
+  position: fixed;
+  bottom: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1360;
+  display: none;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: rgba(15, 23, 21, 0.96);
+  -webkit-backdrop-filter: blur(26px);
+  backdrop-filter: blur(26px);
+  border: 1px solid rgba(217, 160, 91, 0.42);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-dock-popover {
+  background: rgba(255, 255, 255, 0.96);
+}
+.sp-dock-popover.open {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  animation: spPop 0.16s ease;
+}
+
+/* ==========================================================================
+   6. تنسيق محتويات النوافذ الداخلية (الأجهزة، الكاميرات، البصمة، الإعدادات)
+   ========================================================================== */
+.dept-bento-grid { display: none; }
+html[data-ui-skin="executive"] .dept-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+html[data-ui-skin="executive"] .dept-bento-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; border-radius: 14px; cursor: pointer; text-align: start;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border); color: var(--text); font-family: inherit;
+}
+html[data-ui-skin="executive"] .dept-bento-card.active {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+}
+.dept-bento-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dept-bento-title { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.dept-bento-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dept-bento-title i { width: 7px; height: 7px; border-radius: 50%; background: #34d399; flex-shrink: 0; }
+.dept-bento-sub { font-size: 11px; color: var(--muted); font-weight: 700; display: flex; gap: 5px; flex-wrap: wrap; }
+.dept-bento-sub .c-on { color: #34d399; }
+.dept-bento-sub .c-bl { color: #f87171; }
+.dept-bento-icon {
+  width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+  background: rgba(217, 160, 91, 0.14); border: 1px solid rgba(217, 160, 91, 0.30);
+  display: flex; align-items: center; justify-content: center; font-size: 15px;
+}
+
+html[data-ui-skin="executive"] .dev-compact-bulkbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px; padding: 9px 14px; margin-bottom: 12px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+}
+
+html[data-ui-skin="executive"] .device-card {
+  border-radius: 15px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.11) !important;
+  overflow: visible !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .device-card {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-color: rgba(15, 40, 34, 0.14) !important;
+}
+html[data-ui-skin="executive"] .device-card::before { display: none !important; }
+html[data-ui-skin="executive"] .device-card.is-open {
+  border-color: rgba(16, 185, 129, 0.55) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25), 0 0 18px -5px rgba(16, 185, 129, 0.28) !important;
+}
+html[data-ui-skin="executive"] .device-card.is-blocked {
+  border-color: rgba(239, 68, 68, 0.58) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25), 0 0 18px -5px rgba(239, 68, 68, 0.30) !important;
+}
+html[data-ui-skin="executive"] .device-card-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  padding: 10px 14px !important;
+  background: transparent !important;
+  gap: 8px 14px !important;
+}
+html[data-ui-skin="executive"] .device-info-main {
+  flex: 1 1 250px !important;
+  min-width: 210px !important;
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 11px !important;
+  overflow: hidden !important;
+}
+html[data-ui-skin="executive"] .device-avatar {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  border-radius: 50% !important;
+  flex-shrink: 0 !important;
+}
+@media (min-width: 1220px) {
+  html[data-ui-skin="executive"] body[data-sp-mode="window"] .device-card-header {
+    flex-wrap: nowrap !important;
+  }
+  html[data-ui-skin="executive"] body[data-sp-mode="window"] .device-actions-toolbar,
+  html[data-ui-skin="executive"] body[data-sp-mode="window"] .dev-capsule {
+    flex-wrap: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+}
+html[data-ui-skin="executive"] .device-card:not(.drawer-open) .dev-pill-extra,
+html[data-ui-skin="executive"] .device-card:not(.drawer-open) .device-hostname-text,
+html[data-ui-skin="executive"] .device-card:not(.drawer-open) .device-meta-pill.time,
+html[data-ui-skin="executive"] .device-card:not(.drawer-open) .device-meta-pill.rd,
+html[data-ui-skin="executive"] .device-card:not(.drawer-open) .device-meta-pill[data-open-inventory]:not([title*="مراقب"]) {
+  display: none !important;
+}
+html[data-ui-skin="executive"] .device-meta-pill {
+  flex-shrink: 0 !important;
+  padding: 2px 7px !important;
+  border-radius: 999px !important;
+  font-size: 10.5px !important;
+}
+html[data-ui-skin="executive"] .device-card:not(.drawer-open) .device-card-body {
+  display: none !important;
+}
+html[data-ui-skin="executive"] .device-card.drawer-open .device-card-body {
+  display: flex !important; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  padding: 10px 14px !important; background: rgba(0, 0, 0, 0.22) !important;
+  border-top: 1px solid var(--border) !important; border-radius: 0 0 14px 14px;
+}
+.dev-capsule { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; }
+html[data-ui-skin="executive"] .dev-capsule {
+  padding: 3px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.10);
+}
+html[data-ui-skin="executive"][data-theme="light"] .dev-capsule {
+  background: rgba(15, 40, 34, 0.06); border-color: rgba(15, 40, 34, 0.14);
+}
+html[data-ui-skin="executive"] .dev-capsule .btn,
+html[data-ui-skin="executive"] .dev-capsule a.btn,
+html[data-ui-skin="executive"] .dev-capsule summary.btn {
+  height: 28px !important; padding: 0 8px !important; border-radius: 7px !important; font-size: 11.5px !important;
+}
+
+/* ==========================================================================
+   6-B. التصميم الداخلي الفضائي لقسم الأجهزة (Section 1: 3-Pane Spatial Devices Cockpit)
+   شجرة الفروع يمين + مصفوفة كبسولات نقية بالمنتصف + مراقب الجهاز المباشر بالعدّادات يسار
+   ========================================================================== */
+html[data-ui-skin="executive"] #view-devices:not([data-dev-layout="strips"]) > *:not(.sp-injected-winbar):not(#spDevCockpit) {
+  display: none !important;
+}
+html[data-ui-skin="executive"] #view-devices[data-dev-layout="strips"] > #spDevCockpit {
+  display: none !important;
+}
+
+.spdc-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+/* الشريط العلوي لقسم الأجهزة من الداخل */
+.spdc-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-topbar {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+
+.spdc-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-seg {
+  background: rgba(15, 40, 34, 0.06);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.spdc-seg-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+.spdc-seg-btn.active {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+}
+
+.spdc-search {
+  flex: 1 1 210px;
+  max-width: 340px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-search {
+  background: #FFFFFF;
+  border-color: rgba(15, 40, 34, 0.16);
+}
+.spdc-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.spdc-search input::placeholder {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.spdc-bulk-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spdc-pill-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-pill-btn {
+  background: rgba(255, 255, 255, 0.90);
+  border-color: rgba(15, 40, 34, 0.15);
+}
+.spdc-pill-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(52, 211, 153, 0.50);
+  background: rgba(16, 185, 129, 0.16);
+}
+.spdc-pill-btn.danger {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.24), rgba(185, 28, 28, 0.32));
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-pill-btn.danger { color: #991b1b; }
+.spdc-pill-btn.danger:hover {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #fff;
+}
+.spdc-pill-btn.success {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(5, 150, 105, 0.32));
+  border-color: rgba(52, 211, 153, 0.48);
+  color: #a7f3d0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-pill-btn.success { color: #065f46; }
+.spdc-pill-btn.success:hover {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+}
+.spdc-pill-btn.gold {
+  border-color: rgba(217, 160, 91, 0.48);
+  background: rgba(217, 160, 91, 0.15);
+  color: #F5D096;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-pill-btn.gold { color: #78350F; }
+
+/* الهيكل الثلاثي: الفروع يمين + مصفوفة الأجهزة بالمنتصف + مراقب الجهاز المباشر يسار */
+.spdc-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 205px minmax(0, 1fr) 370px;
+  gap: 12px;
+}
+
+/* 1. العمود الأيمن: شجرة الفروع والأقسام والفلاتر التشخيصية */
+.spdc-sidebar {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 10px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  scrollbar-width: thin;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-sidebar {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.spdc-sec-lbl {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--muted);
+  padding: 6px 8px 3px;
+  letter-spacing: 0.03em;
+}
+.spdc-tree-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: start;
+  transition: all 0.16s ease;
+}
+.spdc-tree-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+.spdc-tree-btn.active {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(16, 185, 129, 0.08));
+  border-color: rgba(52, 211, 153, 0.45);
+  color: var(--text);
+  font-weight: 800;
+}
+.spdc-tree-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.spdc-tree-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spdc-tree-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  flex-shrink: 0;
+}
+.spdc-tree-cnt {
+  font-family: var(--font-en);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+/* 2. العمود الأوسط: مصفوفة كبسولات الأجهزة النقية بدون زحام أزرار */
+.spdc-grid-wrap {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  grid-auto-rows: max-content;
+  gap: 11px;
+  align-content: start;
+}
+
+.spdc-tile {
+  position: relative;
+  padding: 14px 12px 11px;
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-tile {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.spdc-tile:hover {
+  transform: translateY(-2px);
+}
+.spdc-tile.is-open {
+  border-color: rgba(16, 185, 129, 0.40);
+}
+.spdc-tile.is-blocked {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: linear-gradient(155deg, rgba(239, 68, 68, 0.10), rgba(255, 255, 255, 0.02));
+}
+.spdc-tile.is-usb {
+  border-color: rgba(217, 160, 91, 0.48);
+}
+.spdc-tile.selected {
+  border-color: #34d399 !important;
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.20), rgba(217, 160, 91, 0.08)) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38), 0 0 0 2px rgba(52, 211, 153, 0.38) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-tile.selected {
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.16), #FFFFFF) !important;
+}
+
+.spdc-tile-ico {
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.38);
+}
+.spdc-tile.is-blocked .spdc-tile-ico {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.42);
+}
+.spdc-tile.is-usb:not(.is-blocked) .spdc-tile-ico {
+  background: rgba(217, 160, 91, 0.18);
+  color: #F5D096;
+  border-color: rgba(217, 160, 91, 0.48);
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-tile.is-usb:not(.is-blocked) .spdc-tile-ico {
+  color: #96601F;
+}
+.spdc-tile.is-offline .spdc-tile-ico {
+  background: rgba(148, 163, 184, 0.10);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+.spdc-tile-ico svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+}
+
+.spdc-tile-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spdc-tile-grp {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spdc-tile-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 7px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-tile-foot {
+  border-top-color: rgba(15, 40, 34, 0.08);
+}
+.spdc-tile-ip {
+  font-family: var(--font-en);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* 3. العمود الأيسر: مراقب الجهاز المباشر (Live Device Inspector) */
+.spdc-inspector {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 15px;
+  border-radius: 20px;
+  background: linear-gradient(165deg, rgba(24, 36, 33, 0.86), rgba(11, 18, 17, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-inspector {
+  background: linear-gradient(165deg, #FFFFFF, #F2F7F5);
+  border-color: rgba(15, 40, 34, 0.15);
+  box-shadow: 0 14px 34px rgba(15, 40, 34, 0.10);
+}
+
+.spdc-inspector > * {
+  flex-shrink: 0;
+}
+
+.spdc-ins-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.spdc-ins-title {
+  font-size: 15.5px;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.3;
+}
+.spdc-ins-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 700;
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* شاشة المعاينة الحية المصغّرة للموظف */
+.spdc-screen-frame {
+  position: relative;
+  width: 100%;
+  min-height: 152px;
+  aspect-ratio: 16 / 9;
+  flex-shrink: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(16, 185, 129, 0.22), transparent 60%),
+    radial-gradient(circle at 75% 80%, rgba(217, 160, 91, 0.20), transparent 60%),
+    linear-gradient(145deg, #0b1715 0%, #070e0d 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.spdc-screen-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.spdc-screen-overlay {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 8px;
+}
+.spdc-screen-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(8, 14, 13, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #E2E8F0;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+/* العدّادات الدائرية الحية للرام والهارد C: */
+.spdc-gauges {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.spdc-gauge-card {
+  padding: 10px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-gauge-card {
+  background: rgba(15, 40, 34, 0.04);
+  border-color: rgba(15, 40, 34, 0.10);
+}
+.spdc-ring-wrap {
+  position: relative;
+  width: 72px;
+  height: 72px;
+}
+.spdc-ring-wrap svg {
+  width: 72px;
+  height: 72px;
+  transform: rotate(-90deg);
+}
+.spdc-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.10);
+  stroke-width: 7;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-ring-bg {
+  stroke: rgba(15, 40, 34, 0.12);
+}
+.spdc-ring-fg {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s ease;
+}
+.spdc-ring-val {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-en);
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+.spdc-gauge-lbl {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-2);
+}
+.spdc-gauge-sub {
+  font-family: var(--font-en);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* مفاتيح الحماية الكبيرة بنمط iOS (الإنترنت + منافذ USB) */
+.spdc-switches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.spdc-sw-box {
+  padding: 10px 12px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  text-align: center;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-sw-box {
+  background: rgba(15, 40, 34, 0.04);
+  border-color: rgba(15, 40, 34, 0.11);
+}
+.spdc-sw-lbl {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text);
+}
+.spdc-big-toggle {
+  position: relative;
+  width: 56px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  background: rgba(239, 68, 68, 0.38);
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.22s ease;
+}
+.spdc-big-toggle.on {
+  background: linear-gradient(135deg, #10b981, #34d399);
+  border-color: #6ee7b7;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.42);
+}
+.spdc-big-toggle.gold-on {
+  background: linear-gradient(135deg, #E5B676, #BC7F38);
+  border-color: #F5D096;
+  box-shadow: 0 0 14px rgba(217, 160, 91, 0.42);
+}
+.spdc-big-toggle::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.spdc-big-toggle.on::after,
+.spdc-big-toggle.gold-on::after {
+  transform: translateX(28px);
+}
+.spdc-big-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* أزرار الدعم الفني السريعة ومصفوفة الصيانة والطاقة */
+.spdc-dock-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.spdc-act-tile {
+  padding: 9px 6px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.18s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-act-tile {
+  background: #FFFFFF;
+  border-color: rgba(15, 40, 34, 0.13);
+}
+.spdc-act-tile:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+}
+.spdc-act-tile:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.spdc-act-tile .ic {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.spdc-maint-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.spdc-maint-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.16s ease;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-maint-btn {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 40, 34, 0.12);
+}
+.spdc-maint-btn:hover:not(:disabled) {
+  border-color: rgba(217, 160, 91, 0.50);
+  background: rgba(217, 160, 91, 0.14);
+  color: var(--text);
+}
+.spdc-maint-btn.danger:hover:not(:disabled) {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.20);
+  color: #fecaca;
+}
+
+.spdc-policy-card {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-policy-card {
+  background: rgba(15, 40, 34, 0.04);
+  border-color: rgba(15, 40, 34, 0.10);
+}
+.spdc-form-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.spdc-form-row label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--muted);
+  min-width: 54px;
+}
+.spdc-select {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  background: rgba(15, 24, 22, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+html[data-ui-skin="executive"][data-theme="light"] .spdc-select {
+  background: #FFFFFF;
+  border-color: rgba(15, 40, 34, 0.16);
+}
+
+/* استجابة التصميم الثلاثي عند تقسيم الشاشة أو الشاشات المتوسطة */
+html[data-ui-skin="executive"] body[data-sp-mode="split"] .spdc-body {
+  grid-template-columns: minmax(0, 1fr) 310px;
+}
+html[data-ui-skin="executive"] body[data-sp-mode="split"] .spdc-sidebar {
+  display: none;
+}
+@media (max-width: 1180px) {
+  .spdc-body {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .spdc-sidebar {
+    display: none;
+  }
+}
+@media (max-width: 820px) {
+  .spdc-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .spdc-grid-wrap,
+  .spdc-inspector {
+    overflow-y: visible;
+  }
+}
+
+/* ==========================================================================
+   6-C. التصميم الداخلي الفضائي لكافة الأقسام المتبقية (2..6)
+   (الكاميرات · البصمة · المواقع · المجموعات · التنبيهات · واتساب · الأرشيف · الإعدادات · المديرين · السجل)
+   ========================================================================== */
+
+/* ── شريط التنقل الداخلي الموحّد وتصغير الحشوات الزائدة في كافة الأقسام ── */
+html[data-ui-skin="executive"] .view .card {
+  padding: 12px 14px !important;
   margin-bottom: 10px !important;
+  border-radius: 15px !important;
 }
-
-html[data-ui-skin="executive"] .sidebar .brand-logo {
-  background: #FFFFFF !important;
-  border: 2px solid #D9A05B !important;
-  border-radius: 12px !important;
-  box-shadow: 0 8px 22px rgba(217, 160, 91, 0.22) !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .brand-name {
-  color: #FFFFFF !important;
+html[data-ui-skin="executive"] .view .card-title {
+  margin-bottom: 8px !important;
   font-size: 14px !important;
 }
-
-html[data-ui-skin="executive"] .sidebar .brand-sub {
-  color: #D9A05B !important;
-  font-weight: 700 !important;
+html[data-ui-skin="executive"] .view .grid {
+  gap: 10px !important;
+}
+html[data-ui-skin="executive"] .view .field {
+  margin-bottom: 9px !important;
 }
 
-html[data-ui-skin="executive"] .sidebar .nav-group-label {
-  color: #8E857B !important;
-  font-size: 10.5px !important;
-  letter-spacing: 0.5px !important;
+.sp-suite-subbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
 }
-
-html[data-ui-skin="executive"] .sidebar .nav-group-label::after {
-  background: rgba(217, 160, 91, 0.16) !important;
+html[data-ui-skin="executive"][data-theme="light"] .sp-suite-subbar {
+  background: rgba(15, 40, 34, 0.06);
+  border-color: rgba(15, 40, 34, 0.13);
 }
-
-html[data-ui-skin="executive"] .sidebar .nav-item {
-  color: #D6D1C9 !important;
-  border-radius: 10px !important;
-  padding: 10px 13px !important;
-  font-weight: 700 !important;
-  border: 1px solid transparent !important;
-  transition: all 375ms cubic-bezier(0.7, 0, 0.3, 1) !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .nav-item svg {
-  color: #A9A9A9 !important;
-  transition: color 375ms cubic-bezier(0.7, 0, 0.3, 1), transform 375ms cubic-bezier(0.7, 0, 0.3, 1) !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .nav-item:hover {
-  background: rgba(217, 160, 91, 0.11) !important;
-  border-color: rgba(217, 160, 91, 0.26) !important;
-  color: #FFFFFF !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .nav-item:hover svg {
-  color: #D9A05B !important;
-  transform: translateX(-2px);
-}
-
-/* العنصر النشط بنفس زر موقع elkhawaga.com تماماً (#D9A05B خلفية + #101010 نص داكن أنيق) */
-html[data-ui-skin="executive"] .sidebar .nav-item.active {
-  background: linear-gradient(135deg, #E3B171 0%, #D9A05B 55%, #C38641 100%) !important;
-  color: #101010 !important;
-  border-color: #E8BE86 !important;
-  box-shadow: 0 8px 22px rgba(217, 160, 91, 0.30) !important;
-  font-weight: 800 !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .nav-item.active svg {
-  color: #101010 !important;
-  stroke-width: 2.1;
-}
-
-html[data-ui-skin="executive"] .sidebar .nav-count {
-  background: #222222 !important;
-  color: #D9A05B !important;
-  border: 1px solid rgba(217, 160, 91, 0.28) !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .nav-item.active .nav-count {
-  background: #101010 !important;
-  color: #D9A05B !important;
-  border-color: #101010 !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .sidebar-foot {
-  border-top: 1px solid rgba(217, 160, 91, 0.18) !important;
-}
-
-html[data-ui-skin="executive"] .sidebar .side-status {
-  background: #1B1B1B !important;
-  border: 1px solid rgba(217, 160, 91, 0.20) !important;
-  color: #EAE5DC !important;
-}
-
-/* ==========================================================================
-   الشريط العلوي والبطاقات والأزرار والجداول (Teapoy Architectural Precision)
-   ========================================================================== */
-html[data-ui-skin="executive"] .main {
-  padding: 20px 28px 42px !important;
-}
-
-html[data-ui-skin="executive"] .topbar {
-  padding: 12px 18px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
-  margin-bottom: 20px;
-}
-
-html[data-ui-skin="executive"] .page-title {
-  font-size: 22px;
+.sp-suite-tab {
+  flex: 1 1 auto;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: -0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+.sp-suite-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+.sp-suite-tab.active {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.35);
+}
+
+/* ── تحويل جميع الأزرار والمفاتيح والخانات والجداول في كل الأقسام إلى هوية Spatial OS ── */
+html[data-ui-skin="executive"] .btn {
+  border-radius: 12px !important;
+  font-family: var(--font-ar) !important;
+  font-weight: 800 !important;
+  letter-spacing: 0 !important;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease !important;
+}
+html[data-ui-skin="executive"] .btn-sm {
+  height: 32px;
+  padding: 0 12px !important;
+  border-radius: 10px !important;
+  font-size: 12px !important;
+}
+html[data-ui-skin="executive"] .btn-primary {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(110, 231, 183, 0.55) !important;
+  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.28) !important;
+}
+html[data-ui-skin="executive"] .btn-primary:hover:not(:disabled) {
+  box-shadow: 0 10px 26px rgba(16, 185, 129, 0.44) !important;
+}
+html[data-ui-skin="executive"] .btn-ghost {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: var(--text-2) !important;
+  box-shadow: none !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .btn-ghost {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-color: rgba(15, 40, 34, 0.15) !important;
+  color: #1E3530 !important;
+}
+html[data-ui-skin="executive"] .btn-ghost:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.50) !important;
+  color: var(--text) !important;
+}
+html[data-ui-skin="executive"] .btn-danger {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.85), rgba(185, 28, 28, 0.92)) !important;
+  border: 1px solid rgba(252, 165, 165, 0.45) !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 20px rgba(239, 68, 68, 0.25) !important;
+}
+html[data-ui-skin="executive"] .btn-success {
+  background: linear-gradient(135deg, #10b981, #047857) !important;
+  border: 1px solid rgba(110, 231, 183, 0.50) !important;
+  color: #ffffff !important;
+}
+
+/* مفاتيح التبديل الزجاجية بنمط iOS في الإعدادات وبوت واتساب */
+html[data-ui-skin="executive"] .switch {
+  width: 50px !important;
+  height: 27px !important;
+}
+html[data-ui-skin="executive"] .slider {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-radius: 999px !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .slider {
+  background: rgba(15, 40, 34, 0.16) !important;
+  border-color: rgba(15, 40, 34, 0.22) !important;
+}
+html[data-ui-skin="executive"] .slider::before {
+  width: 19px !important;
+  height: 19px !important;
+  top: 3px !important;
+  inset-inline-start: 3px !important;
+  background: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
+}
+html[data-ui-skin="executive"] .switch input:checked + .slider {
+  background: linear-gradient(135deg, #10b981, #34d399) !important;
+  border-color: #6ee7b7 !important;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.42) !important;
+}
+html[data-ui-skin="executive"] .switch input:checked + .slider::before {
+  transform: translateX(-22px) !important;
+}
+html[data-ui-skin="executive"][dir="ltr"] .switch input:checked + .slider::before {
+  transform: translateX(22px) !important;
+}
+
+/* كروت المفاتيح التفاعلية في بوت واتساب والإعدادات والمجموعات */
+html[data-ui-skin="executive"] .switch-row,
+html[data-ui-skin="executive"] .sp-inline-checkcard {
+  padding: 12px 15px !important;
+  border-radius: 15px !important;
+  background: rgba(255, 255, 255, 0.045) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  transition: all 0.2s ease !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .switch-row,
+html[data-ui-skin="executive"][data-theme="light"] .sp-inline-checkcard {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border-color: rgba(15, 40, 34, 0.12) !important;
+}
+html[data-ui-skin="executive"] .switch-row.sp-sw-active,
+html[data-ui-skin="executive"] .sp-inline-checkcard.sp-sw-active {
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.16), rgba(217, 160, 91, 0.06)) !important;
+  border-color: rgba(52, 211, 153, 0.48) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22), inset 0 0 16px rgba(16, 185, 129, 0.06) !important;
+}
+
+/* الجداول الزجاجية العائمة بدون خطوط تقليدية ( البصمة · الأرشيف · المديرين ) */
+html[data-ui-skin="executive"] .table-wrap {
+  border-radius: 16px !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  background: rgba(0, 0, 0, 0.18) !important;
+  padding: 6px !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .table-wrap {
+  background: rgba(15, 40, 34, 0.03) !important;
+  border-color: rgba(15, 40, 34, 0.11) !important;
+}
+html[data-ui-skin="executive"] table {
+  width: 100%;
+  border-collapse: separate !important;
+  border-spacing: 0 5px !important;
+}
+html[data-ui-skin="executive"] table thead th {
+  background: rgba(16, 28, 25, 0.92) !important;
+  color: #EAC089 !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  padding: 10px 12px !important;
+  border: 0 !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] table thead th {
+  background: rgba(232, 242, 239, 0.96) !important;
+  color: #78350F !important;
+}
+html[data-ui-skin="executive"] table tbody td {
+  background: rgba(255, 255, 255, 0.045) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07) !important;
+  padding: 10px 12px !important;
+  color: var(--text) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] table tbody td {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 40, 34, 0.08) !important;
+}
+html[data-ui-skin="executive"] table tbody tr td:first-child {
+  border-start-start-radius: 11px;
+  border-end-start-radius: 11px;
+  border-inline-start: 1px solid rgba(255, 255, 255, 0.08);
+}
+html[data-ui-skin="executive"] table tbody tr td:last-child {
+  border-start-end-radius: 11px;
+  border-end-end-radius: 11px;
+  border-inline-end: 1px solid rgba(255, 255, 255, 0.08);
+}
+html[data-ui-skin="executive"] table tbody tr:hover td {
+  background: rgba(16, 185, 129, 0.12) !important;
+}
+
+/* ── القسم الثاني: غرفة عمليات الكاميرات الفضائية (#view-cameras — بدون سكرول وبملء كامل للشاشة) ── */
+html[data-ui-skin="executive"] #view-cameras.active {
+  padding: 0 8px 6px !important;
+}
+html[data-ui-skin="executive"] #view-cameras .sp-injected-winbar {
+  margin: 0 -8px 4px !important;
+  padding: 3px 10px !important;
+}
+/* في وضع البث المباشر الجماعي: تمتد الشبكة على كامل الشاشة بدون أي سكرول عمودي مهما زاد عدد الكاميرات */
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main > #view-cameras.active:has(#cctvSubTabLive:not([style*="display: none"]):not([style*="display:none"])) {
+  overflow: hidden !important;
+}
+html[data-ui-skin="executive"] body:not([data-sp-mode="stage"]) .main > #view-cameras.active:has(#cctvSubTabLive:not([style*="display: none"]):not([style*="display:none"])) > #cctvTheaterStage,
+html[data-ui-skin="executive"] #view-cameras.active #cctvSubTabLive:not([style*="display: none"]):not([style*="display:none"]),
+html[data-ui-skin="executive"] #view-cameras.active #cctvWorkspaceSplit {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 0% !important;
+  flex-shrink: 1 !important;
+  min-height: 0 !important;
+  gap: 4px !important;
+}
+
+html[data-ui-skin="executive"] #cctvStudioTabsCard,
+html[data-ui-skin="executive"] #cctvTopControlCard {
+  padding: 4px 8px !important;
+  margin-bottom: 0 !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px !important;
+  flex-shrink: 0;
+}
+html[data-ui-skin="executive"] #cctvStudioTabsCard .btn,
+html[data-ui-skin="executive"] #cctvTopControlCard .btn {
+  height: 25px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
+}
+html[data-ui-skin="executive"] #cctvQuickSearchInput,
+html[data-ui-skin="executive"] #cctvPageSelect {
+  height: 25px !important;
+  font-size: 11px !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] #cctvStudioTabsCard,
+html[data-ui-skin="executive"][data-theme="light"] #cctvTopControlCard {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border-color: rgba(15, 40, 34, 0.13) !important;
+}
+html[data-ui-skin="executive"] .cctv-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.30) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+html[data-ui-skin="executive"] #cctvTreeToggleBtn {
+  background: linear-gradient(135deg, rgba(217, 160, 91, 0.25), rgba(16, 185, 129, 0.20)) !important;
+  border-color: rgba(217, 160, 91, 0.50) !important;
+  color: #F5D096 !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] #cctvTreeToggleBtn {
+  color: #78350F !important;
+}
+html[data-ui-skin="executive"] #cctvFullscreenWallBtn {
+  background: linear-gradient(135deg, #E5B676, #BC7F38) !important;
+  color: #110F0D !important;
+}
+html[data-ui-skin="executive"] #cctvVmsTreeSidebar {
+  background: rgba(12, 20, 18, 0.97) !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+  border-radius: 14px !important;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+html[data-ui-skin="executive"] #cctvWallGrid {
+  flex: 1 1 0% !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  background: rgba(5, 10, 9, 0.82) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  border-radius: 12px !important;
+  padding: 4px !important;
+  gap: 5px !important;
+}
+/* توفير +48px عمودية في قسم الكاميرات بإخفاء شريط النافذة المكرر ومنع أي تداخل بين الأشرطة */
+html[data-ui-skin="executive"] #view-cameras > .sp-injected-winbar {
+  display: none !important;
+}
+html[data-ui-skin="executive"] #cctvStudioTabsCard,
+html[data-ui-skin="executive"] #cctvTopControlCard {
+  position: relative !important;
+  z-index: 12 !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  overflow: visible !important;
+  padding: 5px 8px !important;
+  gap: 5px !important;
+}
+html[data-ui-skin="executive"] #cctvTopControlCard {
+  z-index: 11 !important;
+}
+html[data-ui-skin="executive"] #cctvStudioTabsCard .btn,
+html[data-ui-skin="executive"] #cctvTopControlCard .btn {
+  height: 27px !important;
+  min-height: 27px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
+}
+html[data-ui-skin="executive"] #cctvWallGrid .cctv-tile {
+  min-height: 0 !important;
+  height: 100% !important;
+  border-radius: 9px !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.24) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42) !important;
+  overflow: hidden !important;
+  transition: border-color 0.18s ease !important;
+}
+html[data-ui-skin="executive"] #cctvWallGrid.cctv-scroll-square {
+  overflow-y: auto !important;
+  align-content: start !important;
+}
+html[data-ui-skin="executive"] #cctvWallGrid.cctv-scroll-square .cctv-tile {
+  height: auto !important;
+  aspect-ratio: 1 / 1 !important;
+}
+html[data-ui-skin="executive"] #cctvWallGrid .cctv-tile:hover {
+  border-color: #34d399 !important;
+}
+
+/* عند فتح الكاميرا المكبرة أو ملء الشاشة المسرحي نزيل backdrop-filter و transform/animation من الأب حتى يرتكز position:fixed في iPad Safari WebKit على كامل الشاشة 100%! */
+html[data-ui-skin="executive"] #view-cameras.active {
+  animation: none !important;
+  transform: none !important;
+}
+html[data-ui-skin="executive"] #view-cameras.active:has(#cctvHdModal.show),
+html[data-ui-skin="executive"] #view-cameras.active:has(#cctvTheaterStage.itk-pseudo-fs),
+html[data-ui-skin="executive"] #view-cameras.active:has(#cctvHdModal:not([style*="display: none"]):not([style*="display:none"])) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transform: none !important;
+  animation: none !important;
+  overflow: visible !important;
+}
+
+/* المشغل المكبر للكاميرا المفردة (#cctvHdModal): يتمدد على كامل الشاشة تلقائياً ليظهر زر ملء الشاشة وكل الأدوات فوراً بدون أي سكرول! */
+html[data-ui-skin="executive"] #cctvHdModal {
+  position: fixed !important;
+  top: 48px !important;
+  left: 6px !important;
+  right: 6px !important;
+  bottom: 6px !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 16px !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.50) !important;
+  z-index: 1300 !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.92) !important;
+}
+html[data-ui-skin="executive"] #cctvTheaterStage:fullscreen #cctvHdModal,
+html[data-ui-skin="executive"] #cctvHdModal:fullscreen {
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+}
+html[data-ui-skin="executive"] #cctvHdTrueFullscreenBtn {
+  background: linear-gradient(135deg, #E5B676, #BC7F38) !important;
+  color: #110F0D !important;
+  border: 1px solid #F5D096 !important;
+  font-weight: 900 !important;
+}
+html[data-ui-skin="executive"] #cctvSmartPbTimelineBar {
+  background: rgba(8, 15, 14, 0.90) !important;
+  border-color: rgba(52, 211, 153, 0.35) !important;
+  border-radius: 10px !important;
+}
+
+/* ── القسم الثالث: بوابة البصمة والحضور الفضائية (#view-biometrics) ── */
+html[data-ui-skin="executive"] #view-biometrics > .grid.cols-4 > .card {
+  border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)) !important;
+  border-radius: 18px !important;
+  position: relative;
+  overflow: hidden;
+}
+html[data-ui-skin="executive"][data-theme="light"] #view-biometrics > .grid.cols-4 > .card {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 40, 34, 0.13) !important;
+}
+html[data-ui-skin="executive"] #bioDevicesGrid > * {
+  border-radius: 18px !important;
+  background: linear-gradient(155deg, rgba(28, 42, 39, 0.72), rgba(14, 22, 20, 0.85)) !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.28) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] #bioDevicesGrid > * {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 40, 34, 0.15) !important;
+}
+
+/* ── القسم الرابع: خزائن المواقع المسموحة والمحظورة والمجموعات (#view-sites & #view-groups) ── */
+html[data-ui-skin="executive"] #view-sites > .grid.cols-2 > .card:first-child {
+  border-color: rgba(16, 185, 129, 0.42) !important;
+  box-shadow: inset 0 0 26px rgba(16, 185, 129, 0.06) !important;
+}
+html[data-ui-skin="executive"] #view-sites > .grid.cols-2 > .card:last-child {
+  border-color: rgba(239, 68, 68, 0.42) !important;
+  box-shadow: inset 0 0 26px rgba(239, 68, 68, 0.06) !important;
+}
+html[data-ui-skin="executive"] .list-item {
+  border-radius: 12px !important;
+  padding: 10px 14px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  color: var(--text) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .list-item {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 40, 34, 0.12) !important;
+}
+html[data-ui-skin="executive"] .icon-btn {
+  border-radius: 50% !important;
+  background: rgba(239, 68, 68, 0.14) !important;
+  border: 1px solid rgba(239, 68, 68, 0.35) !important;
+  color: #f87171 !important;
+}
+html[data-ui-skin="executive"] .icon-btn:hover {
+  background: #ef4444 !important;
+  color: #fff !important;
+}
+html[data-ui-skin="executive"] .group-card {
+  border-radius: 20px !important;
+  background: linear-gradient(155deg, rgba(28, 42, 39, 0.72), rgba(14, 22, 20, 0.85)) !important;
+  border: 1.5px solid rgba(217, 160, 91, 0.32) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .group-card {
+  background: #FFFFFF !important;
+}
+
+/* ── القسم الخامس: معرض الأرشيف وبوت واتساب (#view-archive & #view-wabot) ── */
+html[data-ui-skin="executive"] .arch-photo-card,
+html[data-ui-skin="executive"] .arch-day-card {
+  border-radius: 18px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .arch-photo-card,
+html[data-ui-skin="executive"][data-theme="light"] .arch-day-card {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 40, 34, 0.13) !important;
+}
+html[data-ui-skin="executive"] .arch-photo-card:hover,
+html[data-ui-skin="executive"] .arch-day-card:hover {
+  border-color: #34d399 !important;
+  transform: translateY(-3px);
+}
+
+/* ── القسم السادس: الإعدادات، أوضاع الحجب، النسخ الاحتياطي، والترمينال (#view-settings & #view-logs) ── */
+html[data-ui-skin="executive"] .mode-option {
+  border-radius: 16px !important;
+  background: rgba(255, 255, 255, 0.045) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.12) !important;
+  transition: all 0.2s ease !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .mode-option {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-color: rgba(15, 40, 34, 0.14) !important;
+}
+html[data-ui-skin="executive"] .mode-option.selected {
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.22), rgba(217, 160, 91, 0.12)) !important;
+  border-color: #34d399 !important;
+  box-shadow: 0 0 22px rgba(16, 185, 129, 0.24) !important;
+}
+
+.sp-term-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 14px 14px 0 0;
+  background: rgba(8, 14, 13, 0.95);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  border-bottom: 0;
+}
+html[data-ui-skin="executive"] #logsBox {
+  background: rgba(5, 11, 10, 0.94) !important;
+  color: #A7F3D0 !important;
+  border: 1px solid rgba(52, 211, 153, 0.28) !important;
+  border-radius: 0 0 14px 14px !important;
 }
 
 html[data-ui-skin="executive"] .card,
-html[data-ui-skin="executive"] .ring-card {
-  background: var(--surface) !important;
+html[data-ui-skin="executive"] .ring-card,
+html[data-ui-skin="executive"] .kpi,
+html[data-ui-skin="executive"] .summary-tile,
+html[data-ui-skin="executive"] .admin-hero,
+html[data-ui-skin="executive"] .mini-stat {
+  background: var(--glass-bg) !important;
   border: 1px solid var(--border) !important;
-  border-radius: 14px !important;
-  box-shadow: var(--shadow-sm) !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  transition: border-color 375ms cubic-bezier(0.7, 0, 0.3, 1), box-shadow 375ms cubic-bezier(0.7, 0, 0.3, 1);
+  border-radius: 18px !important;
 }
 
-html[data-ui-skin="executive"] .card::before {
-  background: linear-gradient(90deg, transparent, rgba(217, 160, 91, 0.38), transparent) !important;
+/* ==========================================================================
+   7. توافق الشاشات المتوسطة والآيباد والهواتف المحمولة (< 1024px)
+   ========================================================================== */
+@media (max-width: 1080px) {
+  html[data-ui-skin="executive"] body[data-sp-mode="stage"] .sp-command-stage {
+    grid-template-columns: 1fr 1fr;
+    overflow-y: auto;
+    padding-bottom: 12px;
+  }
+  html[data-ui-skin="executive"] body[data-sp-mode="split"] .main {
+    grid-template-columns: 1fr;
+  }
 }
 
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .hero {
-  background: linear-gradient(135deg, #FFFFFF 0%, #FAF5EC 100%) !important;
-  border: 1px solid rgba(217, 160, 91, 0.35) !important;
-  border-radius: 16px !important;
-  box-shadow: 0 12px 32px rgba(20, 16, 10, 0.06) !important;
+@media (max-width: 740px) {
+  html[data-ui-skin="executive"] .main {
+    padding: 86px 10px 92px !important;
+  }
+  html[data-ui-skin="executive"] body[data-sp-mode="stage"] .sp-command-stage {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  html[data-ui-skin="executive"] body[data-sp-mode="stage"] .sp-window {
+    flex-shrink: 0;
+  }
+  .sp-mb-hide-sm {
+    display: none !important;
+  }
+  .sp-dock {
+    gap: 6px;
+    padding: 6px 10px;
+    overflow-x: auto;
+    max-width: calc(100vw - 16px);
+    scrollbar-width: none;
+  }
+  .sp-dock::-webkit-scrollbar { display: none; }
+  .sp-dock-ico { width: 40px; height: 40px; border-radius: 12px; }
+  .sp-dock-lbl { font-size: 9.5px; }
 }
 
-/* أزرار الخواجة الرسمية (#D9A05B -> #DD7210 مع حركة 375ms الانسيابية) */
-html[data-ui-skin="executive"] .btn {
-  border-radius: 10px !important;
-  font-weight: 800 !important;
-  transition: all 375ms cubic-bezier(0.7, 0, 0.3, 1) !important;
+/* ==========================================================================
+   8. شاشة القفل والدخول الفضائية (ELKHAWAGA Spatial Lock Screen — macOS / visionOS)
+   تحوّل صفحة الدخول من التقسيم التقليدي إلى شاشة قفل نظام فضائي ثلاثية الأبعاد
+   مع إبراز لوجو شركة الخواجة الرسمي ودعم كامل للوضعين الليلي واللؤلؤي الفاتح.
+   ========================================================================== */
+html:not([data-ui-skin="executive"]) .sp-lock-only {
+  display: none !important;
 }
 
-html[data-ui-skin="executive"] .btn-primary,
-html[data-ui-skin="executive"] .dev-pill.active,
-html[data-ui-skin="executive"] .client-tab.active {
-  background: linear-gradient(135deg, #E2AE6C 0%, #D9A05B 55%, #C2853E 100%) !important;
-  color: #101010 !important;
-  border: 1px solid #E5B67B !important;
-  box-shadow: 0 8px 20px rgba(217, 160, 91, 0.26) !important;
+html[data-ui-skin="executive"] body.auth-locked .spatial-only {
+  display: none !important;
 }
 
-html[data-ui-skin="executive"] .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #E8BA7E 0%, #DD7210 100%) !important;
-  color: #FFFFFF !important;
-  border-color: #DD7210 !important;
-  box-shadow: 0 10px 24px rgba(221, 114, 16, 0.30) !important;
-  transform: translateY(-2px);
+html[data-ui-skin="executive"] .auth-brand,
+html[data-ui-skin="executive"] .auth-mobile-brand,
+html[data-ui-skin="executive"] .auth-theme,
+html[data-ui-skin="executive"] .auth-form-glow,
+html[data-ui-skin="executive"] .auth-lock {
+  display: none !important;
 }
 
-html[data-ui-skin="executive"] .dev-pill.active b {
-  background: rgba(16, 16, 16, 0.16) !important;
-  color: #101010 !important;
-}
-
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .btn-ghost {
-  background: #FAF7F2 !important;
-  border: 1px solid #D8CBB8 !important;
-  color: #2B2620 !important;
-}
-
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .btn-ghost:hover:not(:disabled) {
-  border-color: #D9A05B !important;
-  color: #9A6324 !important;
-  background: #FFFDF9 !important;
-}
-
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .input,
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .copy-box,
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .dev-search {
-  background: #FAF7F2 !important;
-  border: 1px solid #D8CBB8 !important;
-  color: #141210 !important;
-}
-
-html[data-ui-skin="executive"] .input:focus,
-html[data-ui-skin="executive"] .dev-search:focus-within {
-  border-color: #D9A05B !important;
-  box-shadow: 0 0 0 3px rgba(217, 160, 91, 0.20) !important;
-}
-
-html[data-ui-skin="executive"] .badge.violet {
-  background: rgba(217, 160, 91, 0.16) !important;
-  color: #9A6324 !important;
-  border-color: rgba(217, 160, 91, 0.36) !important;
-}
-
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .table th {
-  background: #F4EFE6 !important;
-  color: #5E5346 !important;
-  border-bottom: 1px solid #DFD4C3 !important;
-}
-
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .table td {
-  background: #FFFEFC !important;
-  border-bottom: 1px solid #EFE8DC !important;
-}
-
-html[data-ui-skin="executive"]:not([data-theme="dark"]) .table tbody tr:hover td {
-  background: #FAF4E8 !important;
-}
-
-/* شاشة تسجيل الدخول بهوية الخواجة الملكية (#101010 + #D9A05B) */
-html[data-ui-skin="executive"] .auth-brand {
+html[data-ui-skin="executive"] .auth-gate {
+  grid-template-columns: 1fr !important;
+  overflow: hidden;
   background:
-    radial-gradient(60% 50% at 85% 15%, rgba(217, 160, 91, 0.24), transparent 62%),
-    radial-gradient(50% 45% at 15% 88%, rgba(221, 114, 16, 0.14), transparent 60%),
-    linear-gradient(150deg, #080808 0%, #141414 55%, #0D0D0D 100%) !important;
-  border-inline-end: 1px solid rgba(217, 160, 91, 0.26) !important;
+    radial-gradient(52% 45% at 50% 14%, rgba(217, 160, 91, 0.22), transparent 66%),
+    radial-gradient(56% 52% at 18% 82%, rgba(16, 185, 129, 0.24), transparent 65%),
+    radial-gradient(48% 46% at 84% 78%, rgba(16, 185, 129, 0.18), transparent 64%),
+    linear-gradient(165deg, #040908 0%, #091513 48%, #050b0a 100%) !important;
 }
 
-html[data-ui-skin="executive"] .auth-orb-blue {
-  background: radial-gradient(circle, rgba(217, 160, 91, 0.26), transparent 70%) !important;
+html[data-ui-skin="executive"][data-theme="light"] .auth-gate {
+  background:
+    radial-gradient(55% 46% at 50% 10%, rgba(217, 160, 91, 0.26), transparent 66%),
+    radial-gradient(55% 50% at 16% 84%, rgba(16, 185, 129, 0.18), transparent 65%),
+    radial-gradient(48% 45% at 85% 80%, rgba(5, 150, 105, 0.14), transparent 64%),
+    linear-gradient(165deg, #eef5f2 0%, #e2eee9 52%, #ebe7de 100%) !important;
 }
 
-html[data-ui-skin="executive"] .auth-brand h1 {
-  background: linear-gradient(100deg, #FFFFFF 0%, #F3D9B1 52%, #D9A05B 100%) !important;
+html[data-ui-skin="executive"] .auth-gate.show {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* حلقات الهولوجرام والرادار الفضائي في الخلفية */
+.sp-lock-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.sp-lock-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(52, 211, 153, 0.14);
+}
+.sp-lock-ring.r1 { width: 460px; height: 460px; border-color: rgba(217, 160, 91, 0.20); }
+.sp-lock-ring.r2 { width: 690px; height: 690px; border-style: dashed; border-color: rgba(52, 211, 153, 0.15); }
+.sp-lock-ring.r3 { width: 940px; height: 940px; border-color: rgba(255, 255, 255, 0.06); }
+
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-ring.r1 { border-color: rgba(188, 127, 56, 0.26); }
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-ring.r2 { border-color: rgba(5, 150, 105, 0.22); }
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-ring.r3 { border-color: rgba(15, 23, 42, 0.07); }
+
+.sp-lock-sweep {
+  position: absolute;
+  width: 690px;
+  height: 690px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(52, 211, 153, 0.13) 0deg, rgba(217, 160, 91, 0.08) 32deg, transparent 78deg);
+  animation: spLockOrbit 14s linear infinite;
+}
+@keyframes spLockOrbit { to { transform: rotate(360deg); } }
+
+/* الشريط العلوي لشاشة القفل (macOS Sonoma Lock Top Bar) */
+.sp-lock-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 46px;
+  padding: 0 18px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(8, 16, 14, 0.56);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-topbar {
+  background: rgba(255, 255, 255, 0.68);
+  border-bottom-color: rgba(15, 40, 32, 0.10);
+}
+
+.sp-lock-tb-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-lock-os-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(217, 160, 91, 0.32);
+  font-size: 11.5px;
+  color: #f8fafc;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-os-pill {
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f2922;
+}
+.sp-lock-os-pill img {
+  width: 50px;
+  height: 30px;
+  object-fit: contain;
+  background: #fff;
+  border: 1.5px solid #D9A05B;
+  border-radius: 7px;
+  padding: 2px 4px;
+}
+.sp-lock-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(217, 160, 91, 0.22);
+  color: #f5d096;
+  letter-spacing: 0.06em;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-tag {
+  background: rgba(188, 127, 56, 0.16);
+  color: #8c581c;
+}
+
+.sp-lock-srv {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  color: #a7f3d0;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-srv {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(5, 150, 105, 0.30);
+  color: #065f46;
+}
+.sp-lock-srv .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+.sp-lock-srv.ok .dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+}
+
+.sp-lock-date-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: rgba(241, 245, 249, 0.85);
+  padding: 3px 10px;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-date-pill {
+  color: #1e3a32;
+}
+
+.sp-lock-theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f8fafc;
+  transition: all 0.18s ease;
+}
+.sp-lock-theme-pill:hover {
+  border-color: #EAC089;
+  background: rgba(217, 160, 91, 0.18);
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-theme-pill {
+  background: rgba(255, 255, 255, 0.90);
+  border-color: rgba(15, 40, 32, 0.16);
+  color: #0f2922;
+}
+
+/* المسرح الأوسط لشاشة القفل */
+html[data-ui-skin="executive"] .auth-form-side {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 46px 16px 12px !important;
+  background: transparent !important;
+  overflow-y: auto;
+}
+
+/* ساعة شاشة القفل العملاقة بنمط macOS Sonoma */
+.sp-lock-clock-hero {
+  text-align: center;
+  flex-shrink: 0;
+  margin-bottom: 2px;
+}
+
+.sp-lock-big-time {
+  font-family: 'Marcellus', Georgia, serif;
+  font-size: clamp(34px, 4.6vh, 52px);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #ffffff 15%, #f5d89a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.45));
+}
+
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-big-time {
+  background: linear-gradient(180deg, #0b2922 10%, #8c581c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 12px rgba(15, 40, 32, 0.12));
+}
+
+.sp-lock-hero-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: rgba(226, 238, 234, 0.88);
+}
+.sp-lock-hero-sub strong { color: #f5d096; }
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-hero-sub { color: #335249; }
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-hero-sub strong { color: #9a601e; }
+
+/* الخزنة الزجاجية العائمة لتسجيل الدخول (visionOS Floating Portal) */
+html[data-ui-skin="executive"] .auth-card {
+  width: 100%;
+  max-width: 438px !important;
+  flex-shrink: 0;
+  padding: 20px 26px 16px !important;
+  border-radius: 28px !important;
+  background: linear-gradient(160deg, rgba(22, 36, 33, 0.78) 0%, rgba(10, 18, 16, 0.88) 100%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
+  box-shadow:
+    0 30px 70px rgba(0, 0, 0, 0.65),
+    0 0 40px -10px rgba(16, 185, 129, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+
+html[data-ui-skin="executive"][data-theme="light"] .auth-card {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.86) 0%, rgba(246, 250, 248, 0.92) 100%) !important;
+  border-color: rgba(15, 40, 32, 0.14) !important;
+  box-shadow:
+    0 24px 56px rgba(15, 40, 32, 0.14),
+    0 0 32px -10px rgba(217, 160, 91, 0.25),
+    inset 0 1px 0 #ffffff !important;
+}
+
+html[data-ui-skin="executive"] .auth-card::before {
+  height: 3px !important;
+  background: linear-gradient(90deg, #10b981, #EAC089, #34d399) !important;
+}
+
+html[data-ui-skin="executive"] .auth-card-head {
+  margin-bottom: 14px !important;
+}
+
+/* ميدالية اللوجو الرسمي لشركة الخواجة في قلب النافذة الفضائية */
+.auth-company-logo-box {
+  width: 148px;
+  height: 78px;
+  margin: 0 auto 10px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 2px solid #D9A05B;
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.35),
+    0 0 0 4px rgba(217, 160, 91, 0.16),
+    0 0 24px rgba(16, 185, 129, 0.20);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.auth-company-logo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+html[data-ui-skin="executive"] .auth-card-head h2 {
+  font-size: 19.5px !important;
+  font-weight: 900 !important;
+  margin: 0;
+}
+html[data-ui-skin="executive"] .auth-card-head p {
+  margin-top: 3px !important;
+  font-size: 12px !important;
+}
+
+html[data-ui-skin="executive"] .auth-field {
+  margin-bottom: 11px !important;
+}
+html[data-ui-skin="executive"] .auth-field > span {
+  font-size: 12px !important;
+  margin-bottom: 5px !important;
+}
+
+html[data-ui-skin="executive"] .auth-input {
+  height: 45px !important;
+  border-radius: 14px !important;
+  background: rgba(6, 13, 12, 0.62) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .auth-input {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(15, 40, 32, 0.16) !important;
+}
+
+html[data-ui-skin="executive"] .auth-input-ic {
+  width: 31px !important;
+  height: 31px !important;
+  border-radius: 9px !important;
+  background: rgba(16, 185, 129, 0.16) !important;
+  color: #34d399 !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .auth-input-ic {
+  background: rgba(16, 185, 129, 0.13) !important;
+  color: #059669 !important;
+}
+
+html[data-ui-skin="executive"] .auth-input:focus-within {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.24) !important;
+}
+html[data-ui-skin="executive"] .auth-input:focus-within .auth-input-ic {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #ffffff !important;
+}
+
+/* تحويل خانة «تذكرني» إلى مفتاح iOS زجاجي أنيق */
+html[data-ui-skin="executive"] .auth-remember {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  padding: 7px 11px;
+  margin: 2px 0 10px !important;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 12px !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .auth-remember {
+  background: rgba(15, 40, 32, 0.04);
+  border-color: rgba(15, 40, 32, 0.10);
+}
+
+html[data-ui-skin="executive"] .auth-remember input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 38px;
+  height: 21px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  position: relative;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+html[data-ui-skin="executive"] .auth-remember input[type="checkbox"]::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s ease;
+}
+html[data-ui-skin="executive"] .auth-remember input[type="checkbox"]:checked {
+  background: linear-gradient(135deg, #10b981, #059669);
+  border-color: #6ee7b7;
+}
+html[data-ui-skin="executive"] .auth-remember input[type="checkbox"]:checked::after {
+  transform: translateX(17px);
+}
+
+html[data-ui-skin="executive"] .auth-submit {
+  height: 46px !important;
+  margin-top: 4px !important;
+  border-radius: 14px !important;
+  font-size: 14.5px !important;
+  background: linear-gradient(135deg, #10b981 0%, #059669 58%, #b8843e 100%) !important;
+  border: 1px solid rgba(245, 208, 150, 0.42) !important;
+  color: #ffffff !important;
+  box-shadow: 0 12px 28px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.30) !important;
+}
+html[data-ui-skin="executive"] .auth-submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 34px rgba(16, 185, 129, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.40) !important;
+}
+
+html[data-ui-skin="executive"] .auth-foot {
+  margin-top: 12px !important;
+  padding-top: 10px !important;
+  gap: 2px !important;
+}
+html[data-ui-skin="executive"] .auth-foot-team {
+  font-size: 11.5px !important;
+  background: linear-gradient(95deg, #6ee7b7 0%, #f5d096 55%, #ffffff 100%) !important;
   -webkit-background-clip: text !important;
   background-clip: text !important;
   color: transparent !important;
 }
+html[data-ui-skin="executive"][data-theme="light"] .auth-foot-team {
+  background: linear-gradient(95deg, #065f46 0%, #9a601e 60%, #0f2922 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+}
+html[data-ui-skin="executive"] .auth-foot > div:nth-child(2) {
+  font-size: 10.5px !important;
+  line-height: 1.38 !important;
+}
+html[data-ui-skin="executive"] .auth-foot-dev {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  margin-top: 6px !important;
+  padding: 4px 14px !important;
+  border-radius: 999px !important;
+  background: rgba(217, 160, 91, 0.14) !important;
+  border: 1px solid rgba(234, 192, 137, 0.42) !important;
+  color: #f6cf86 !important;
+  font-size: 11.8px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.01em !important;
+}
+
+html[data-ui-skin="executive"][data-theme="light"] .auth-foot-dev {
+  background: rgba(180, 120, 48, 0.12) !important;
+  border-color: rgba(160, 102, 32, 0.36) !important;
+  color: #7c4a10 !important;
+}
+
+.sp-dev-sig-sub {
+  font-size: 10px;
+  font-weight: 800;
+  color: #eac089;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+html[data-ui-skin="executive"][data-theme="light"] .sp-dev-sig-sub {
+  color: #8a5618;
+}
+
+/* كبسولات القدرات الفضائية السفلية أسفل نافذة القفل */
+.sp-lock-dockbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 780px;
+  flex-shrink: 0;
+}
+
+.sp-lock-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(16, 28, 25, 0.66);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2eeea;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+.sp-lock-cap strong { font-weight: 800; }
+
+html[data-ui-skin="executive"][data-theme="light"] .sp-lock-cap {
+  background: rgba(255, 255, 255, 0.80);
+  border-color: rgba(15, 40, 32, 0.13);
+  color: #16362d;
+  box-shadow: 0 6px 16px rgba(15, 40, 32, 0.08);
+}
+
+@media (max-height: 740px) {
+  .sp-lock-big-time { font-size: 30px; }
+  .sp-lock-hero-sub { display: none; }
+  .auth-company-logo-box { width: 126px; height: 64px; margin-bottom: 6px; }
+  html[data-ui-skin="executive"] .auth-card { padding: 14px 22px 12px !important; }
+  .sp-lock-dockbar { display: none; }
+}
 
 /* ==========================================================================
-   2. الوضع الليلي الملكي الرسمي لموقع الخواجة (Signature Matte Onyx #101010 & #D9A05B)
-   مطابق 100% لألوان الواجهة الرئيسية في www.elkhawaga.com
+   9. بوابة مدير الفرع / مدير المنطقة / مدير المبيعات (Cameras + Biometrics Scoped Portal)
+   تخفي جميع أقسام الشبكة والأجهزة والإعدادات وتبقي الكاميرات (بث + صوت + تسجيلات) والبصمة فقط
+   في كلا المظهرين (الفضائي والكلاسيكي)!
    ========================================================================== */
-html[data-ui-skin="executive"][data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #101010;
-  --bg-2: #161616;
-  --surface: #1B1B1B;
-  --surface-solid: #1B1B1B;
-  --surface-2: #222222;
-  --surface-3: #2B2B2B;
-  --border: rgba(217, 160, 91, 0.16);
-  --border-strong: rgba(217, 160, 91, 0.28);
-  --text: #FFFFFF;
-  --text-2: #E0DDD7;
-  --muted: #A9A9A9;
-  --primary: #D9A05B;
-  --primary-2: #E6B577;
-  --accent: #D9A05B;
-  --accent-2: #DD7210;
-  --primary-glow: rgba(217, 160, 91, 0.25);
-  --success: #34d399;
-  --success-bg: rgba(52, 211, 153, 0.12);
-  --danger: #f87171;
-  --danger-bg: rgba(248, 113, 113, 0.12);
-  --warning: #D9A05B;
-  --warning-bg: rgba(217, 160, 91, 0.15);
-  --shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
-  --shadow-sm: 0 6px 22px rgba(0, 0, 0, 0.38);
-  --glass-bg: #1B1B1B;
-  --glass-bg-strong: #202020;
-  --glass-bg-soft: #161616;
-  --glass-border: rgba(217, 160, 91, 0.16);
-  --glass-border-strong: rgba(217, 160, 91, 0.28);
+body.scoped-branch-role .sidebar .nav-item:not([data-view="cameras"]):not([data-view="biometrics"]),
+body.scoped-branch-role .sidebar .sidebar-status,
+body.scoped-branch-role #spSpotlightBar,
+body.scoped-branch-role #spStagePresetBtn,
+body.scoped-branch-role #spSplitPresetBtn,
+body.scoped-branch-role #spOnlinePill,
+body.scoped-branch-role #spBlockedPill,
+body.scoped-branch-role #spAlertsPill,
+body.scoped-branch-role #spSuperSkinBtn,
+body.scoped-branch-role #spCommandStage,
+body.scoped-branch-role #spDockTrack .sp-dock-item:not([data-dock-key="cctv"]):not([data-dock-key="bio"]),
+body.scoped-branch-role #spDockTrack .sp-dock-sep,
+body.scoped-branch-role .sp-injected-winbar [data-sp-split-with],
+body.scoped-branch-role .sp-injected-winbar [data-sp-back-stage],
+body.scoped-branch-role .sp-injected-winbar .sp-dots,
+body.scoped-branch-role [data-cctv-subtab="manage"],
+body.scoped-branch-role [data-cctv-subtab="dvr-admin"],
+body.scoped-branch-role #cctvSubTabDvrAdmin,
+body.scoped-branch-role #cctvOpenLogsBtn,
+body.scoped-branch-role #cctvSuperOnlyWrap,
+body.scoped-branch-role #cctvSaveLayoutBtn,
+body.scoped-branch-role [data-cctv-tag-tile],
+body.scoped-branch-role #bioAutoPull3hToggleBtn,
+body.scoped-branch-role #bioAutoScanLanBtn,
+body.scoped-branch-role #bioManageToggleBtn,
+body.scoped-branch-role #bioManagePanel,
+body.scoped-branch-role #cctvHdPtzToggleBtn,
+body.scoped-branch-role #cctvPtzPad,
+body.scoped-branch-role #cctvHdRenameBtn,
+body.scoped-branch-role #cctvHdHideChanBtn,
+body.scoped-branch-role [data-bio-edit],
+body.scoped-branch-role [data-bio-delete] {
+  display: none !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] body {
+body.scoped-branch-role .sp-scoped-only {
+  display: inline-flex !important;
+}
+
+body.scoped-branch-role .sp-scoped-only.active {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #ffffff !important;
+  border-color: #6ee7b7 !important;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+}
+
+@media (max-width: 720px) {
+  .sp-lock-srv, .sp-lock-date-pill { display: none; }
+  .sp-lock-dockbar { gap: 5px; }
+  .sp-lock-cap { font-size: 10.5px; padding: 5px 10px; }
+}
+
+/* ==========================================================================
+   10. بكرة التحكم الدائرية الحديثة 360° (DMSS Circular PTZ Wheel) + التحدث الصوتي المباشر
+   تعمل بكامل الأناقة في المظهرين (Executive Spatial OS + Classic Theme)
+   ========================================================================== */
+.dmss-ptz-card {
+  position: absolute;
+  bottom: 78px;
+  right: 20px;
+  z-index: 28;
+  width: 204px;
+  padding: 11px 12px 12px;
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgba(10, 20, 32, 0.90) 0%, rgba(5, 11, 20, 0.95) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.72), 0 0 28px -8px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  user-select: none;
+  touch-action: none;
+}
+
+.dmss-ptz-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+
+.dmss-ptz-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.dmss-ptz-status {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dmss-ptz-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.dmss-ptz-close:hover {
+  background: rgba(239, 68, 68, 0.85);
+  color: #ffffff;
+  border-color: #f87171;
+}
+
+.dmss-ptz-wheel {
+  position: relative;
+  width: 158px;
+  height: 158px;
+  margin: 0 auto 10px;
+  border-radius: 50%;
   background:
-    radial-gradient(55% 45% at 88% 0%, rgba(217, 160, 91, 0.09), transparent 60%),
-    radial-gradient(45% 40% at 10% 95%, rgba(221, 114, 16, 0.05), transparent 58%),
-    linear-gradient(180deg, #0D0D0D 0%, #121212 55%, #101010 100%) !important;
-  background-attachment: fixed;
+    radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.96) 0%, rgba(15, 30, 46, 0.92) 54%, rgba(30, 58, 82, 0.55) 100%);
+  border: 2px solid rgba(56, 189, 248, 0.40);
+  box-shadow:
+    inset 0 0 22px rgba(0, 0, 0, 0.82),
+    inset 0 2px 3px rgba(255, 255, 255, 0.14),
+    0 8px 22px rgba(0, 0, 0, 0.55);
+  touch-action: none;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] ::-webkit-scrollbar-thumb {
-  background: #2B2B2B;
-  background-clip: padding-box;
-}
-html[data-ui-skin="executive"][data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
-  background: #D9A05B;
-  background-clip: padding-box;
-}
-
-html[data-ui-skin="executive"][data-theme="dark"] .sidebar {
-  background: linear-gradient(180deg, #0A0A0A 0%, #141414 100%) !important;
-  border-color: rgba(217, 160, 91, 0.22) !important;
+.dmss-ptz-ring-glow {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 1px dashed rgba(52, 211, 153, 0.28);
+  pointer-events: none;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .topbar {
-  background: #171717 !important;
-  border-color: rgba(217, 160, 91, 0.18) !important;
+.dmss-ptz-dir {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.82);
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: all 0.14s ease;
+  z-index: 2;
+}
+.dmss-ptz-dir.dir-ru,
+.dmss-ptz-dir.dir-rd,
+.dmss-ptz-dir.dir-ld,
+.dmss-ptz-dir.dir-lu {
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.68);
+}
+.dmss-ptz-dir:hover,
+.dmss-ptz-dir.active {
+  color: #ffffff;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.78) 0%, rgba(14, 165, 233, 0.45) 100%);
+  border-color: #6ee7b7;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.72);
+  transform: scale(1.12);
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .hero {
-  background: linear-gradient(135deg, #201D18 0%, #161616 100%) !important;
-  border: 1px solid rgba(217, 160, 91, 0.28) !important;
+.dmss-ptz-dir.dir-u  { top: 18px; left: 50%; }
+.dmss-ptz-dir.dir-ru { top: 31px; left: calc(100% - 31px); }
+.dmss-ptz-dir.dir-r  { top: 50%; left: calc(100% - 18px); }
+.dmss-ptz-dir.dir-rd { top: calc(100% - 31px); left: calc(100% - 31px); }
+.dmss-ptz-dir.dir-d  { top: calc(100% - 18px); left: 50%; }
+.dmss-ptz-dir.dir-ld { top: calc(100% - 31px); left: 31px; }
+.dmss-ptz-dir.dir-l  { top: 50%; left: 18px; }
+.dmss-ptz-dir.dir-lu { top: 31px; left: 31px; }
+
+.dmss-ptz-puck {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #38bdf8 0%, #0284c7 48%, #0f172a 100%);
+  border: 2px solid rgba(186, 230, 253, 0.72);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.68),
+    0 0 16px rgba(56, 189, 248, 0.42),
+    inset 0 2px 4px rgba(255, 255, 255, 0.45);
+  cursor: grab;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
+  touch-action: none;
+}
+.dmss-ptz-puck.dragging {
+  cursor: grabbing;
+  transition: none;
+  background: radial-gradient(circle at 35% 30%, #34d399 0%, #059669 52%, #064e3b 100%);
+  border-color: #a7f3d0;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.72), 0 0 24px rgba(16, 185, 129, 0.75);
+}
+.dmss-ptz-puck-core {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.38) 0%, transparent 72%);
+  pointer-events: none;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .hero.blocked {
-  background: linear-gradient(135deg, #2C1416 0%, #171314 100%) !important;
-  border-color: rgba(248, 113, 113, 0.34) !important;
+.dmss-ptz-zoom-row {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.dmss-ptz-pill {
+  flex: 1;
+  height: 30px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(15, 23, 42, 0.86);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.dmss-ptz-pill.subtle {
+  height: 26px;
+  font-size: 10.5px;
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+.dmss-ptz-pill:hover,
+.dmss-ptz-pill.active {
+  background: linear-gradient(135deg, #10b981, #0284c7);
+  border-color: #6ee7b7;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.45);
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .btn-ghost,
-html[data-ui-skin="executive"][data-theme="dark"] .input,
-html[data-ui-skin="executive"][data-theme="dark"] .copy-box,
-html[data-ui-skin="executive"][data-theme="dark"] .dev-search {
-  background: #141414 !important;
-  border: 1px solid rgba(217, 160, 91, 0.22) !important;
-  color: #FFFFFF !important;
+@keyframes cctvTalkPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
+  50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+}
+.cctv-talk-live {
+  background: linear-gradient(135deg, #ef4444, #dc2626) !important;
+  color: #ffffff !important;
+  border-color: #fca5a5 !important;
+  animation: cctvTalkPulse 1.25s infinite !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .btn-ghost:hover:not(:disabled) {
-  border-color: #D9A05B !important;
-  color: #D9A05B !important;
-  background: #1F1C18 !important;
+/* ==========================================================================
+   11. ضبط وضوح النصوص والأزرار والقوائم داخل تبويبات الكاميرات ومركز التحكم بالـ DVR
+   ========================================================================== */
+#cctvMainSubTabsBar [data-cctv-subtab] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  min-height: 36px !important;
+  height: auto !important;
+  padding: 6px 15px !important;
+  border-radius: 10px !important;
+  font-size: 12.8px !important;
+  font-weight: 800 !important;
+  line-height: 1.3 !important;
+  letter-spacing: 0 !important;
+  white-space: nowrap !important;
+  transition: all 0.16s ease !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] select.input option {
-  background: #1B1B1B !important;
-  color: #FFFFFF !important;
+#cctvMainSubTabsBar [data-cctv-subtab].btn-ghost {
+  background: rgba(9, 25, 21, 0.92) !important;
+  color: #f1f8f6 !important;
+  border: 1px solid rgba(234, 192, 137, 0.32) !important;
+  text-shadow: none !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .badge.violet {
-  background: rgba(217, 160, 91, 0.16) !important;
-  color: #EBC088 !important;
-  border-color: rgba(217, 160, 91, 0.35) !important;
+#cctvMainSubTabsBar [data-cctv-subtab].btn-ghost:hover {
+  background: rgba(20, 52, 43, 0.96) !important;
+  border-color: rgba(234, 192, 137, 0.68) !important;
+  color: #ffffff !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .table th {
-  background: #22201C !important;
-  color: #D9A05B !important;
-  border-bottom: 1px solid rgba(217, 160, 91, 0.20) !important;
+#cctvMainSubTabsBar [data-cctv-subtab].btn-primary {
+  background: linear-gradient(135deg, #f6cf86 0%, #dca359 100%) !important;
+  color: #05140f !important;
+  border: 1px solid #fae0ad !important;
+  font-weight: 900 !important;
+  text-shadow: none !important;
+  box-shadow: 0 4px 14px rgba(220, 163, 89, 0.35) !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .table td {
-  background: #181818 !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+/* إصلاح قص النصوص عمودياً داخل جميع عناصر select و input المضغوطة */
+select.input,
+#view-cameras select.input,
+#cctvSubTabDvrAdmin select.input {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  padding-right: 12px !important;
+  padding-left: 28px !important;
+  line-height: 1.35 !important;
+  min-height: 38px !important;
+  height: 38px !important;
+  border-radius: 10px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  color: #f8fafc !important;
+  background-color: #081612 !important;
+  border: 1px solid rgba(148, 184, 173, 0.34) !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .table tbody tr:nth-child(even) td {
-  background: #1C1C1C !important;
+#cctvSubTabDvrAdmin select.input option {
+  background-color: #0b1c17 !important;
+  color: #f8fafc !important;
+  font-weight: 700;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .table tbody tr:hover td {
-  background: rgba(217, 160, 91, 0.08) !important;
+#cctvSubTabDvrAdmin input.input {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  padding-inline: 12px !important;
+  min-height: 38px !important;
+  height: 38px !important;
+  line-height: 1.35 !important;
+  border-radius: 10px !important;
+  font-size: 13px !important;
+  color: #f8fafc !important;
+  background-color: #081612 !important;
+  border: 1px solid rgba(148, 184, 173, 0.34) !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .list-item,
-html[data-ui-skin="executive"][data-theme="dark"] .mode-option,
-html[data-ui-skin="executive"][data-theme="dark"] .empty {
-  background: #151515 !important;
-  border-color: rgba(217, 160, 91, 0.15) !important;
+#cctvSubTabDvrAdmin table input.input,
+#cctvSubTabDvrAdmin table select.input {
+  min-height: 34px !important;
+  height: 34px !important;
+  font-size: 12.5px !important;
+  border-radius: 8px !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .mode-option.selected {
-  background: linear-gradient(135deg, rgba(217, 160, 91, 0.18), rgba(221, 114, 16, 0.08)) !important;
-  border-color: #D9A05B !important;
-  box-shadow: 0 0 0 3px rgba(217, 160, 91, 0.14) !important;
+#cctvSubTabDvrAdmin .label {
+  color: #e2f1ec !important;
+  font-size: 12.2px !important;
+  font-weight: 800 !important;
+  margin-bottom: 5px !important;
+  line-height: 1.35 !important;
 }
 
-html[data-ui-skin="executive"][data-theme="dark"] .modal,
-html[data-ui-skin="executive"][data-theme="dark"] .toast,
-html[data-ui-skin="executive"][data-theme="dark"] .device-card-header,
-html[data-ui-skin="executive"][data-theme="dark"] .power-list {
-  background: #1C1C1C !important;
-  border-color: rgba(217, 160, 91, 0.24) !important;
+#cctvSubTabDvrAdmin .hint {
+  color: #b8d0c8 !important;
+  font-size: 12px !important;
+  line-height: 1.45 !important;
 }
 
-@media (max-width: 960px) {
-  html[data-ui-skin="executive"] .sidebar {
-    width: 100% !important;
-    min-width: 0 !important;
-    margin: 0 !important;
-    border-radius: 0 0 16px 16px !important;
+#cctvSubTabDvrAdmin .btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  line-height: 1.25 !important;
+  padding: 6px 14px !important;
+  border-radius: 10px !important;
+  font-weight: 800 !important;
+  white-space: nowrap !important;
+}
+
+#cctvSubTabDvrAdmin .btn-primary,
+#cctvSubTabDvrAdmin .btn-success {
+  background: linear-gradient(135deg, #059669 0%, #047857 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(110, 231, 183, 0.55) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5) !important;
+}
+
+#cctvSubTabDvrAdmin .btn-gold-nozha {
+  background: linear-gradient(135deg, #f6cf86 0%, #d99b4e 100%) !important;
+  color: #061510 !important;
+  border: 1px solid #fde6b8 !important;
+  font-weight: 900 !important;
+  text-shadow: none !important;
+  box-shadow: 0 4px 14px rgba(217, 155, 78, 0.28) !important;
+}
+
+#cctvSubTabDvrAdmin .btn-ghost {
+  background: rgba(11, 29, 24, 0.92) !important;
+  color: #f1f8f6 !important;
+  border: 1px solid rgba(148, 184, 173, 0.38) !important;
+}
+
+/* ── أزرار حالة وقفل الإنترنت وUSB الصريحة في الوضع الفضائي ── */
+.sp-net-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.sp-net-pill.is-locked {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.22);
+}
+.sp-net-pill.is-locked:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.36);
+}
+.sp-net-pill.is-open {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.25);
+}
+.sp-net-pill.is-open:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.36);
+}
+.sp-net-pill.is-off,
+.sp-net-pill:disabled {
+  background: rgba(100, 116, 139, 0.18);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #94a3b8;
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.spdc-dual-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  width: 100%;
+}
+.spdc-state-btn {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.spdc-state-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+.spdc-state-btn.danger.active {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.85), rgba(185, 28, 28, 0.9));
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.38);
+}
+.spdc-state-btn.success.active {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.85), rgba(5, 150, 105, 0.9));
+  border-color: #6ee7b7;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.38);
+}
+.spdc-state-btn.gold.active {
+  background: linear-gradient(135deg, #D9A05B, #B57935);
+  border-color: #F5D096;
+  color: #0f172a;
+  box-shadow: 0 0 12px rgba(217, 160, 91, 0.38);
+}
+.spdc-state-btn.neutral.active {
+  background: rgba(148, 163, 184, 0.25);
+  border-color: rgba(203, 213, 225, 0.45);
+  color: #f8fafc;
+}
+.spdc-state-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ── صندوق نتائج الخدمات الفورية وإزالة البرامج الثقيلة بضغطة واحدة في الوضع الفضائي ── */
+.spdc-net-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+.spdc-svc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+}
+.spdc-svc-box.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+.spdc-startup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+}
+.spdc-kill-chip {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.spdc-kill-chip:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.34);
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+
+
+/* ── 13. توافق اللمس والآيباد الشامل والنوافذ المنبثقة في الوضع الفضائي ── */
+html[data-ui-skin="executive"] .modal-overlay {
+  z-index: 100050 !important;
+  background: rgba(3, 8, 7, 0.72) !important;
+  -webkit-backdrop-filter: blur(14px) !important;
+  backdrop-filter: blur(14px) !important;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)) !important;
+}
+html[data-ui-skin="executive"] .modal-overlay > .modal {
+  background: linear-gradient(160deg, rgba(16, 29, 26, 0.97), rgba(8, 16, 14, 0.99)) !important;
+  border: 1.5px solid rgba(52, 211, 153, 0.42) !important;
+  border-radius: 22px !important;
+  color: var(--text) !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+html[data-ui-skin="executive"][data-theme="light"] .modal-overlay > .modal {
+  background: #ffffff !important;
+  border-color: rgba(15, 40, 34, 0.18) !important;
+  color: #0d1b18 !important;
+}
+html[data-ui-skin="executive"] .toast {
+  z-index: 100100 !important;
+  background: rgba(10, 22, 19, 0.96) !important;
+  color: #f4fbf9 !important;
+  border: 1px solid rgba(52, 211, 153, 0.48) !important;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68) !important;
+  bottom: max(20px, env(safe-area-inset-bottom)) !important;
+}
+html[data-ui-skin="executive"] #cctvHdBottomHud {
+  padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
+}
+html[data-ui-skin="executive"] #spBottomDock {
+  margin-bottom: env(safe-area-inset-bottom);
+}
+html[data-ui-skin="executive"] button,
+html[data-ui-skin="executive"] .btn,
+html[data-ui-skin="executive"] .sp-mb-pill,
+html[data-ui-skin="executive"] .sp-win-btn,
+html[data-ui-skin="executive"] .sp-dock-item,
+html[data-ui-skin="executive"] .sp-suite-tab,
+html[data-ui-skin="executive"] .cctv-quick-pill {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (pointer: coarse), (any-pointer: coarse), (hover: none) {
+  .sp-dots {
+    gap: 10px !important;
   }
-  html[data-ui-skin="executive"] .main {
-    padding: 14px 14px 32px !important;
+  .sp-dot {
+    width: 18px !important;
+    height: 18px !important;
+    position: relative;
   }
+  .sp-dot::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+  html[data-ui-skin="executive"] #spDockSensor {
+    height: 22px !important;
+    bottom: max(2px, env(safe-area-inset-bottom)) !important;
+    width: 150px !important;
+    border-radius: 999px !important;
+    background: rgba(16, 185, 129, 0.18) !important;
+    border: 1px solid rgba(52, 211, 153, 0.42) !important;
+    cursor: pointer !important;
+  }
+}
+body.scoped-branch-role #spDockMenuBtn {
+  display: none !important;
 }

@@ -1059,7 +1059,43 @@ export function createBiometricsManager({ db, onDeviceStatusChange = null }) {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY(device_id, employee_id)
     );
+
+    CREATE TABLE IF NOT EXISTS biometric_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
+
+  const AUTO_PULL_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
+
+  function getBioMetaVal(key, defVal = '') {
+    try {
+      const r = db.prepare('SELECT value FROM biometric_settings WHERE key=?').get(key);
+      return r && r.value !== undefined ? String(r.value) : defVal;
+    } catch (_) {
+      return defVal;
+    }
+  }
+
+  function setBioMetaVal(key, val) {
+    try {
+      db.prepare(`INSERT INTO biometric_settings(key, value) VALUES(?, ?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(String(key), String(val));
+    } catch (_) {}
+  }
+
+  function getAutoPullConfig() {
+    const enabled = getBioMetaVal('auto_pull_3h_enabled', '1') !== '0';
+    const lastPullAt = Number(getBioMetaVal('last_auto_pull_at', '0') || 0);
+    const nextPullAt = enabled ? Number(getBioMetaVal('next_auto_pull_at', '0') || 0) : 0;
+    return {
+      auto_pull_enabled: enabled,
+      interval_hours: 3,
+      interval_ms: AUTO_PULL_INTERVAL_MS,
+      last_auto_pull_at: lastPullAt,
+      next_auto_pull_at: nextPullAt,
+    };
+  }
 
   // Runtime state tracker for offline/online transition notifications (avoids false alarms on single packet drop)
   const runtimeHealthMap = new Map(); // id -> { failStreak: number, alertedOffline: boolean, offlineSince: number }
@@ -1102,6 +1138,7 @@ export function createBiometricsManager({ db, onDeviceStatusChange = null }) {
     const onlineCount = devices.filter((d) => d.online).length;
     return {
       ok: true,
+      settings: getAutoPullConfig(),
       summary: {
         total_devices: devices.length,
         online_devices: onlineCount,
@@ -1832,24 +1869,76 @@ export function createBiometricsManager({ db, onDeviceStatusChange = null }) {
       }
       case 'scan_lan':
         return scanLocalLanForBiometrics({ customSubnetPrefix: payload.subnet_prefix || '' });
+      case 'get_settings':
+        return { ok: true, settings: getAutoPullConfig() };
+      case 'set_auto_pull': {
+        const nextEnabled = Boolean(payload.enabled);
+        setBioMetaVal('auto_pull_3h_enabled', nextEnabled ? '1' : '0');
+        scheduleOrStopAutoPull3h(nextEnabled, Boolean(payload.run_now));
+        writeBioLog('INFO', 'AUTO_PULL_TOGGLE', `تم ${nextEnabled ? 'تفعيل' : 'إيقاف'} السحب التلقائي للبصمات كل 3 ساعات`);
+        return {
+          ok: true,
+          settings: getAutoPullConfig(),
+        };
+      }
       default:
         throw new Error('إجراء أجهزة بصمة غير معروف');
     }
   }
 
-  // 24/7 Background Health Monitor every 30 seconds + Automatic Attendance Pull every 30 minutes
+  // 24/7 Background Health Monitor every 30 seconds + Toggleable Automatic Attendance Pull every 3 hours
+  let autoPullTimer = null;
+
+  async function executeScheduledAutoPull() {
+    const cfg = getAutoPullConfig();
+    if (!cfg.auto_pull_enabled) return;
+    const nowTs = Date.now();
+    setBioMetaVal('last_auto_pull_at', String(nowTs));
+    setBioMetaVal('next_auto_pull_at', String(nowTs + AUTO_PULL_INTERVAL_MS));
+    try {
+      await pullAttendanceLogs({});
+    } catch (_) {}
+  }
+
+  function scheduleOrStopAutoPull3h(enabled, runNow = false) {
+    if (autoPullTimer) {
+      clearInterval(autoPullTimer);
+      autoPullTimer = null;
+    }
+    if (!enabled) {
+      setBioMetaVal('next_auto_pull_at', '0');
+      return;
+    }
+    const nowTs = Date.now();
+    const lastAt = Number(getBioMetaVal('last_auto_pull_at', '0') || 0);
+    if (runNow || !lastAt || (nowTs - lastAt >= AUTO_PULL_INTERVAL_MS)) {
+      setBioMetaVal('next_auto_pull_at', String(nowTs + AUTO_PULL_INTERVAL_MS));
+      setTimeout(() => {
+        executeScheduledAutoPull().catch(() => {});
+      }, runNow ? 200 : 4000);
+    } else {
+      const remaining = Math.max(10_000, AUTO_PULL_INTERVAL_MS - (nowTs - lastAt));
+      setBioMetaVal('next_auto_pull_at', String(nowTs + remaining));
+    }
+    autoPullTimer = setInterval(() => {
+      const cur = getAutoPullConfig();
+      if (!cur.auto_pull_enabled) return;
+      const last = cur.last_auto_pull_at || 0;
+      if (Date.now() - last >= AUTO_PULL_INTERVAL_MS - 5000) {
+        executeScheduledAutoPull().catch(() => {});
+      }
+    }, 60_000);
+  }
+
   setInterval(() => {
     checkAllDevicesHealth(true).catch(() => {});
   }, 30_000);
-  setInterval(() => {
-    pullAttendanceLogs({}).catch(() => {});
-  }, 30 * 60_000);
   setTimeout(() => {
     checkAllDevicesHealth(false).catch(() => {});
-    pullAttendanceLogs({}).catch(() => {});
   }, 3500);
+  scheduleOrStopAutoPull3h(getAutoPullConfig().auto_pull_enabled, false);
 
-  writeBioLog('INFO', 'ENGINE_BOOT', 'تم تشغيل محرك أجهزة البصمة والحضور والانصراف (ZKTeco TCP 4370 + Hikvision ISAPI + 24/7 Monitor)');
+  writeBioLog('INFO', 'ENGINE_BOOT', 'تم تشغيل محرك أجهزة البصمة والحضور والانصراف (ZKTeco TCP 4370 + Hikvision ISAPI + سحب تلقائي كل 3 ساعات قابل للتشغيل والإيقاف)');
 
   return {
     listDevices,

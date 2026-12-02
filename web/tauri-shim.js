@@ -95,13 +95,15 @@
       toggleAutostart: (enable) => invoke('toggle_autostart', { enable }),
       setPassword: (currentPassword, newPassword) => invoke('set_password', { currentPassword, newPassword }),
       getAdminUsers: () => invoke('get_admin_users'),
-      upsertAdminUser: (username, password, role, actorUsername, actorRole) => invoke('upsert_admin_user', {
+      upsertAdminUser: (username, password, role, actorUsername, actorRole, allowedDvrIds, allowedBioIds) => invoke('upsert_admin_user', {
         username,
         password,
         role: role || null,
         token: authToken || null,
         actorUsername: actorUsername || '',
-        actorRole: actorRole || ''
+        actorRole: actorRole || '',
+        allowedDvrIds: Array.isArray(allowedDvrIds) ? allowedDvrIds : [],
+        allowedBioIds: Array.isArray(allowedBioIds) ? allowedBioIds : [],
       }),
       removeAdminUser: (username, actorUsername, actorRole) => invoke('remove_admin_user', {
         username,
@@ -136,7 +138,12 @@
           rustdeskKey: typeof rustdeskKey === 'string' ? rustdeskKey : null,
           rustdeskPassword: rustdeskPassword || null,
         }),
-      createPairingToken: (label) => invoke('create_pairing_token', { label: label || null }),
+      createPairingToken: (label, groupId) => {
+        const cleanLbl = String(label || '').trim();
+        const cleanGrp = String(groupId || '').trim();
+        const combined = cleanGrp ? (cleanLbl + '||GRP:' + cleanGrp) : (cleanLbl || null);
+        return invoke('create_pairing_token', { label: combined });
+      },
       getRelayDevices: () => invoke('get_relay_devices'),
       sendRelayCommand: (deviceId, command, actorUsername, actorRole) => invoke('send_relay_command', {
         deviceId,

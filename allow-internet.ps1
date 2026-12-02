@@ -54,7 +54,20 @@ if (-not $Force -and $config -and $config.password_hash) {
 
 Write-Host "UNBLOCKING INTERNET" -ForegroundColor Yellow
 
-# 1. Windows proxy (machine-wide, plus the current user's old per-user value from v1)
+function Build-DirectWinInetBlob {
+    $ms = New-Object System.IO.MemoryStream
+    $bw = New-Object System.IO.BinaryWriter($ms)
+    $bw.Write([uint32]0x46)
+    $bw.Write([uint32]([Environment]::TickCount -band 0x7FFFFFFF))
+    $bw.Write([uint32]0x01) # PROXY_TYPE_DIRECT
+    for ($i = 0; $i -lt 11; $i++) { $bw.Write([uint32]0) }
+    $bw.Flush()
+    return ,$ms.ToArray()
+}
+
+$directBlob = Build-DirectWinInetBlob
+
+# 1. Windows proxy (machine-wide + all loaded user hives)
 $inetKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings"
 $inetPolicyKey = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings"
 
@@ -64,6 +77,13 @@ if (Test-Path $inetKey) {
     Remove-ItemProperty -Path $inetKey -Name "ProxyOverride" -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $inetKey -Name "AutoConfigURL" -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $inetKey -Name "AutoDetect" -ErrorAction SilentlyContinue
+    try {
+        $connKey = Join-Path $inetKey "Connections"
+        if (Test-Path $connKey) {
+            Set-ItemProperty -Path $connKey -Name "DefaultConnectionSettings" -Value $directBlob -Type Binary -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $connKey -Name "SavedLegacySettings" -Value $directBlob -Type Binary -ErrorAction SilentlyContinue
+        }
+    } catch { }
 }
 foreach ($n in @("ProxySettingsPerUser", "ProxyServer", "ProxyOverride", "AutoConfigURL")) {
     Remove-ItemProperty -Path $inetPolicyKey -Name $n -ErrorAction SilentlyContinue
@@ -72,7 +92,7 @@ foreach ($n in @("ProxySettingsPerUser", "ProxyServer", "ProxyOverride", "AutoCo
 $userInetKeys = @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings")
 try {
     Get-ChildItem "Registry::HKEY_USERS" -ErrorAction SilentlyContinue | Where-Object {
-        $_.PSChildName -match "^S-1-5-21-\d+-\d+-\d+-\d+$"
+        $_.PSChildName -match "^S-1-(5-21|12-1)-\d+" -and $_.PSChildName -notmatch "_Classes$"
     } | ForEach-Object {
         $uk = "Registry::HKEY_USERS\$($_.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
         if (Test-Path $uk) { $userInetKeys += $uk }
@@ -84,17 +104,42 @@ foreach ($uk in ($userInetKeys | Select-Object -Unique)) {
         Remove-ItemProperty -Path $uk -Name "ProxyServer" -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $uk -Name "ProxyOverride" -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $uk -Name "AutoConfigURL" -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $uk -Name "AutoDetect" -ErrorAction SilentlyContinue
+        try {
+            $connKey = Join-Path $uk "Connections"
+            if (Test-Path $connKey) {
+                Set-ItemProperty -Path $connKey -Name "DefaultConnectionSettings" -Value $directBlob -Type Binary -ErrorAction SilentlyContinue
+                Set-ItemProperty -Path $connKey -Name "SavedLegacySettings" -Value $directBlob -Type Binary -ErrorAction SilentlyContinue
+            }
+        } catch { }
     }
 }
 Write-Host "OK: proxy disabled" -ForegroundColor Green
 
-# 2. Chrome / Edge policies set by block-internet.ps1
-foreach ($key in @("HKLM:\SOFTWARE\Policies\Google\Chrome", "HKLM:\SOFTWARE\Policies\Microsoft\Edge")) {
+# 2. Browser policies set by block-internet.ps1
+$chromiumPolicyKeys = @(
+    "HKLM:\SOFTWARE\Policies\Google\Chrome",
+    "HKLM:\SOFTWARE\Policies\Microsoft\Edge",
+    "HKLM:\SOFTWARE\Policies\BraveSoftware\Brave",
+    "HKLM:\SOFTWARE\Policies\Chromium",
+    "HKLM:\SOFTWARE\Policies\Vivaldi"
+)
+foreach ($key in $chromiumPolicyKeys) {
     foreach ($n in @("DnsOverHttpsMode", "QuicAllowed", "ProxyMode", "ProxyServer", "ProxyBypassList", "SearchSuggestEnabled", "NewTabPageContentEnabled", "NewTabPageFeedsEnabled")) {
         Remove-ItemProperty -Path $key -Name $n -ErrorAction SilentlyContinue
     }
 }
+try {
+    $ffRoot = "HKLM:\SOFTWARE\Policies\Mozilla\Firefox"
+    Remove-Item -Path (Join-Path $ffRoot "Proxy") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $ffRoot "DNSOverHTTPS") -Recurse -Force -ErrorAction SilentlyContinue
+} catch { }
 Write-Host "OK: browser policies removed" -ForegroundColor Green
+
+# 2c. Remove QUIC block rule when unblocked
+try {
+    & netsh.exe advfirewall firewall delete rule name="IT ELKHAWGA Block QUIC" 2>&1 | Out-Null
+} catch { }
 
 # 3. hosts file
 $hostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -116,7 +161,26 @@ if ($hadBlock) {
     } catch { Write-Host "WARN: hosts file not writable (need admin)" -ForegroundColor Yellow }
 }
 
-# 4. Flush DNS
+# 4. Notify WinINet + broadcast WM_SETTINGCHANGE + pulse GP refresh
+try {
+    Add-Type -Namespace ITKWin32 -Name NativeNotify -ErrorAction SilentlyContinue -MemberDefinition @"
+[System.Runtime.InteropServices.DllImport("wininet.dll", SetLastError=true)]
+public static extern bool InternetSetOption(System.IntPtr hInternet, int dwOption, System.IntPtr lpBuffer, int dwBufferLength);
+[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Auto)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out System.UIntPtr lpdwResult);
+"@
+    [void][ITKWin32.NativeNotify]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0)
+    [void][ITKWin32.NativeNotify]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0)
+    $res = [UIntPtr]::Zero
+    [void][ITKWin32.NativeNotify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Internet Settings", 2, 500, [ref]$res)
+    [void][ITKWin32.NativeNotify]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]([uint32]1), "Policy", 2, 500, [ref]$res)
+} catch { }
+
+try {
+    Start-Process -FilePath "gpupdate.exe" -ArgumentList "/target:computer /force" -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
+} catch { }
+
+# 5. Flush DNS
 ipconfig /flushdns | Out-Null
 
 Write-Host "INTERNET UNBLOCKED" -ForegroundColor Green

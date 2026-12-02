@@ -1,25 +1,34 @@
 /* IT ELKHAWGA — مبدّل الوضع الليلي/النهاري + المظهر العام المركزي (بإدارة السوبر أدمن فقط).
  * يُحمَّل في <head> بشكل متزامن حتى يُطبَّق الوضع والمظهر قبل رسم الصفحة (بدون وميض). */
 (function () {
+  if (typeof Node !== 'undefined' && Node.prototype && !Node.prototype.closest) {
+    Node.prototype.closest = function (sel) {
+      var el = this.nodeType === 1 ? this : this.parentElement;
+      return el && el.closest ? el.closest(sel) : null;
+    };
+  }
+
   var KEY = 'itk_theme';
   var SKIN_KEY = 'itk_ui_skin';
+  var PIN_KEY = 'itk_dock_pin';
   var root = document.documentElement;
-  var currentSkin = 'classic';
-
-  function preferred() {
-    try {
-      var saved = localStorage.getItem(KEY);
-      if (saved === 'dark' || saved === 'light') return saved;
-    } catch (e) {}
-    return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-  }
+  var currentSkin = 'executive';
 
   function preferredSkin() {
     try {
       var s = localStorage.getItem(SKIN_KEY);
       if (s === 'executive' || s === 'classic') return s;
     } catch (e) {}
-    return 'classic';
+    return 'executive';
+  }
+
+  function preferred() {
+    try {
+      var saved = localStorage.getItem(KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (e) {}
+    if (preferredSkin() === 'executive') return 'dark';
+    return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
   }
 
   function apply(theme) {
@@ -54,16 +63,23 @@
     toggle._t = setTimeout(function () { root.classList.remove('theme-anim'); }, 450);
   }
 
-  function resolveSkinApiCandidates() {
-    var list = [];
+  function resolveAssetOrigin() {
     try {
       var loc = window.location;
       if (loc.port === '8790' || (loc.protocol === 'https:' && loc.hostname !== 'tauri.localhost')) {
-        list.push(loc.origin + '/api/ui-skin');
-      } else {
-        var host = (loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1';
-        list.push('http://' + host + ':8790/api/ui-skin');
+        return loc.origin;
       }
+      var host = (loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1';
+      return 'http://' + host + ':8790';
+    } catch (e) {
+      return 'http://127.0.0.1:8790';
+    }
+  }
+
+  function resolveSkinApiCandidates() {
+    var list = [];
+    try {
+      list.push(resolveAssetOrigin() + '/api/ui-skin');
       list.push('/ui-skin.json');
     } catch (e) {}
     return list;
@@ -97,7 +113,7 @@
     if (!el) {
       el = document.createElement('div');
       el.id = 'itkSkinNoticeToast';
-      el.style.cssText = 'position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:9999;padding:10px 18px;border-radius:999px;background:#0f172a;color:#f8fafc;border:1px solid rgba(56,189,248,0.4);font-weight:800;font-size:13px;box-shadow:0 12px 30px rgba(0,0,0,0.35);transition:opacity .25s ease;pointer-events:none;';
+      el.style.cssText = 'position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:9999;padding:10px 18px;border-radius:999px;background:#0f172a;color:#f8fafc;border:1px solid rgba(52,211,153,0.45);font-weight:800;font-size:13px;box-shadow:0 12px 30px rgba(0,0,0,0.45);transition:opacity .25s ease;pointer-events:none;';
       document.body.appendChild(el);
     }
     el.textContent = msg;
@@ -112,10 +128,7 @@
     applySkin(next, true);
 
     var tok = getSuperToken();
-    var loc = window.location;
-    var postUrl = (loc.port === '8790' || (loc.protocol === 'https:' && loc.hostname !== 'tauri.localhost'))
-      ? (loc.origin + '/api/ui-skin')
-      : ('http://' + ((loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1') + ':8790/api/ui-skin');
+    var postUrl = resolveAssetOrigin() + '/api/ui-skin';
 
     try {
       var resp = await fetch(postUrl, {
@@ -133,8 +146,8 @@
       }
       showMiniSkinNotice(
         next === 'executive'
-          ? '✨ تم تفعيل «هوية الخواجة الرسمية (Luxury Onyx & Bronze)» للجميع'
-          : '🏛️ تمت العودة إلى «الثيم الأصلي» للجميع'
+          ? '✨ تم تفعيل «النظام الفضائي ELKHAWAGA Spatial OS» للجميع'
+          : '🏛️ تمت العودة إلى «المظهر الكلاسيكي الأصلي» للجميع'
       );
     } catch (e) {
       showMiniSkinNotice('🎨 تم تبديل المظهر محلياً (تعذر الوصول المؤقت لخدمة المزامنة)');
@@ -168,8 +181,8 @@
     var isExec = currentSkin === 'executive';
     btn.innerHTML =
       '<span class="skin-dot"></span>' +
-      '<span>' + (isExec ? '🎨 المظهر: هوية الخواجة ✨' : '🎨 المظهر: الأصلي 🏛️') + '</span>';
-    btn.title = 'خاص بالسوبر أدمن فقط: اضغط للتبديل الفوري بين الثيم الأصلي والثيم الحديث لجميع المستخدمين والموبايل';
+      '<span>' + (isExec ? '✨ النظام الفضائي ⇄ الأصلي' : '🏛️ المظهر الأصلي ⇄ الفضائي') + '</span>';
+    btn.title = 'خاص بالسوبر أدمن فقط: اضغط للتبديل الفوري بين النظام الفضائي الحديث والثيم الأصلي لجميع المستخدمين والموبايل';
   }
 
   async function pullCentralSkin() {
@@ -189,33 +202,73 @@
     }
   }
 
-  apply(preferred());
   applySkin(preferredSkin(), false);
+  apply(preferred());
 
-  // تحميل ملف الثيم الاختياري المعزول (skin-executive.css) تلقائياً سواء من :8790 أو عند التصفح عبر :8787 بدون لمس سيرفر Rust
-  (function injectExecutiveSkinStylesheet() {
+  var assetBust = '565';
+  function ensureSpatialAssets() {
     try {
-      var loc = window.location;
-      var cssHref = (loc.port === '8790' || (loc.protocol === 'https:' && loc.hostname !== 'tauri.localhost'))
-        ? (loc.origin + '/styles/skin-executive.css?v=' + Date.now())
-        : ('http://' + ((loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1') + ':8790/styles/skin-executive.css?v=' + Date.now());
-      var link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.id = 'itkExecutiveSkinCss';
-      link.href = cssHref;
-      (document.head || document.documentElement).appendChild(link);
+      var head = document.head || document.documentElement;
+      var base = resolveAssetOrigin();
+      var link = document.getElementById('itkExecutiveSkinCss');
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.id = 'itkExecutiveSkinCss';
+        link.href = base + '/styles/skin-executive.css?v=' + assetBust;
+        head.appendChild(link);
+      } else if (head.lastElementChild !== link) {
+        head.appendChild(link);
+      }
+
+      var scripts = [
+        ['itkSpatialOsJs', '/styles/spatial-os.js'],
+        ['itkSpatialDevicesJs', '/styles/spatial-devices.js'],
+        ['itkSpatialSectionsJs', '/styles/spatial-sections.js'],
+      ];
+      for (var i = 0; i < scripts.length; i++) {
+        var sid = scripts[i][0];
+        var spath = scripts[i][1];
+        if (!document.getElementById(sid)) {
+          var sc = document.createElement('script');
+          sc.id = sid;
+          sc.defer = true;
+          sc.src = base + spath + '?v=' + assetBust;
+          head.appendChild(sc);
+        }
+      }
     } catch (e) {}
-  })();
+  }
+  ensureSpatialAssets();
+  setTimeout(ensureSpatialAssets, 0);
 
   document.addEventListener('click', function (e) {
-    var btn = e.target.closest && e.target.closest('[data-theme-toggle]');
+    var targetEl = (e.target && e.target.nodeType === 3) ? e.target.parentElement : e.target;
+    var btn = targetEl && targetEl.closest && targetEl.closest('[data-theme-toggle]');
     if (btn) { e.preventDefault(); toggle(); }
   });
 
   document.addEventListener('DOMContentLoaded', function () {
-    apply(root.getAttribute('data-theme') || 'light');
+    ensureSpatialAssets();
+    apply(root.getAttribute('data-theme') || 'dark');
     syncSuperSkinButton();
     pullCentralSkin();
+
+    var navItems = document.querySelectorAll('.sidebar .nav-item');
+    for (var ni = 0; ni < navItems.length; ni++) {
+      var item = navItems[ni];
+      if (item.querySelector('.nav-lbl')) continue;
+      var nodes = Array.prototype.slice.call(item.childNodes);
+      for (var ci = 0; ci < nodes.length; ci++) {
+        var nd = nodes[ci];
+        if (nd.nodeType === 3 && nd.nodeValue && nd.nodeValue.trim()) {
+          var sp = document.createElement('span');
+          sp.className = 'nav-lbl';
+          sp.textContent = nd.nodeValue.trim();
+          item.replaceChild(sp, nd);
+        }
+      }
+    }
 
     var badge = document.getElementById('currentAdminBadge');
     if (badge && typeof MutationObserver !== 'undefined') {

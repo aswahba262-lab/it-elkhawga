@@ -50,6 +50,21 @@
     return !p.exp || p.exp > now;
   }
 
+  const SCOPED_MANAGER_ROLES = new Set(['branch_manager', 'area_manager', 'sales_manager']);
+  const ROLE_AR_LABELS = {
+    super: 'سوبر أدمن (Super)',
+    admin: 'مدير نظام (Admin)',
+    support: 'دعم فني (Support)',
+    viewer: 'مشاهدة فقط (Viewer)',
+    branch_manager: '🏢 مدير فرع',
+    area_manager: '🗺️ مدير منطقة',
+    sales_manager: '📊 مدير مبيعات',
+  };
+
+  function isScopedBranchRole(roleVal = currentAdminRole) {
+    return SCOPED_MANAGER_ROLES.has(String(roleVal || '').trim().toLowerCase());
+  }
+
   function hasSuperAdminAccess() {
     return String(currentAdminRole || '').toLowerCase() === 'super';
   }
@@ -60,7 +75,12 @@
 
   function updateAdminUi() {
     const isSuper = hasSuperAdminAccess();
-    const isViewer = String(currentAdminRole || '').toLowerCase() === 'viewer';
+    const roleLower = String(currentAdminRole || '').toLowerCase();
+    const isViewer = roleLower === 'viewer' || isScopedBranchRole(roleLower);
+    const isScoped = isScopedBranchRole(roleLower);
+    document.body.classList.toggle('scoped-branch-role', Boolean(currentAdminUser && isScoped));
+    window.isScopedBranchManager = Boolean(currentAdminUser && isScoped);
+
     document.querySelectorAll('[data-admin-edit],[data-admin-remove]').forEach((el) => {
       el.style.display = isSuper ? '' : 'none';
     });
@@ -70,7 +90,8 @@
     const badge = $('currentAdminBadge');
     if (badge) {
       if (currentAdminUser) {
-        badge.textContent = currentAdminUser + ' · ' + String(currentAdminRole || 'admin').toUpperCase();
+        const niceRole = ROLE_AR_LABELS[roleLower] || String(currentAdminRole || 'admin').toUpperCase();
+        badge.textContent = currentAdminUser + ' · ' + niceRole;
       } else {
         badge.textContent = 'ADMIN';
       }
@@ -80,8 +101,14 @@
       logoutBtn.style.display = currentAdminUser ? '' : 'none';
     }
     if (isViewer) {
-      $('blockBtn').disabled = true;
-      $('unblockBtn').disabled = true;
+      if ($('blockBtn')) $('blockBtn').disabled = true;
+      if ($('unblockBtn')) $('unblockBtn').disabled = true;
+    }
+    if ($('cctvSubTabDvrAdminBtn')) {
+      $('cctvSubTabDvrAdminBtn').style.display = isViewer ? 'none' : '';
+    }
+    if ($('cctvSubTabManageBtn')) {
+      $('cctvSubTabManageBtn').style.display = isViewer ? 'none' : '';
     }
   }
 
@@ -426,9 +453,15 @@
       $('adminUserName').value = user;
       $('adminUserPass').value = '';
       $('adminUserPass').placeholder = 'اتركها فارغة إذا لم ترد تغييرها';
-      $('adminUserRole').value = adminEdit.dataset.adminRole || 'admin';
+      const targetRole = adminEdit.dataset.adminRole || 'admin';
+      $('adminUserRole').value = targetRole;
+      let editDvrs = [];
+      let editBios = [];
+      try { editDvrs = JSON.parse(adminEdit.dataset.adminDvrs || '[]'); } catch (_) {}
+      try { editBios = JSON.parse(adminEdit.dataset.adminBios || '[]'); } catch (_) {}
+      await syncAdminScopeBoxUi(targetRole, editDvrs, editBios);
       $('adminUserName').focus();
-      toast('تم تحميل بيانات المدير');
+      toast('تم تحميل بيانات المدير وفروعه المخصصة');
       return;
     }
 
@@ -1199,15 +1232,176 @@
   if ($('runAdminUpdateBtn')) $('runAdminUpdateBtn').addEventListener('click', triggerAdminSelfUpdate);
   if ($('adminUpdateTopBtn')) $('adminUpdateTopBtn').addEventListener('click', triggerAdminSelfUpdate);
 
-  /* ---------- Admin users ---------- */
+  /* ---------- Admin users & Branch Scope Assignment ---------- */
+  let cachedScopeDvrs = [];
+  let cachedScopeBios = [];
+
+  function resolveAdminScopeRelayOrigin() {
+    try {
+      const loc = window.location;
+      if (loc.port === '8790' || (loc.protocol === 'https:' && loc.hostname !== 'tauri.localhost')) {
+        return loc.origin;
+      }
+      const host = (loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1';
+      return 'http://' + host + ':8790';
+    } catch (_) {
+      return 'http://127.0.0.1:8790';
+    }
+  }
+
+  async function ensureScopeBranchesCatalog() {
+    try {
+      if (!cachedScopeDvrs.length && api && api.cctvListDvrs) {
+        const res = await api.cctvListDvrs().catch(() => null);
+        const arr = (res && Array.isArray(res.dvrs)) ? res.dvrs : (Array.isArray(res) ? res : []);
+        cachedScopeDvrs = arr.filter((d) => d && d.id);
+      }
+    } catch (_) {}
+    try {
+      if (!cachedScopeBios.length && typeof callBiometricsApi === 'function') {
+        const bRes = await callBiometricsApi('overview', { limit: 1 }).catch(() => null);
+        if (bRes && Array.isArray(bRes.devices)) {
+          cachedScopeBios = bRes.devices.filter((b) => b && b.id);
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function syncAdminScopeBoxUi(roleVal, selectedDvrs = [], selectedBios = []) {
+    const box = $('adminBranchScopeBox');
+    if (!box) return;
+    const isScoped = isScopedBranchRole(roleVal);
+    box.style.display = isScoped ? 'block' : 'none';
+    if (!isScoped) return;
+
+    await ensureScopeBranchesCatalog();
+    const dvrListEl = $('adminScopeDvrCheckList');
+    const bioListEl = $('adminScopeBioCheckList');
+    const allBiosChk = $('adminScopeAllBiosChk');
+    const isAllDvrs = Array.isArray(selectedDvrs) && selectedDvrs.includes('*');
+    const dvrSet = new Set(Array.isArray(selectedDvrs) ? selectedDvrs.map(String) : []);
+
+    if (dvrListEl) {
+      if (!cachedScopeDvrs.length) {
+        dvrListEl.innerHTML = '<div class="hint">لا توجد أجهزة DVR مضافة حالياً في قسم الكاميرات.</div>';
+      } else {
+        dvrListEl.innerHTML = cachedScopeDvrs.map((d) => {
+          const checked = isAllDvrs || dvrSet.has(String(d.id)) ? 'checked' : '';
+          const chCnt = Number(d.channels_count || d.channels || 4);
+          return (
+            '<label class="sp-scope-chkcard" style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid var(--border);cursor:pointer;font-size:12px;font-weight:700;">' +
+              '<input type="checkbox" data-scope-dvr="' + esc(d.id) + '" ' + checked + '>' +
+              '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🏢 ' + esc(d.name || d.id) + '</span>' +
+              '<span class="badge blue" style="font-size:10px;padding:1px 6px;">' + chCnt + ' ك</span>' +
+            '</label>'
+          );
+        }).join('');
+      }
+    }
+
+    const isAllBios = !Array.isArray(selectedBios) || selectedBios.includes('*');
+    const bioSet = new Set(Array.isArray(selectedBios) ? selectedBios.map(String) : []);
+    if (allBiosChk) {
+      allBiosChk.checked = Boolean(Array.isArray(selectedBios) && selectedBios.includes('*'));
+    }
+    if (bioListEl) {
+      if (!cachedScopeBios.length) {
+        bioListEl.innerHTML = '<div class="hint" style="font-size:11px;">سيتم ربط حضور الفرع تلقائياً عند إضافة ماكينة بصمة للفرع (أو فعّل خيار كل ماكينات البصمة أعلاه).</div>';
+      } else {
+        bioListEl.innerHTML = cachedScopeBios.map((b) => {
+          const checked = (isAllBios && selectedBios.includes('*')) || bioSet.has(String(b.id)) ? 'checked' : '';
+          return (
+            '<label style="display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:9px;background:rgba(255,255,255,0.04);border:1px solid var(--border);cursor:pointer;font-size:11.5px;font-weight:700;">' +
+              '<input type="checkbox" data-scope-bio="' + esc(b.id) + '" ' + checked + '>' +
+              '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">👆 ' + esc(b.name || b.branch || b.id) + '</span>' +
+            '</label>'
+          );
+        }).join('');
+      }
+    }
+  }
+
+  function collectSelectedScopeArrays() {
+    const dvrChks = Array.from(document.querySelectorAll('#adminScopeDvrCheckList input[data-scope-dvr]'));
+    const checkedDvrs = dvrChks.filter((c) => c.checked).map((c) => c.getAttribute('data-scope-dvr'));
+    const allowedDvrIds = (dvrChks.length > 0 && checkedDvrs.length === dvrChks.length)
+      ? ['*']
+      : checkedDvrs;
+
+    const allBios = $('adminScopeAllBiosChk') && $('adminScopeAllBiosChk').checked;
+    let allowedBioIds = [];
+    if (allBios) {
+      allowedBioIds = ['*'];
+    } else {
+      const bioChks = Array.from(document.querySelectorAll('#adminScopeBioCheckList input[data-scope-bio]'));
+      allowedBioIds = bioChks.filter((c) => c.checked).map((c) => c.getAttribute('data-scope-bio'));
+    }
+    return { allowedDvrIds, allowedBioIds };
+  }
+
+  if ($('adminUserRole')) {
+    $('adminUserRole').addEventListener('change', (ev) => {
+      const r = ev.target.value;
+      const defaultAll = r === 'sales_manager' ? ['*'] : [];
+      syncAdminScopeBoxUi(r, defaultAll, r === 'sales_manager' ? ['*'] : []);
+    });
+  }
+  if ($('adminScopeSelectAllDvrsBtn')) {
+    $('adminScopeSelectAllDvrsBtn').addEventListener('click', () => {
+      document.querySelectorAll('#adminScopeDvrCheckList input[data-scope-dvr]').forEach((c) => { c.checked = true; });
+    });
+  }
+  if ($('adminScopeClearDvrsBtn')) {
+    $('adminScopeClearDvrsBtn').addEventListener('click', () => {
+      document.querySelectorAll('#adminScopeDvrCheckList input[data-scope-dvr]').forEach((c) => { c.checked = false; });
+    });
+  }
+  if ($('adminScopeAllBiosChk')) {
+    $('adminScopeAllBiosChk').addEventListener('change', (ev) => {
+      const chk = Boolean(ev.target.checked);
+      document.querySelectorAll('#adminScopeBioCheckList input[data-scope-bio]').forEach((c) => { c.checked = chk; });
+    });
+  }
+
   async function loadAdminUsers() {
-    if (!api.getAdminUsers) return;
-    const users = (await api.getAdminUsers()) || [];
+    if (!api.getAdminUsers || isScopedBranchRole()) return;
+    await ensureScopeBranchesCatalog();
+    const dvrNameMap = new Map(cachedScopeDvrs.map((d) => [String(d.id), d.name || d.id]));
+    let scopesMap = {};
+    try {
+      const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
+      const scResp = await fetch(resolveAdminScopeRelayOrigin() + '/api/admin-scopes', {
+        headers: tok ? { Authorization: 'Bearer ' + tok } : {},
+      });
+      if (scResp.ok) {
+        const scJson = await scResp.json();
+        scopesMap = (scJson && scJson.scopes) || {};
+      }
+    } catch (_) {}
+
+    const rawUsers = (await api.getAdminUsers()) || [];
+    const users = rawUsers.map((u) => {
+      const sc = scopesMap[String(u.username || '').toLowerCase()];
+      if (sc && isScopedBranchRole(sc.role)) {
+        return {
+          ...u,
+          role: sc.role,
+          allowed_dvr_ids: sc.allowed_dvr_ids || u.allowed_dvr_ids || [],
+          allowed_bio_ids: sc.allowed_bio_ids || u.allowed_bio_ids || [],
+        };
+      }
+      return {
+        ...u,
+        allowed_dvr_ids: u.allowed_dvr_ids || [],
+        allowed_bio_ids: u.allowed_bio_ids || [],
+      };
+    });
+
     const tbody = $('adminsTableBody');
     if (!tbody) return;
     const total = users.length || 0;
     const superCount = users.filter((u) => String(u.role || 'admin') === 'super').length;
-    const adminCount = users.filter((u) => String(u.role || 'admin') === 'admin').length;
+    const adminCount = users.filter((u) => String(u.role || 'admin') !== 'super').length;
     $('adminTotalStat').textContent = total;
     $('adminSuperStat').textContent = superCount;
     $('adminNormalStat').textContent = adminCount;
@@ -1217,19 +1411,37 @@
       return;
     }
     tbody.innerHTML = users.map((u) => {
-      const role = String(u.role || 'admin');
-      const state = role === 'super' ? '<span class="badge violet">Super</span>'
-        : role === 'support' ? '<span class="badge gold">Support</span>'
-          : role === 'viewer' ? '<span class="badge gray">Viewer</span>'
-            : '<span class="badge green">Admin</span>';
+      const role = String(u.role || 'admin').toLowerCase();
+      const dvrIds = Array.isArray(u.allowed_dvr_ids) ? u.allowed_dvr_ids : [];
+      const bioIds = Array.isArray(u.allowed_bio_ids) ? u.allowed_bio_ids : [];
+      const roleBadge = role === 'super' ? '<span class="badge violet">👑 سوبر أدمن</span>'
+        : role === 'support' ? '<span class="badge gold">🛠️ دعم فني</span>'
+        : role === 'viewer' ? '<span class="badge gray">👁️ مشاهدة عامة</span>'
+        : role === 'branch_manager' ? '<span class="badge blue">🏢 مدير فرع</span>'
+        : role === 'area_manager' ? '<span class="badge gold">🗺️ مدير منطقة</span>'
+        : role === 'sales_manager' ? '<span class="badge green">📊 مدير مبيعات</span>'
+        : '<span class="badge green">🛡️ مدير نظام</span>';
+
+      let scopeHtml = '<span class="badge green">كامل الصلاحيات حسب الدور</span>';
+      if (isScopedBranchRole(role)) {
+        if (dvrIds.includes('*')) {
+          scopeHtml = '<span class="badge blue">📹 كل فروع الكاميرات</span> <span class="badge green">👆 حضور البصمة</span>';
+        } else if (dvrIds.length > 0) {
+          scopeHtml = dvrIds.map((id) => '<span class="badge blue" style="margin:2px;">📹 ' + esc(dvrNameMap.get(String(id)) || id) + '</span>').join('') +
+            ' <span class="badge gray" style="margin:2px;">👆 البصمة</span>';
+        } else {
+          scopeHtml = '<span class="badge red">لم يتم تحديد فروع بعد</span>';
+        }
+      }
+
       const actions = canManage
-        ? '<button class="btn btn-ghost btn-sm" data-admin-edit="' + esc(u.username || '') + '" data-admin-role="' + esc(role) + '">تعديل</button> ' +
+        ? '<button class="btn btn-ghost btn-sm" data-admin-edit="' + esc(u.username || '') + '" data-admin-role="' + esc(role) + '" data-admin-dvrs="' + esc(JSON.stringify(dvrIds)) + '" data-admin-bios="' + esc(JSON.stringify(bioIds)) + '">تعديل</button> ' +
         '<button class="btn btn-danger btn-sm" data-admin-remove="' + esc(u.username || '') + '">حذف</button>'
         : '<span class="badge gray">للقراءة فقط</span>';
       return '<tr>' +
         '<td><b>' + esc(u.username || '') + '</b></td>' +
-        '<td>' + esc(role) + '</td>' +
-        '<td>' + state + '</td>' +
+        '<td>' + roleBadge + '</td>' +
+        '<td>' + scopeHtml + '</td>' +
         '<td>' + actions + '</td>' +
         '</tr>';
     }).join('');
@@ -1243,6 +1455,7 @@
     $('adminUserPass').value = '';
     $('adminUserRole').value = 'admin';
     $('adminUserPass').placeholder = 'اتركها فارغة إذا لم ترد تغييرها';
+    if ($('adminBranchScopeBox')) $('adminBranchScopeBox').style.display = 'none';
     $('adminUserName').focus();
   }
 
@@ -1255,10 +1468,28 @@
     const password = $('adminUserPass').value.trim();
     const role = $('adminUserRole').value;
     if (!username) { toast('اكتب اسم المستخدم أولاً', 'error'); return; }
+    const isScoped = isScopedBranchRole(role);
+    const { allowedDvrIds, allowedBioIds } = isScoped ? collectSelectedScopeArrays() : { allowedDvrIds: [], allowedBioIds: [] };
+    if (isScoped && allowedDvrIds.length === 0) {
+      toast('يرجى اختيار فرع كاميرات واحد على الأقل لهذا المدير', 'error');
+      return;
+    }
     try {
-      const r = await api.upsertAdminUser(username, password, role, currentAdminUser, currentAdminRole);
+      const r = await api.upsertAdminUser(username, password, role, currentAdminUser, currentAdminRole, allowedDvrIds, allowedBioIds);
       if (r.success) {
-        toast('تم حفظ بيانات المدير');
+        // Sync scope to Relay :8790 as well when accessed directly via :8787
+        try {
+          const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
+          await fetch(resolveAdminScopeRelayOrigin() + '/api/admin-scopes', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(tok ? { Authorization: 'Bearer ' + tok } : {}),
+            },
+            body: JSON.stringify({ username, role, allowed_dvr_ids: allowedDvrIds, allowed_bio_ids: allowedBioIds }),
+          });
+        } catch (_) {}
+        toast('✓ تم حفظ بيانات المدير وتخصيص الفروع بنجاح');
         clearAdminForm();
         await loadAdminUsers();
       } else {
@@ -1431,16 +1662,18 @@
           ? 'background:rgba(245,158,11,0.15);color:#d97706;'
           : 'background:rgba(16,185,129,0.12);color:#059669;');
       const dIcon = isLowDisk ? '🚨 C: ممتلئ ' : (isWarnDisk ? '⚠️ C: حر ' : '💾 C: حر ');
+      const dExtra = (!isLowDisk && !isWarnDisk) ? ' dev-pill-extra' : '';
       hwHealthBadges +=
-        '<span class="device-meta-pill mono" dir="ltr" style="' + dClr + 'font-weight:800;" title="المساحة الفارغة على القرص C: ' + diskFreeGb + ' GB من إجمالي ' + diskTotalGb + ' GB">' +
+        '<span class="device-meta-pill mono' + dExtra + '" dir="ltr" style="' + dClr + 'font-weight:800;" title="المساحة الفارغة على القرص C: ' + diskFreeGb + ' GB من إجمالي ' + diskTotalGb + ' GB">' +
         dIcon + diskFreeGb + '/' + diskTotalGb + ' GB</span>';
     }
     if (ramTotalGb > 0) {
-      const rClr = ramUsedPct >= 88
+      const rHigh = ramUsedPct >= 88;
+      const rClr = rHigh
         ? 'background:rgba(239,68,68,0.14);color:#dc2626;'
         : 'background:rgba(14,165,233,0.11);color:#0284c7;';
       hwHealthBadges +=
-        '<span class="device-meta-pill mono" dir="ltr" style="' + rClr + 'font-weight:700;" title="استهلاك الذاكرة العشوائية RAM: ' + ramUsedPct + '% من إجمالي ' + ramTotalGb + ' GB' + (uptimeHours > 0 ? (' · مدة تشغيل الويندوز: ' + uptimeHours + ' ساعة') : '') + '">' +
+        '<span class="device-meta-pill mono' + (rHigh ? '' : ' dev-pill-extra') + '" dir="ltr" style="' + rClr + 'font-weight:700;" title="استهلاك الذاكرة العشوائية RAM: ' + ramUsedPct + '% من إجمالي ' + ramTotalGb + ' GB' + (uptimeHours > 0 ? (' · مدة تشغيل الويندوز: ' + uptimeHours + ' ساعة') : '') + '">' +
         '🧠 RAM ' + ramUsedPct + '% (' + ramTotalGb + 'G)' + (uptimeHours >= 1 ? (' · ⏱ ' + Math.round(uptimeHours) + 'h') : '') + '</span>';
     }
 
@@ -1460,14 +1693,14 @@
       let netStyle = '';
       let netLabel = '';
       if (netDrops === 0) {
-        netStyle = 'background:rgba(16,185,129,0.13);color:#059669;font-weight:800;';
-        netLabel = '🟢 إنترنت مستقر (100%)';
+        netStyle = 'background:rgba(16,185,129,0.13);color:#10b981;font-weight:800;';
+        netLabel = '🟢 مستقر 100%';
       } else if (netDrops <= 2 && netDownSecs < 900) {
-        netStyle = 'background:rgba(245,158,11,0.16);color:#d97706;font-weight:800;';
-        netLabel = '🟠 خط متقطع (' + stabPct + '% · انقطع ' + netDrops + ' اليوم / ' + downMins + ' د)';
+        netStyle = 'background:rgba(245,158,11,0.16);color:#f59e0b;font-weight:800;';
+        netLabel = '🟠 متقطع (' + stabPct + '%)';
       } else {
-        netStyle = 'background:rgba(239,68,68,0.16);color:#dc2626;border:1px solid rgba(239,68,68,0.38);font-weight:800;';
-        netLabel = '🔴 خط الفرع غير مستقر (' + stabPct + '% · انقطع ' + netDrops + ' مرات / ' + downMins + ' د)';
+        netStyle = 'background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.38);font-weight:800;';
+        netLabel = '🔴 غير مستقر (' + netDrops + ' فصل)';
       }
       const netTip = 'مراقب ثبات الإنترنت في الفرع اليوم:\n' +
         '• نسبة الاستقرار: ' + stabPct + '%\n' +
@@ -1498,44 +1731,64 @@
     ).join('');
     const groupSel = '<select class="input" style="padding:6px 10px;font-size:12.5px;min-width:130px;" data-dev-group="' + esc(d.device_id) + '" data-transport="' + prefix + '">' + opts + '</select>';
     const usbBtn = usbBlocked
-      ? '<button class="btn btn-success btn-sm" data-dev-cmd="usb_unblock" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="فتح منافذ الفلاشات ووحدات التخزين USB لهذا الجهاز فقط">🔓 فتح USB</button> '
-      : '<button class="btn btn-ghost btn-sm" style="border-color:rgba(245,158,11,0.45);color:#d97706;" data-dev-cmd="usb_block" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="قفل منافذ الفلاشات ووحدات التخزين USB لهذا الجهاز فقط (دون المساس بالماوس أو الكيبورد)">🔌 قفل USB</button> ';
-    const controls =
-      (online ? '<button class="btn btn-danger btn-sm" data-dev-cmd="block" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '">قفل</button> ' +
-        '<button class="btn btn-success btn-sm" data-dev-cmd="unblock" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '">فتح</button> ' +
+      ? '<button class="btn btn-success btn-sm" data-dev-cmd="usb_unblock" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="فتح منافذ الفلاشات ووحدات التخزين USB لهذا الجهاز فقط">🔓 USB</button>'
+      : '<button class="btn btn-ghost btn-sm" data-dev-cmd="usb_block" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="قفل منافذ الفلاشات ووحدات التخزين USB لهذا الجهاز فقط">🔌 USB</button>';
+
+    const capAccess = online
+      ? '<div class="dev-capsule">' +
+        '<button class="btn btn-danger btn-sm" data-dev-cmd="block" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '">🔒 قفل</button>' +
+        '<button class="btn btn-success btn-sm" data-dev-cmd="unblock" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '">🔓 فتح</button>' +
         usbBtn +
-        '<details class="power-menu"><summary class="btn btn-ghost btn-sm" style="border-color:rgba(14,165,233,0.4);color:#0284c7;font-weight:700;">⚡ خدمات فورية</summary><div class="power-list" style="min-width:235px;">' +
-        '<button type="button" data-dev-cmd="optimize_pc" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🧹 تنظيف وتسريع الجهاز (Temp + DNS)</button>' +
-        '<button type="button" data-dev-cmd="fix_printers" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🖨️ إصلاح الطابعات وطابور الطباعة</button>' +
-        '<button type="button" data-dev-cmd="scan_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🚀 كشف برامج بدء التشغيل الثقيلة</button>' +
-        '<button type="button" data-dev-prompt-cmd="remove_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✂️ تعطيل برنامج من بدء التشغيل...</button>' +
-        '<button type="button" data-dev-prompt-cmd="msg" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📢 رسالة تنبيه فورية على الشاشة...</button>' +
-        '<button type="button" data-dev-cmd="refresh_health" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">💻 فحص حالة الهارد C: والـ RAM الآن</button>' +
-        '<button type="button" data-dev-cmd="collect_inventory" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📋 سحب بطاقة المواصفات الكاملة للجهاز</button>' +
-        '</div></details> ' +
-        '<details class="power-menu"><summary class="btn btn-ghost btn-sm">⏻ الطاقة</summary><div class="power-list">' +
-        '<button type="button" data-dev-cmd="restart" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⟳ إعادة تشغيل</button>' +
-        '<button type="button" class="danger" data-dev-cmd="shutdown" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⏻ إيقاف التشغيل</button>' +
-        '<button type="button" data-dev-cmd="cancel_power" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✕ إلغاء الإيقاف/الريستارت</button>' +
-        '</div></details> ' +
-        '<button class="btn btn-ghost btn-sm" data-dev-cmd="update_client" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="إرسال وتثبيت أحدث إصدار من الكلاينت عن بُعد بصمت">⬆ تحديث</button> ' : '') +
-      '<button class="btn btn-ghost btn-sm" data-open-inventory="' + esc(d.device_id) + '" data-transport="' + prefix + '" title="عرض بطاقة المواصفات الكاملة للجهاز وحالة ثبات خط الإنترنت">📋 مواصفات</button> ' +
-      '<button class="btn btn-ghost btn-sm" data-rename-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-current-name="' + esc(d.label || '') + '">✎ اسم</button> ' +
-      '<button class="btn btn-ghost btn-sm" data-screen-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="التقاط صورة للشاشة">🖥 شاشة</button> ' +
-      '<button class="btn btn-ghost btn-sm" data-watch-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="مشاهدة سريعة للشاشة في بث حي (مشاهدة فقط بدون تحكم)">👁 مشاهدة</button> ' +
-      '<button class="btn btn-ghost btn-sm" data-camera-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="مشاهدة بث الكاميرا الحي من جهاز الموظف (مشاهدة فقط بدون تحكم)">📷 كاميرا</button> ' +
+        '</div>'
+      : '';
+
+    const capVision =
+      '<div class="dev-capsule">' +
       (d.rustdesk_id
-        ? '<button class="btn btn-ghost btn-sm" data-support-device="' + esc(d.rustdesk_id) + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="دعم فني كامل مع التحكم بالماوس والكيبورد">🛠 دعم</button> ' +
-        '<button class="btn btn-ghost btn-sm" data-rdpass-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-current-rdpass="' + esc(d.rustdesk_password || '') + '">🔑 كلمة</button> '
-        : '<a class="btn btn-ghost btn-sm" href="https://rustdesk.com" target="_blank" rel="noopener" style="text-decoration:none;">⬇ RustDesk</a> ') +
-      '<button class="btn btn-ghost btn-sm btn-delete" data-delete-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🗑 حذف</button>';
+        ? '<button class="btn btn-ghost btn-sm" data-support-device="' + esc(d.rustdesk_id) + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="دعم فني كامل مع التحكم بالماوس والكيبورد">🛠 دعم</button>'
+        : '<a class="btn btn-ghost btn-sm" href="https://rustdesk.com" target="_blank" rel="noopener" style="text-decoration:none;">⬇ RustDesk</a>') +
+      '<button class="btn btn-ghost btn-sm" data-watch-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="مشاهدة حية للشاشة">👁 مشاهدة</button>' +
+      '<button class="btn btn-ghost btn-sm" data-screen-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="التقاط صورة فورية للشاشة">🖥 شاشة</button>' +
+      '<button class="btn btn-ghost btn-sm" data-camera-device="' + esc(d.device_id) + '" data-rd-id="' + esc(d.rustdesk_id || '') + '" data-rd-pass="' + esc(d.rustdesk_password || '') + '" data-dev-ip="' + esc(d.ip || '') + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="مشاهدة بث الكاميرا">📷 كاميرا</button>' +
+      '</div>';
+
+    const drawerKey = prefix + ':' + d.device_id;
+    const isDrawerOpen = openDeviceDrawers.has(drawerKey);
+
+    const capAdmin =
+      '<div class="dev-capsule">' +
+      (online
+        ? '<details class="power-menu"><summary class="btn btn-ghost btn-sm">⚡ خدمات ▾</summary><div class="power-list" style="min-width:240px;">' +
+          '<button type="button" data-dev-cmd="optimize_pc" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🧹 تنظيف وتسريع الجهاز (Temp + DNS)</button>' +
+          '<button type="button" data-dev-cmd="fix_printers" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🖨️ إصلاح الطابعات وطابور الطباعة</button>' +
+          '<button type="button" data-dev-cmd="scan_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">🚀 كشف برامج بدء التشغيل الثقيلة</button>' +
+          '<button type="button" data-dev-prompt-cmd="remove_startup" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✂️ تعطيل برنامج من بدء التشغيل...</button>' +
+          '<button type="button" data-dev-prompt-cmd="msg" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📢 رسالة تنبيه فورية على الشاشة...</button>' +
+          '<button type="button" data-dev-cmd="refresh_health" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">💻 فحص حالة الهارد C: والـ RAM الآن</button>' +
+          '<button type="button" data-dev-cmd="collect_inventory" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">📋 سحب بطاقة المواصفات الكاملة للجهاز</button>' +
+          '<button type="button" data-dev-cmd="update_client" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⬆ تحديث نسخة الكلاينت عن بُعد</button>' +
+          '</div></details>' +
+          '<details class="power-menu"><summary class="btn btn-ghost btn-sm">⏻ طاقة ▾</summary><div class="power-list">' +
+          '<button type="button" data-dev-cmd="restart" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⟳ إعادة تشغيل</button>' +
+          '<button type="button" class="danger" data-dev-cmd="shutdown" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⏻ إيقاف التشغيل</button>' +
+          '<button type="button" data-dev-cmd="cancel_power" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">✕ إلغاء الإيقاف/الريستارت</button>' +
+          '</div></details>'
+        : '') +
+      '<button class="btn btn-ghost btn-sm" data-open-inventory="' + esc(d.device_id) + '" data-transport="' + prefix + '" title="بطاقة المواصفات الكاملة للجهاز">📋 مواصفات</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm' + (isDrawerOpen ? ' drawer-toggle-active' : '') + '" data-toggle-dev-drawer="' + esc(drawerKey) + '" title="إظهار/إخفاء إعدادات المجموعة والسرعة والمواقع والاسم">⚙ خيارات ▾</button>' +
+      '<button class="btn btn-ghost btn-sm btn-delete" data-delete-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '" title="حذف الجهاز">🗑</button>' +
+      '</div>';
+
+    const controls = capAccess + capVision + capAdmin;
 
     const verStr = String(d.app_version || '1.0.0').replace(/^v/i, '');
     const targetVer = String(d.latest_client_version || latestClientVersion || '1.2.3').replace(/^v/i, '');
     if (compareSemver(targetVer, latestClientVersion) > 0) latestClientVersion = targetVer;
     const isLatestVer = compareSemver(verStr, targetVer) >= 0;
-    const searchText = [shown, d.hostname, d.ip, d.rustdesk_id, d.device_id, 'v' + verStr].filter(Boolean).join(' ').toLowerCase();
-    return '<div class="device-card' + (online ? (d.blocked ? ' is-blocked' : ' is-open') : ' is-offline') + '" data-device-id="' + esc(d.device_id) + '"' +
+    const grpObj = (groupsCache || []).find((g) => g.id === d.group_id);
+    const grpPill = grpObj ? '<span class="device-meta-pill" style="border-color:rgba(217,160,91,0.35);color:#EAC089;font-weight:700;">' + esc(grpObj.name) + '</span>' : '';
+    const searchText = [shown, d.hostname, d.ip, d.rustdesk_id, d.device_id, 'v' + verStr, grpObj ? grpObj.name : ''].filter(Boolean).join(' ').toLowerCase();
+    return '<div class="device-card' + (online ? (d.blocked ? ' is-blocked' : ' is-open') : ' is-offline') + (isDrawerOpen ? ' drawer-open' : '') + '" data-device-id="' + esc(d.device_id) + '"' +
       ' data-online="' + (online ? '1' : '0') + '" data-blocked="' + (d.blocked ? '1' : '0') + '"' +
       ' data-usb-blocked="' + (usbBlocked ? '1' : '0') + '"' +
       ' data-low-disk="' + (isLowDisk ? '1' : '0') + '"' +
@@ -1555,10 +1808,11 @@
       evBadge +
       '</div>' +
       '<div class="device-meta-row">' +
-      '<span class="device-meta-pill" style="background:' + (prefix === 'lan' ? 'rgba(14,165,233,0.12);color:#0284c7;' : 'rgba(139,92,246,0.12);color:#7c3aed;') + 'font-weight:700;">' + (prefix === 'lan' ? 'LAN محلي' : 'Relay سحابي') + '</span>' +
-      '<span class="device-meta-pill mono" dir="ltr" style="background:' + (isLatestVer ? 'rgba(16,185,129,0.15);color:#059669;' : 'rgba(245,158,11,0.16);color:#d97706;') + 'font-weight:800;" title="' + (isLatestVer ? 'محدّث على آخر إصدار (v' + esc(targetVer) + ')' : 'إصدار قديم (v' + esc(verStr) + ') — اضغط ⬆ تحديث للترقية إلى v' + esc(targetVer)) + '">' + (isLatestVer ? '✓ v' : '⚠ v') + esc(verStr) + '</span>' +
-      (sub ? '<span class="device-hostname-text">' + sub + '</span>' : '') +
+      grpPill +
       '<span class="device-meta-pill ip">' + esc(d.ip || '—') + '</span>' +
+      '<span class="device-meta-pill dev-pill-extra" style="background:' + (prefix === 'lan' ? 'rgba(14,165,233,0.12);color:#38bdf8;' : 'rgba(139,92,246,0.12);color:#a78bfa;') + 'font-weight:700;">' + (prefix === 'lan' ? 'LAN' : 'Relay') + '</span>' +
+      '<span class="device-meta-pill mono' + (isLatestVer ? ' dev-pill-extra' : '') + '" dir="ltr" style="background:' + (isLatestVer ? 'rgba(16,185,129,0.15);color:#059669;' : 'rgba(245,158,11,0.16);color:#d97706;') + 'font-weight:800;" title="' + (isLatestVer ? 'محدّث على آخر إصدار (v' + esc(targetVer) + ')' : 'إصدار قديم (v' + esc(verStr) + ') — اضغط ⬆ تحديث للترقية إلى v' + esc(targetVer)) + '">' + (isLatestVer ? '✓ v' : '⚠ v') + esc(verStr) + '</span>' +
+      (sub ? '<span class="device-hostname-text">' + sub + '</span>' : '') +
       '<span class="device-meta-pill time">' + (d.last_seen ? ago(d.last_seen) : '-') + '</span>' +
       hwHealthBadges +
       (rd ? '<span class="device-meta-pill rd">RustDesk: ' + rd + '</span>' : '') +
@@ -1588,6 +1842,11 @@
       '<div class="device-sites-content">' +
       sitesCell(d.sites, d.denied) +
       '</div>' +
+      '</div>' +
+      '<div class="device-config-item" style="gap:6px;margin-inline-start:auto;">' +
+      '<button class="btn btn-ghost btn-sm" data-rename-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-current-name="' + esc(d.label || '') + '">✎ تعديل الاسم</button>' +
+      (d.rustdesk_id ? '<button class="btn btn-ghost btn-sm" data-rdpass-device="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-current-rdpass="' + esc(d.rustdesk_password || '') + '">🔑 كلمة RustDesk</button>' : '') +
+      (online ? '<button class="btn btn-ghost btn-sm" data-dev-cmd="update_client" data-id="' + esc(d.device_id) + '" data-transport="' + prefix + '" data-device-name="' + esc(shown) + '">⬆ تحديث الكلاينت</button>' : '') +
       '</div>' +
       svcResultBanner +
       '</div>' +
@@ -1678,16 +1937,49 @@
     }
   }
 
-  /* ---------- بحث وفلترة الأجهزة (LAN و Relay) ---------- */
+  /* ---------- بحث وفلترة الأجهزة + كروت الأقسام الزجاجية التفاعلية (LAN و Relay) ---------- */
+  const openDeviceDrawers = new Set();
   const deviceFilters = {};
   const FILTER_PILLS = [
     ['all', 'الكل'], ['online', 'متصل'], ['offline', 'غير متصل'], ['blocked', 'مقفول'], ['open', 'مفتوح'], ['usb_locked', 'USB مقفول'], ['low_disk', 'قرص C ممتلئ'], ['unstable_net', 'خط متقطع'], ['outdated', 'يحتاج تحديث'],
   ];
 
+  document.addEventListener('click', (e) => {
+    const drBtn = e.target.closest && e.target.closest('[data-toggle-dev-drawer]');
+    if (drBtn) {
+      e.preventDefault();
+      const k = drBtn.getAttribute('data-toggle-dev-drawer');
+      const card = drBtn.closest('.device-card');
+      if (card && k) {
+        const willOpen = !card.classList.contains('drawer-open');
+        card.classList.toggle('drawer-open', willOpen);
+        drBtn.classList.toggle('drawer-toggle-active', willOpen);
+        if (willOpen) openDeviceDrawers.add(k);
+        else openDeviceDrawers.delete(k);
+      }
+      return;
+    }
+    const bentoBtn = e.target.closest && e.target.closest('[data-bento-group]');
+    if (bentoBtn) {
+      const cid = bentoBtn.getAttribute('data-bento-cid');
+      const gid = bentoBtn.getAttribute('data-bento-group');
+      if (cid && deviceFilters[cid]) {
+        deviceFilters[cid].group = gid;
+        applyDeviceFilter(cid);
+      }
+    }
+  });
+
   function mountDeviceToolbar(containerId) {
     const box = $(containerId);
     if (!box || $(containerId + 'Toolbar')) return;
     deviceFilters[containerId] = { q: '', status: 'all', group: '' };
+
+    const bento = document.createElement('div');
+    bento.className = 'dept-bento-grid';
+    bento.id = containerId + 'DeptBento';
+    box.parentNode.insertBefore(bento, box);
+
     const bar = document.createElement('div');
     bar.className = 'dev-toolbar';
     bar.id = containerId + 'Toolbar';
@@ -1767,6 +2059,48 @@
         sel.style.display = groupsCache.length ? '' : 'none';
       }
     }
+
+    // تحديث كروت الأقسام / الفروع الزجاجية بالأعلى (Department Bento Bar)
+    const bentoEl = $(containerId + 'DeptBento');
+    if (bentoEl) {
+      const grpStats = new Map();
+      let allTot = 0, allOn = 0, allBl = 0;
+      cards.forEach((c) => {
+        const gid = c.dataset.group || '';
+        const on = c.dataset.online === '1';
+        const bl = c.dataset.blocked === '1';
+        allTot++;
+        if (on) { allOn++; if (bl) allBl++; }
+        if (gid) {
+          const st = grpStats.get(gid) || { tot: 0, on: 0, bl: 0 };
+          st.tot++;
+          if (on) { st.on++; if (bl) st.bl++; }
+          grpStats.set(gid, st);
+        }
+      });
+      const icons = ['🏢', '💼', '🖥️', '📊', '🛡️', '🏬', '⚡', '🌐'];
+      let bentoHtml =
+        '<button type="button" class="dept-bento-card' + (f.group === '' ? ' active' : '') + '" data-bento-cid="' + containerId + '" data-bento-group="">' +
+        '<div class="dept-bento-info">' +
+        '<div class="dept-bento-title"><i></i><span>كل الأقسام والفروع</span></div>' +
+        '<div class="dept-bento-sub"><span>' + allTot + ' جهاز</span> · <span class="c-on">' + allOn + ' متصل</span>' + (allBl ? ' · <span class="c-bl">' + allBl + ' مقفل</span>' : '') + '</div>' +
+        '</div>' +
+        '<div class="dept-bento-icon">🏛️</div>' +
+        '</button>';
+      (groupsCache || []).forEach((g, idx) => {
+        const st = grpStats.get(g.id) || { tot: 0, on: 0, bl: 0 };
+        bentoHtml +=
+          '<button type="button" class="dept-bento-card' + (f.group === g.id ? ' active' : '') + '" data-bento-cid="' + containerId + '" data-bento-group="' + esc(g.id) + '">' +
+          '<div class="dept-bento-info">' +
+          '<div class="dept-bento-title"><i></i><span>' + esc(g.name) + '</span></div>' +
+          '<div class="dept-bento-sub"><span>' + st.tot + ' جهاز</span> · <span class="c-on">' + st.on + ' متصل</span>' + (st.bl ? ' · <span class="c-bl">' + st.bl + ' مقفل</span>' : '') + '</div>' +
+          '</div>' +
+          '<div class="dept-bento-icon">' + icons[idx % icons.length] + '</div>' +
+          '</button>';
+      });
+      bentoEl.innerHTML = bentoHtml;
+    }
+
     const nm = $(containerId + 'NoMatch');
     if (nm) nm.style.display = cards.length && !visible ? 'block' : 'none';
   }
@@ -5036,20 +5370,124 @@
     } catch (_) { }
   }
   let cctvDvrs = [];
+  try {
+    const cachedDvrsRaw = localStorage.getItem('ibp_cctv_dvrs_cache_v2');
+    if (cachedDvrsRaw) {
+      const parsedDvrs = JSON.parse(cachedDvrsRaw);
+      if (Array.isArray(parsedDvrs) && parsedDvrs.length > 0) cctvDvrs = parsedDvrs;
+    }
+  } catch (_) {}
   let cctvSettings = { super_only: false, auto_hide_empty: true, favorites: [] };
-  let cctvGridCols = Number(localStorage.getItem('ibp_cctv_grid_cols') || 2) || 2; // 1 (1), 2 (4), 3 (9), 4 (16), 5 (25), 6 (36)
+  function normalizeSavedGridPreset(rawVal) {
+    const n = Number(rawVal || 4) || 4;
+    if (n === 1) return 1;
+    if (n === 2 || n === 4) return 4;
+    if (n === 3 || n === 9) return 9;
+    if (n === 12) return 12;
+    if (n === 16) return 16;
+    if (n === 5 || n === 24 || n === 25) return 24;
+    if (n >= 6) return 32;
+    return 4;
+  }
+  let cctvGridPreset = normalizeSavedGridPreset(localStorage.getItem('ibp_cctv_grid_preset') || localStorage.getItem('ibp_cctv_grid_cols') || 4);
+  let cctvGridCols = 2;
+  let cctvSquareTileMode = localStorage.getItem('ibp_cctv_square_mode') !== '0';
   let cctvSelectedBranch = localStorage.getItem('ibp_cctv_selected_branch') || 'all';
   let cctvChannelPage = 0;
   let cctvLivePlaying = true;
   let cctvAutoTourTimer = null;
   let cctvStreamEpoch = 0;
+  let cctvLastWallSwipeAt = 0;
   let cctvDetectedChannelNames = null;
   let cctvBridgeDevicesCache = [];
   let cctvEngineMode = localStorage.getItem('ibp_cctv_engine_mode') || 'nextgen'; // 'nextgen' | 'webrtc' | 'mse' | 'hls' | 'legacy'
   let cctvStreamQualityMode = 'sub'; // Always start multi-camera grids in ultra-fast Sub Stream SD (enlarging any camera automatically opens in Full HD 1080p!)
   try { localStorage.setItem('ibp_cctv_quality_mode', 'sub'); } catch (_) {}
-  let cctvBufferMode = 'realtime'; // Strictly real-time 1.0x speed (never delay/slow-motion playout queues!)
-  try { localStorage.setItem('ibp_cctv_buffer_mode', 'realtime'); } catch (_) {}
+  const isCctvTouchDevice = Boolean(
+    typeof window !== 'undefined' && (
+      ('ontouchstart' in window) ||
+      (navigator && Number(navigator.maxTouchPoints || 0) > 0) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+    )
+  );
+  const isAppleWebKitTouch = Boolean(
+    isCctvTouchDevice && typeof navigator !== 'undefined' && (
+      /iPad|iPhone|iPod/i.test(navigator.userAgent || '') ||
+      (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1)
+    )
+  );
+  if (isCctvTouchDevice && typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.classList.add('itk-touch-device');
+  }
+  function getCctvMediaSourceCtor() {
+    if (typeof window === 'undefined') return null;
+    return window.MediaSource || window.ManagedMediaSource || null;
+  }
+  function isCctvMseMimeSupported(mime) {
+    const Ctor = getCctvMediaSourceCtor();
+    if (!Ctor || typeof Ctor.isTypeSupported !== 'function') return false;
+    try { return Boolean(Ctor.isTypeSupported(mime)); } catch (_) { return false; }
+  }
+  function prepareVideoForMse(vidEl) {
+    if (!vidEl) return;
+    try { vidEl.playsInline = true; } catch (_) {}
+    try { vidEl.setAttribute('playsinline', ''); vidEl.setAttribute('webkit-playsinline', ''); } catch (_) {}
+    // Required by Apple iPadOS 17/18 Safari ManagedMediaSource so 'sourceopen' fires immediately!
+    try { vidEl.disableRemotePlayback = true; vidEl.setAttribute('disableremoteplayback', ''); } catch (_) {}
+  }
+  let cctvPseudoFsActive = false;
+  function getNativeFullscreenEl() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+  function isCctvAnyFullscreen() {
+    return Boolean(getNativeFullscreenEl() || cctvPseudoFsActive);
+  }
+  async function exitAnyCctvFullscreen() {
+    if (cctvPseudoFsActive) {
+      cctvPseudoFsActive = false;
+      document.documentElement.classList.remove('itk-cctv-fs-active');
+      const stg = $('cctvTheaterStage');
+      if (stg) stg.classList.remove('itk-pseudo-fs');
+      document.dispatchEvent(new Event('itkfullscreenchange'));
+    }
+    const fsEl = getNativeFullscreenEl();
+    if (fsEl) {
+      if (typeof document.exitFullscreen === 'function') {
+        await document.exitFullscreen().catch(() => {});
+      } else if (typeof document.webkitExitFullscreen === 'function') {
+        try { document.webkitExitFullscreen(); } catch (_) {}
+      }
+    }
+  }
+  async function toggleCrossPlatformCctvFullscreen(targetStageEl) {
+    const stage = targetStageEl || $('cctvTheaterStage') || $('view-cameras');
+    if (!stage) return;
+    if (isCctvAnyFullscreen()) {
+      await exitAnyCctvFullscreen();
+      return;
+    }
+    const isStandalonePwa = Boolean(window.navigator && window.navigator.standalone);
+    if (!isStandalonePwa) {
+      try {
+        if (typeof stage.requestFullscreen === 'function') {
+          await stage.requestFullscreen();
+          return;
+        }
+        if (typeof stage.webkitRequestFullscreen === 'function') {
+          stage.webkitRequestFullscreen();
+          if (getNativeFullscreenEl()) return;
+        }
+      } catch (_) {
+        // Fall through to rock-solid CSS Theater Fullscreen on iPadOS / PWA!
+      }
+    }
+    cctvPseudoFsActive = true;
+    document.documentElement.classList.add('itk-cctv-fs-active');
+    const mainStage = $('cctvTheaterStage') || stage;
+    mainStage.classList.add('itk-pseudo-fs');
+    document.dispatchEvent(new Event('itkfullscreenchange'));
+  }
+  let cctvBufferMode = localStorage.getItem('ibp_cctv_buffer_mode') || (isAppleWebKitTouch ? 'smooth3s' : 'realtime');
   let cctvAspectFitMode = localStorage.getItem('ibp_cctv_aspect_fit') || 'fill'; // 'fill' (Fill Screen 100%) | 'contain' (Fit to Screen 16:9)
   let cctvFocusedTileKey = ''; // dvrId:channel promoted to Main Stream HD when clicked in multi-cam grids
   const cctvTileStreamOverride = new Map(); // tileKey -> 'hd' | 'sd' per-camera manual override
@@ -5096,13 +5534,20 @@
   }
 
   function resolveCctvRelayOrigin() {
-    if (isNativeTauriOrigin) {
-      return 'http://127.0.0.1:8790';
-    }
-    if (cctvDirectRelayOrigin) {
-      return cctvDirectRelayOrigin;
-    }
-    return '';
+    try {
+      if (isNativeTauriOrigin) return 'http://127.0.0.1:8790';
+      if (typeof window !== 'undefined' && window.location) {
+        const loc = window.location;
+        if (loc.port === '8790' || (loc.protocol === 'https:' && loc.hostname !== 'tauri.localhost')) {
+          return loc.origin;
+        }
+        if (loc.port === '8787') {
+          const h = (loc.hostname && loc.hostname !== 'tauri.localhost') ? loc.hostname : '127.0.0.1';
+          return 'http://' + h + ':8790';
+        }
+      }
+    } catch (_) {}
+    return cctvDirectRelayOrigin || '';
   }
 
   // Dedicated Off-Main-Thread Stream Demuxer Worker (isolates network stream IO & binary framing from UI thread!)
@@ -5289,9 +5734,8 @@
       botHud.style.pointerEvents = cctvHudVisible ? 'auto' : 'none';
     }
     if (ptzPad && ptzPad.style.display !== 'none') {
-      ptzPad.style.transition = 'opacity 0.32s ease';
-      ptzPad.style.opacity = cctvHudVisible ? '1' : '0';
-      ptzPad.style.pointerEvents = cctvHudVisible ? 'auto' : 'none';
+      ptzPad.style.opacity = '1';
+      ptzPad.style.pointerEvents = 'auto';
     }
     if (vp) {
       vp.style.cursor = cctvHudVisible
@@ -5310,12 +5754,15 @@
     cctvHudIdleTimer = setTimeout(() => {
       const m = $('cctvHdModal');
       if (!m || !m.classList.contains('show')) return;
+      const padOpen = Boolean($('cctvPtzPad') && $('cctvPtzPad').style.display !== 'none');
+      if (padOpen || cctvTalkTarget) return;
       setCctvHdHudVisible(false);
-    }, 2500);
+    }, isCctvTouchDevice ? 6500 : 3200);
   }
 
   function setCctvWallFsHudVisible(visible) {
-    const isFs = Boolean(document.fullscreenElement && document.fullscreenElement.id === 'cctvTheaterStage');
+    const nativeFs = getNativeFullscreenEl();
+    const isFs = Boolean((nativeFs && nativeFs.id === 'cctvTheaterStage') || cctvPseudoFsActive);
     const topCard = $('cctvTopControlCard');
     const wall = $('cctvWallGrid');
     if (!isFs) {
@@ -5345,14 +5792,16 @@
   }
 
   function wakeCctvWallFsHud() {
-    const isFs = Boolean(document.fullscreenElement && document.fullscreenElement.id === 'cctvTheaterStage');
+    const nativeFs = getNativeFullscreenEl();
+    const isFs = Boolean((nativeFs && nativeFs.id === 'cctvTheaterStage') || cctvPseudoFsActive);
     if (!isFs) return;
     setCctvWallFsHudVisible(true);
     if (cctvWallFsIdleTimer) clearTimeout(cctvWallFsIdleTimer);
     cctvWallFsIdleTimer = setTimeout(() => {
-      const stillFs = Boolean(document.fullscreenElement && document.fullscreenElement.id === 'cctvTheaterStage');
+      const curFs = getNativeFullscreenEl();
+      const stillFs = Boolean((curFs && curFs.id === 'cctvTheaterStage') || cctvPseudoFsActive);
       if (stillFs) setCctvWallFsHudVisible(false);
-    }, 2500);
+    }, isCctvTouchDevice ? 6500 : 3200);
   }
 
   // Live Camera Audio state (`0% CPU` & `0 B/s` when muted)
@@ -5621,6 +6070,75 @@
   let cctvActiveZone = 'all'; // 'all' | 'overview' | 'vip' | 'cashier' | 'entrance' | 'warehouse' | 'audio'
   let cctvQuickSearchQuery = '';
   let cctvTreeSidebarOpen = false;
+  let cctvTreeShowChannels = false;
+  let cctvFleetDrawerQuery = '';
+  let cctvHealthBarExpanded = false;
+  let cctvFilterStripCollapsed = localStorage.getItem('ibp_cctv_filters_collapsed') === '1';
+
+  // Calculates optimal Columns x Rows so each channel box is SQUARE / compact (~1:1 to 5:4) on wide laptop screens!
+  function computeSmartCctvGridLayout(tileCount) {
+    const n = Math.max(1, Number(tileCount || cctvGridPreset || 4));
+    const vpW = Math.max(360, window.innerWidth || 1366);
+    const vpH = Math.max(420, window.innerHeight || 768);
+    const isPortraitOrNarrow = vpW < 760;
+
+    if (n <= 1) return { cols: 1, rows: 1 };
+    if (isPortraitOrNarrow) {
+      const c = n <= 4 ? 2 : 3;
+      return { cols: c, rows: Math.ceil(n / c) };
+    }
+
+    if (cctvSquareTileMode) {
+      // Wide laptop viewport (~2:1 area): more columns than rows so tiles become crisp SQUARES instead of wide 2:1 strips!
+      if (n <= 2) return { cols: 2, rows: 1 };
+      if (n <= 4) return { cols: 2, rows: 2 };
+      if (n <= 6) return { cols: 3, rows: 2 };
+      if (n <= 9) return (vpH < 800 && n >= 7) ? { cols: 4, rows: Math.ceil(n / 4) } : { cols: 3, rows: 3 };
+      if (n <= 12) return { cols: 4, rows: Math.ceil(n / 4) }; // 4x3 = square-proportioned!
+      if (n <= 16) return vpH < 820 ? { cols: 5, rows: Math.ceil(n / 5) } : { cols: 4, rows: 4 }; // 5x4 on short laptops!
+      if (n <= 24) return { cols: 6, rows: Math.ceil(n / 6) }; // 6x4 = 24 crisp square tiles in only 4 rows!
+      return { cols: 8, rows: Math.ceil(n / 8) }; // 8x4 = 32 pure 1:1 square tiles on 1 screen!
+    }
+
+    if (n <= 4) return { cols: 2, rows: Math.ceil(n / 2) };
+    if (n <= 9) return { cols: 3, rows: Math.ceil(n / 3) };
+    if (n <= 12) return { cols: 4, rows: Math.ceil(n / 4) };
+    if (n <= 16) return { cols: 4, rows: Math.ceil(n / 4) };
+    if (n <= 25) return { cols: 5, rows: Math.ceil(n / 5) };
+    return { cols: 6, rows: Math.ceil(n / 6) };
+  }
+
+  function applyCctvWallGeometry(wallEl) {
+    const wall = wallEl || $('cctvWallGrid');
+    if (!wall) return;
+    const tileCount = cctvRenderedPageTiles.length || wall.querySelectorAll('.cctv-tile').length || cctvGridPreset;
+    const dims = computeSmartCctvGridLayout(tileCount);
+    cctvGridCols = dims.cols;
+    const rowsCount = Math.max(1, dims.rows);
+    const isFs = isCctvAnyFullscreen();
+    const vpH = Math.max(420, window.innerHeight || 768);
+    const headerReservePx = isFs ? 46 : (cctvFilterStripCollapsed ? 92 : 134);
+    const availH = Math.max(280, vpH - headerReservePx);
+    const estRowH = (availH - (rowsCount * 5)) / rowsCount;
+
+    wall.setAttribute('data-grid-cols', String(dims.cols));
+    wall.style.gridTemplateColumns = 'repeat(' + dims.cols + ', minmax(0, 1fr))';
+    wall.classList.remove('cctv-natural-16x9');
+
+    const needScroll = estRowH < 92;
+    wall.classList.toggle('cctv-scroll-square', needScroll);
+    if (needScroll) {
+      wall.style.gridTemplateRows = 'none';
+      wall.style.gridAutoRows = 'auto';
+      wall.style.overflowY = 'auto';
+    } else {
+      wall.style.gridTemplateRows = 'repeat(' + rowsCount + ', minmax(0, 1fr))';
+      wall.style.gridAutoRows = '';
+      wall.style.overflowY = 'hidden';
+    }
+    wall.style.height = isFs ? 'calc(100dvh - 46px)' : ('calc(100dvh - ' + headerReservePx + 'px)');
+    wall.style.minHeight = isFs ? 'calc(100dvh - 46px)' : '320px';
+  }
   const cctvTreeExpandedBranches = new Set();
 
   function dvrHasAnyZoneNamedChannel(dvr, regex) {
@@ -5671,7 +6189,7 @@
   function getVisibleCctvTiles() {
     const enabledDvrs = cctvDvrs.filter((d) => d.enabled !== false);
     if (!enabledDvrs.length) return { allTiles: [], pageTiles: [], totalPages: 1 };
-    const perPage = cctvGridCols * cctvGridCols;
+    const perPage = Math.max(1, Number(cctvGridPreset || 4));
 
     const filterTileByZoneAndSearch = (t) => {
       const customTitle = (t.dvr && t.dvr.channel_names && t.dvr.channel_names[String(t.channel)]) || '';
@@ -5820,16 +6338,27 @@
 
     const sidebar = $('cctvVmsTreeSidebar');
     const toggleBtn = $('cctvTreeToggleBtn');
-    const isFs = Boolean(document.fullscreenElement);
+    const isFs = isCctvAnyFullscreen();
     if (sidebar) {
       sidebar.style.display = (!isFs && cctvTreeSidebarOpen && enabledDvrs.length > 0) ? 'flex' : 'none';
     }
     if (toggleBtn) {
-      toggleBtn.style.background = cctvTreeSidebarOpen
-        ? 'linear-gradient(135deg,#0284c7,#2563eb)'
-        : 'linear-gradient(135deg,#0f172a,#1e293b)';
-      toggleBtn.style.color = cctvTreeSidebarOpen ? '#ffffff' : '#38bdf8';
-      toggleBtn.textContent = '🏢 الفروع والكاميرات (' + enabledDvrs.length + ') ' + (cctvTreeSidebarOpen ? '▴' : '▾');
+      const selDvrObj = enabledDvrs.find((x) => x.id === cctvSelectedBranch);
+      let activeLabel = '🏢 كل الفروع (' + enabledDvrs.length + ' جهاز · ' + totalActiveChannels + ' كاميرا)';
+      if (cctvSelectedBranch === 'vip') {
+        activeLabel = '⭐ شاشة المفضلة VIP';
+      } else if (selDvrObj) {
+        const idxD = enabledDvrs.indexOf(selDvrObj) + 1;
+        let selAct = 0;
+        const cMax = Math.max(1, Number(selDvrObj.channels_count || 8));
+        for (let c = 1; c <= cMax; c++) { if (!isChannelSkipped(selDvrObj, c)) selAct++; }
+        activeLabel = '🏢 [' + idxD + '/' + enabledDvrs.length + '] ' + selDvrObj.name + ' (' + selAct + ' كاميرا)';
+      }
+      toggleBtn.textContent = activeLabel + ' ' + (cctvTreeSidebarOpen ? '▴' : '▾');
+    }
+    const expBtn = $('cctvTreeExpandAllBtn');
+    if (expBtn) {
+      expBtn.textContent = cctvTreeShowChannels ? '📁 طي القنوات (عرض مضغوط لـ 30+ جهاز)' : '📂 إظهار القنوات الفردية';
     }
 
     const listEl = $('cctvVmsTreeList');
@@ -5839,16 +6368,18 @@
       return;
     }
 
-    const q = String(cctvQuickSearchQuery || '').trim().toLowerCase();
+    const q = String(cctvFleetDrawerQuery || cctvQuickSearchQuery || '').trim().toLowerCase();
+    const showChGrid = Boolean(cctvTreeShowChannels || q);
     const htmlParts = [];
 
-    enabledDvrs.forEach((d) => {
+    enabledDvrs.forEach((d, dIdx) => {
       const totalCh = Math.max(1, Number(d.channels_count || 8));
       let activeChCount = 0;
       const camCells = [];
       for (let ch = 1; ch <= totalCh; ch++) {
         const skipped = isChannelSkipped(d, ch);
         if (!skipped) activeChCount++;
+        if (!showChGrid && !cctvTreeExpandedBranches.has(d.id)) continue;
         const customTitle = (d.channel_names && d.channel_names[String(ch)]) || '';
         const lbl = customTitle ? ('ك' + ch + ' · ' + customTitle) : ('كاميرا ' + ch);
         if (q && !matchesCctvQuickSearch(d, ch, customTitle, lbl, q)) continue;
@@ -5862,39 +6393,41 @@
         const shortSub = customTitle ? esc(customTitle) : (skipped ? 'فارغ' : ('ك ' + ch));
         camCells.push(
           '<div data-tree-cam-open="' + esc(d.id) + ':' + ch + '" ' +
-          'style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:5px 3px;border-radius:8px;background:' + cellBg + ';border:' + cellBdr + ';cursor:pointer;user-select:none;transition:all 0.14s ease;' + (skipped ? 'opacity:0.48;' : '') + '" ' +
-          'title="' + esc(d.name + ' · ' + lbl + (skipped ? ' (بلا إشارة حالياً)' : ' — اضغط للتكبير المباشر HD')) + '">' +
-          '<div style="display:flex;align-items:center;gap:3px;font-size:11.5px;font-weight:800;color:#f8fafc;line-height:1.1;">' +
-          '<span style="width:6px;height:6px;border-radius:50%;background:' + dotClr + ';box-shadow:' + (skipped ? 'none' : '0 0 6px #10b981') + ';flex-shrink:0;"></span>' +
+          'style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 3px;border-radius:7px;background:' + cellBg + ';border:' + cellBdr + ';cursor:pointer;user-select:none;' + (skipped ? 'opacity:0.48;' : '') + '" ' +
+          'title="' + esc(d.name + ' · ' + lbl) + '">' +
+          '<div style="display:flex;align-items:center;gap:3px;font-size:11px;font-weight:800;color:#f8fafc;line-height:1.1;">' +
+          '<span style="width:6px;height:6px;border-radius:50%;background:' + dotClr + ';flex-shrink:0;"></span>' +
           '<span>' + ch + '</span>' +
           (hasMic ? '<span style="font-size:9px;">🎙️</span>' : '') +
           '</div>' +
-          '<span style="font-size:9.5px;color:' + (customTitle ? '#38bdf8' : '#94a3b8') + ';max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px;line-height:1.1;">' + shortSub + '</span>' +
-          '<button type="button" data-tree-cam-fav="' + esc(d.id) + ':' + ch + '" style="position:absolute;top:1px;left:2px;background:none;border:none;padding:0;font-size:9.5px;line-height:1;cursor:pointer;color:' + (fav ? '#fbbf24' : 'rgba(148,163,184,0.45)') + ';" title="إضافة/إزالة من المفضلة">' + (fav ? '★' : '☆') + '</button>' +
+          '<span style="font-size:9px;color:' + (customTitle ? '#38bdf8' : '#94a3b8') + ';max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px;line-height:1.1;">' + shortSub + '</span>' +
+          '<button type="button" data-tree-cam-fav="' + esc(d.id) + ':' + ch + '" style="position:absolute;top:1px;left:2px;background:none;border:none;padding:0;font-size:9px;line-height:1;cursor:pointer;color:' + (fav ? '#fbbf24' : 'rgba(148,163,184,0.45)') + ';">' + (fav ? '★' : '☆') + '</button>' +
           '</div>'
         );
       }
 
-      if (q && camCells.length === 0) return;
+      if (q && String(d.name || '').toLowerCase().indexOf(q) === -1 && camCells.length === 0) return;
       const isSelectedBranch = cctvSelectedBranch === d.id;
-      const bdr = isSelectedBranch ? '1.5px solid #38bdf8' : '1px solid rgba(148,163,184,0.22)';
-      const bg = isSelectedBranch ? 'rgba(14,165,233,0.12)' : 'rgba(15,23,42,0.82)';
+      const isBranchExpanded = showChGrid || cctvTreeExpandedBranches.has(d.id);
+      const bdr = isSelectedBranch ? '1.5px solid #34d399' : '1px solid rgba(148,163,184,0.22)';
+      const bg = isSelectedBranch ? 'rgba(16,185,129,0.15)' : 'rgba(15,23,42,0.86)';
 
       htmlParts.push(
-        '<div style="display:flex;flex-direction:column;border-radius:11px;border:' + bdr + ';background:' + bg + ';padding:9px;gap:8px;box-shadow:0 6px 18px rgba(0,0,0,0.28);">' +
-        '<div data-tree-watch="' + esc(d.id) + '" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:8px;background:rgba(2,6,23,0.55);cursor:pointer;" title="اضغط لعرض كاميرات فرع ' + esc(d.name) + '">' +
-        '<div style="display:flex;align-items:center;gap:6px;min-width:0;">' +
-        '<span style="width:8px;height:8px;border-radius:50%;background:' + (activeChCount > 0 ? '#10b981' : '#64748b') + ';box-shadow:' + (activeChCount > 0 ? '0 0 8px #10b981' : 'none') + ';flex-shrink:0;"></span>' +
-        '<strong style="font-size:13px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(d.name) + '</strong>' +
+        '<div style="display:flex;flex-direction:column;border-radius:10px;border:' + bdr + ';background:' + bg + ';padding:7px 9px;gap:6px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;">' +
+        '<div data-tree-watch="' + esc(d.id) + '" style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;cursor:pointer;padding:3px 4px;border-radius:6px;" title="اضغط لفتح كاميرات ' + esc(d.name) + '">' +
+        '<span style="width:8px;height:8px;border-radius:50%;background:' + (activeChCount > 0 ? '#10b981' : '#ef4444') + ';box-shadow:' + (activeChCount > 0 ? '0 0 7px #10b981' : 'none') + ';flex-shrink:0;"></span>' +
+        '<span style="font-size:10.5px;color:#94a3b8;font-weight:700;flex-shrink:0;">#' + (dIdx + 1) + '</span>' +
+        '<strong style="font-size:12.5px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(d.name) + '</strong>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">' +
         '<span class="badge ' + (activeChCount > 0 ? 'green' : 'gray') + '" style="font-size:10px;padding:1px 6px;">' + activeChCount + '/' + totalCh + '</span>' +
-        '<span style="padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:800;background:' + (isSelectedBranch ? '#0284c7' : 'rgba(56,189,248,0.16)') + ';color:' + (isSelectedBranch ? '#ffffff' : '#38bdf8') + ';">' + (isSelectedBranch ? '✓ معروض' : 'عرض') + '</span>' +
+        '<button type="button" data-tree-branch="' + esc(d.id) + '" style="padding:2px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.25);background:rgba(2,6,23,0.6);color:#cbd5e1;font-size:10px;cursor:pointer;" title="إظهار/إخفاء قنوات هذا الجهاز">' + (isBranchExpanded ? '▴' : '▾') + '</button>' +
         '</div>' +
         '</div>' +
-        '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;">' +
-        camCells.join('') +
-        '</div>' +
+        (isBranchExpanded && camCells.length > 0
+          ? ('<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.12);">' + camCells.join('') + '</div>')
+          : '') +
         '</div>'
       );
     });
@@ -6014,6 +6547,7 @@
     destroyAllActiveTilePlayers();
     destroyHdActivePlayer();
     stopCctvAutoTour();
+    stopCctvTalk(true);
     stopCctvAudio(true);
     closeCctvHdModal();
     callCctvApi('cctvAction', 'cctv_action', { action: 'stop_wall_streams', payload: {} }).catch(() => { });
@@ -6164,13 +6698,261 @@
     cctvAudioNextTime += audioBuf.duration;
   }
 
+  // ----- Two-Way Audio Talkback State (Browser Mic -> 8kHz G.711A -> Dahua Speaker) -----
+  let cctvTalkTarget = null; // { dvrId, channel, label }
+  let cctvTalkEpoch = 0;
+  let cctvTalkStream = null;
+  let cctvTalkCtx = null;
+  let cctvTalkProc = null;
+  let cctvTalkSendBusy = false;
+  let cctvTalkPendingBytes = [];
+
+  function isTalkActiveFor(dvrId, channel) {
+    return Boolean(cctvTalkTarget && cctvTalkTarget.dvrId === dvrId && Number(cctvTalkTarget.channel) === Number(channel));
+  }
+
+  function encodeFloat32ToAlaw8k(float32Arr, inSampleRate) {
+    const sr = Math.max(8000, Number(inSampleRate || 48000) || 48000);
+    const ratio = sr / 8000;
+    const outLen = Math.floor(float32Arr.length / ratio);
+    if (outLen <= 0) return null;
+    const out = new Uint8Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(float32Arr.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += float32Arr[j];
+      let sample = (sum / (end - start)) * 1.65; // Clear voice projection boost
+      if (sample > 1) sample = 1;
+      else if (sample < -1) sample = -1;
+      let pcm = Math.round(sample * 32767);
+      let mask = 0xd5;
+      if (pcm < 0) {
+        pcm = -pcm - 1;
+        mask = 0x55;
+      }
+      if (pcm > 32635) pcm = 32635;
+      let aval;
+      if (pcm >= 256) {
+        let exp = 7;
+        for (let expMask = 0x4000; (pcm & expMask) === 0 && exp > 0; exp--, expMask >>= 1) { /* segment */ }
+        aval = (exp << 4) | ((pcm >> (exp + 3)) & 0x0f);
+      } else {
+        aval = pcm >> 4;
+      }
+      out[i] = (aval ^ mask) & 0xff;
+    }
+    return out;
+  }
+
+  function uint8ToBase64Fast(u8) {
+    let bin = '';
+    const step = 4096;
+    for (let i = 0; i < u8.length; i += step) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + step)));
+    }
+    return btoa(bin);
+  }
+
+  function stopCctvTalk(notifyBackend) {
+    const prev = cctvTalkTarget;
+    cctvTalkEpoch += 1;
+    cctvTalkTarget = null;
+    cctvTalkPendingBytes = [];
+    cctvTalkSendBusy = false;
+    if (cctvTalkProc) {
+      try { cctvTalkProc.onaudioprocess = null; cctvTalkProc.disconnect(); } catch (_) { }
+      cctvTalkProc = null;
+    }
+    if (cctvTalkStream) {
+      try { cctvTalkStream.getTracks().forEach((tr) => tr.stop()); } catch (_) { }
+      cctvTalkStream = null;
+    }
+    if (cctvTalkCtx && cctvTalkCtx.state !== 'closed') {
+      try { cctvTalkCtx.close(); } catch (_) { }
+    }
+    cctvTalkCtx = null;
+    syncCctvAudioButtonsUi();
+    if (notifyBackend && prev) {
+      callCctvApi('cctvAction', 'cctv_action', {
+        action: 'talk_stop',
+        payload: { dvr_id: prev.dvrId },
+      }).catch(() => { });
+    }
+  }
+
+  async function toggleCctvTalk(dvr, channel, label) {
+    if (!dvr) return;
+    if (String(currentAdminRole || '').toLowerCase() === 'viewer') {
+      toast('صلاحية المشاهد فقط لا تسمح بالتحدث عبر الكاميرات', 'error');
+      return;
+    }
+    const ch = Number(channel || 1) || 1;
+    if (isTalkActiveFor(dvr.id, ch)) {
+      stopCctvTalk(true);
+      toast('🔇 تم إيقاف التحدث عبر الكاميرا');
+      return;
+    }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      toast('🔒 لتشغيل المايكروفون في المتصفح: افتح اللوحة عبر الرابط الآمن (HTTPS) أو localhost أو من تطبيق الهاتف', 'error');
+      return;
+    }
+
+    stopCctvTalk(true);
+    // Mute incoming speaker audio while talking (half-duplex echo elimination)
+    if (cctvAudioTarget) {
+      stopCctvAudio(true);
+    }
+
+    // Unlock WebAudio Context synchronously inside iPadOS Safari user-gesture BEFORE any await!
+    let preUnlockedTalkCtx = null;
+    try {
+      const AudioCtxPre = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtxPre) {
+        preUnlockedTalkCtx = new AudioCtxPre();
+        if (preUnlockedTalkCtx.state === 'suspended') {
+          preUnlockedTalkCtx.resume().catch(() => {});
+        }
+      }
+    } catch (_) {}
+
+    let micStream;
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+    } catch (err) {
+      if (preUnlockedTalkCtx && preUnlockedTalkCtx.state !== 'closed') { try { preUnlockedTalkCtx.close(); } catch (_) {} }
+      toast('تعذر الوصول للمايكروفون — يرجى السماح بصلاحية المايكروفون في المتصفح: ' + ((err && err.message) || err), 'error');
+      return;
+    }
+
+    const myEpoch = ++cctvTalkEpoch;
+    const talkLbl = label || (dvr.name + ' · كاميرا ' + ch);
+    cctvTalkTarget = { dvrId: dvr.id, channel: ch, label: talkLbl };
+    cctvTalkStream = micStream;
+    syncCctvAudioButtonsUi();
+
+    try {
+      const startRes = await callCctvApi('cctvAction', 'cctv_action', {
+        action: 'talk_start',
+        payload: { dvr_id: dvr.id, channel: ch },
+      });
+      if (myEpoch !== cctvTalkEpoch) return;
+      if (!startRes || !startRes.ok) {
+        stopCctvTalk(false);
+        toast((startRes && startRes.error) || 'هذه الكاميرا لا تدعم التحدث الصوتي حالياً', 'error');
+        return;
+      }
+    } catch (e) {
+      stopCctvTalk(false);
+      toast('تعذر بدء التحدث مع الكاميرا: ' + (e.message || e), 'error');
+      return;
+    }
+
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = (preUnlockedTalkCtx && preUnlockedTalkCtx.state !== 'closed') ? preUnlockedTalkCtx : new AudioCtx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => { });
+      const src = ctx.createMediaStreamSource(micStream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const zeroGain = ctx.createGain();
+      zeroGain.gain.value = 0;
+      src.connect(proc);
+      proc.connect(zeroGain);
+      zeroGain.connect(ctx.destination);
+      cctvTalkCtx = ctx;
+      cctvTalkProc = proc;
+
+      const flushTalkQueue = async () => {
+        if (cctvTalkSendBusy || myEpoch !== cctvTalkEpoch || !cctvTalkTarget || !cctvTalkPendingBytes.length) return;
+        cctvTalkSendBusy = true;
+        while (myEpoch === cctvTalkEpoch && cctvTalkTarget && cctvTalkPendingBytes.length > 0) {
+          let total = 0;
+          for (let i = 0; i < cctvTalkPendingBytes.length; i++) total += cctvTalkPendingBytes[i].length;
+          const merged = new Uint8Array(total);
+          let off = 0;
+          while (cctvTalkPendingBytes.length > 0) {
+            const p = cctvTalkPendingBytes.shift();
+            merged.set(p, off);
+            off += p.length;
+          }
+          const b64 = uint8ToBase64Fast(merged);
+          const r = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'talk_chunk',
+            payload: { dvr_id: dvr.id, channel: ch, data_b64: b64, format: 'g711a' },
+          }).catch((err) => ({ ok: false, error: err.message }));
+          if (!r || !r.ok) {
+            if (myEpoch === cctvTalkEpoch) {
+              stopCctvTalk(false);
+              toast((r && r.error) || 'انقطع اتصال التحدث مع الكاميرا', 'error');
+            }
+            break;
+          }
+        }
+        cctvTalkSendBusy = false;
+      };
+
+      proc.onaudioprocess = (ev) => {
+        if (myEpoch !== cctvTalkEpoch || !cctvTalkTarget) return;
+        const camOpen = ($('view-cameras') && $('view-cameras').classList.contains('active')) ||
+          ($('cctvHdModal') && $('cctvHdModal').classList.contains('show'));
+        if (!camOpen) {
+          stopCctvTalk(true);
+          return;
+        }
+        const input = ev.inputBuffer.getChannelData(0);
+        const alaw = encodeFloat32ToAlaw8k(input, ctx.sampleRate);
+        if (alaw && alaw.length > 0) {
+          cctvTalkPendingBytes.push(alaw);
+          if (cctvTalkPendingBytes.length > 10) {
+            cctvTalkPendingBytes.splice(0, cctvTalkPendingBytes.length - 6);
+          }
+          flushTalkQueue();
+        }
+      };
+
+      toast('🎙️ المايك مفتوح الآن — تحدث مباشرةً مع الموظفين في: ' + talkLbl);
+    } catch (e) {
+      stopCctvTalk(true);
+      toast('تعذر تشغيل معالج المايكروفون: ' + (e.message || e), 'error');
+    }
+  }
+
   function syncCctvAudioButtonsUi() {
     const topBar = $('cctvActiveAudioBar');
     const topLbl = $('cctvActiveAudioLabel');
+    const muteTop = $('cctvMuteTopBtn');
     if (topBar) {
-      topBar.style.display = cctvAudioTarget ? 'inline-flex' : 'none';
-      if (topLbl && cctvAudioTarget) {
-        topLbl.textContent = '🎙️ ' + (cctvAudioTarget.label || ('كاميرا ' + cctvAudioTarget.channel));
+      const hasAnyVoice = Boolean(cctvTalkTarget || cctvAudioTarget);
+      topBar.style.display = hasAnyVoice ? 'inline-flex' : 'none';
+      if (cctvTalkTarget) {
+        topBar.style.background = 'rgba(239,68,68,0.18)';
+        topBar.style.borderColor = 'rgba(248,113,113,0.55)';
+        if (topLbl) {
+          topLbl.style.color = '#fca5a5';
+          topLbl.textContent = '🎙️ تتحدث الآن: ' + (cctvTalkTarget.label || ('كاميرا ' + cctvTalkTarget.channel));
+        }
+        if (muteTop) {
+          muteTop.textContent = '⏹ إيقاف التحدث';
+          muteTop.className = 'btn btn-sm cctv-talk-live';
+        }
+      } else if (cctvAudioTarget) {
+        topBar.style.background = 'rgba(16,185,129,0.16)';
+        topBar.style.borderColor = 'rgba(16,185,129,0.45)';
+        if (topLbl) {
+          topLbl.style.color = '#34d399';
+          topLbl.textContent = '🔊 سماع: ' + (cctvAudioTarget.label || ('كاميرا ' + cctvAudioTarget.channel));
+        }
+        if (muteTop) {
+          muteTop.textContent = '🔊 كتم';
+          muteTop.className = 'btn btn-success btn-sm';
+        }
       }
     }
 
@@ -6225,6 +7007,44 @@
         if (hdVol) hdVol.style.display = 'none';
       }
     }
+
+    const hdTalkBtn = $('cctvHdTalkBtn');
+    if (hdTalkBtn && cctvHdTarget && cctvHdTarget.item) {
+      const it = cctvHdTarget.item;
+      if (String(currentAdminRole || '').toLowerCase() === 'viewer') {
+        hdTalkBtn.style.display = 'none';
+      } else {
+        hdTalkBtn.style.display = '';
+        const talking = isTalkActiveFor(it.dvrId, it.channel);
+        if (talking) {
+          hdTalkBtn.className = 'btn btn-sm cctv-talk-live';
+          hdTalkBtn.textContent = '🎙️ جاري التحدث ● إيقاف';
+        } else {
+          hdTalkBtn.className = 'btn btn-ghost btn-sm';
+          hdTalkBtn.style.background = 'rgba(15,23,42,0.86)';
+          hdTalkBtn.style.color = '#fbbf24';
+          hdTalkBtn.style.borderColor = 'rgba(251,191,36,0.5)';
+          hdTalkBtn.textContent = '🎙️ تحدث مع الفرع';
+        }
+      }
+    }
+
+    document.querySelectorAll('[data-cctv-talk]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-cctv-talk') || 0);
+      const t = pageTiles[idx];
+      if (!t) return;
+      const talking = isTalkActiveFor(t.dvrId, t.channel);
+      if (talking) {
+        btn.className = 'btn btn-sm cctv-talk-live';
+        btn.textContent = '🎙️ حي';
+      } else {
+        btn.className = 'btn btn-ghost btn-sm';
+        btn.style.background = 'rgba(15,23,42,0.84)';
+        btn.style.color = '#fbbf24';
+        btn.style.borderColor = 'rgba(251,191,36,0.42)';
+        btn.textContent = '🎙️';
+      }
+    });
   }
 
   function stopCctvAudio(notifyBackend) {
@@ -6343,6 +7163,20 @@
       bar.style.display = 'none';
       return;
     }
+    const okHddCnt = cctvDvrs.filter((d) => d.health && d.health.hdd_status === 'ok').length;
+    const errHddCnt = cctvDvrs.filter((d) => d.health && (d.health.hdd_status === 'error' || d.health.hdd_status === 'missing')).length;
+    const hBtn = $('cctvCheckHealthBtn');
+    if (hBtn && !hBtn.disabled) {
+      if (errHddCnt > 0) {
+        hBtn.innerHTML = '🛡️ الهاردات 🚨 ' + errHddCnt;
+        hBtn.style.borderColor = 'rgba(239,68,68,0.65)';
+      } else if (okHddCnt > 0) {
+        hBtn.innerHTML = '🛡️ الهاردات 🟢 ' + okHddCnt + '/' + cctvDvrs.length;
+        hBtn.style.borderColor = 'rgba(16,185,129,0.45)';
+      } else {
+        hBtn.innerHTML = '🛡️ الهاردات';
+      }
+    }
     const badges = cctvDvrs.map((d) => {
       const h = d.health || {};
       if (!h.checked_at) {
@@ -6390,8 +7224,9 @@
       }
     }
 
+    badges.push('<button type="button" class="badge gray" data-cctv-hide-hbar="1" style="cursor:pointer;margin-right:auto;" title="إخفاء شريط الهاردات لتوسيع الكاميرات">✕ إخفاء</button>');
     bar.innerHTML = badges.join('');
-    bar.style.display = 'flex';
+    bar.style.display = (cctvHealthBarExpanded || errHddCnt > 0) ? 'flex' : 'none';
   }
 
   function renderCctvBranchPillsBar() {
@@ -6659,12 +7494,16 @@
             try { videoEl.currentTime = Math.max(lastRangeStart, bufEnd - 0.45); } catch (_) { }
           }
 
-          // Detect frozen playhead when data exists ahead in buffer (e.g. analog Main Stream B-frame/underrun)
+          const steadyTargetLag = cctvBufferMode === 'smooth3s' ? 2.6 : 1.25;
+          const gentleCatchupThreshold = cctvBufferMode === 'smooth3s' ? 4.8 : 3.4;
+          const hardJumpThreshold = cctvBufferMode === 'smooth3s' ? 11.5 : 9.5;
+
+          // Detect frozen playhead when data exists ahead in buffer — leave full steadyTargetLag cushion so it NEVER re-starves!
           const curT = Number(videoEl.currentTime || 0);
           if (Math.abs(curT - lastVideoPos) < 0.02) {
             stallCount += 1;
-            if (stallCount >= 2 && bufEnd - curT > 0.35) {
-              try { videoEl.currentTime = Math.max(lastRangeStart, bufEnd - 0.35); } catch (_) { }
+            if (stallCount >= 2 && bufEnd - curT > steadyTargetLag + 0.55) {
+              try { videoEl.currentTime = Math.max(lastRangeStart, bufEnd - steadyTargetLag); } catch (_) { }
               try { videoEl.play().catch(() => { }); } catch (_) { }
               stallCount = 0;
             }
@@ -6674,9 +7513,6 @@
           }
 
           const lagSec = Math.max(0, bufEnd - videoEl.currentTime);
-          const hardJumpThreshold = 9.0;
-          const gentleCatchupThreshold = cctvBufferMode === 'smooth3s' ? 4.0 : 2.8;
-          const steadyTargetLag = cctvBufferMode === 'smooth3s' ? 2.4 : 1.1;
           if (lagSec > hardJumpThreshold) {
             try { videoEl.currentTime = Math.max(0, bufEnd - steadyTargetLag); } catch (_) { }
             try { if (videoEl.playbackRate !== 1.0) videoEl.playbackRate = 1.0; } catch (_) { }
@@ -6765,10 +7601,10 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      // Wait briefly for local host ICE candidate
+      // Wait briefly for local host ICE candidate (gathering with iceServers:[] takes <15ms)
       await new Promise((r) => {
         if (!pc || pc.iceGatheringState === 'complete') return r();
-        const tm = setTimeout(r, 450);
+        const tm = setTimeout(r, 85);
         pc.onicegatheringstatechange = () => {
           if (pc && pc.iceGatheringState === 'complete') {
             clearTimeout(tm);
@@ -6790,11 +7626,11 @@
       await pc.setRemoteDescription({ type: 'answer', sdp: res.answer_sdp });
       await trackReadyPromise;
 
-      // Verify actual UDP RTP packets arrive within 2.0s (confirms UDP 8794 is reachable across LAN/VPN!)
+      // Verify actual UDP RTP packets arrive within 1.65s (confirms UDP 8794 is reachable across LAN/Tailscale/Direct!)
       await new Promise((resolve, reject) => {
         if (!videoEl) return reject(new Error('no video element'));
         if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) return resolve();
-        const tm = setTimeout(() => reject(new Error('WebRTC UDP unreachable')), 2100);
+        const tm = setTimeout(() => reject(new Error('WebRTC UDP unreachable')), 1650);
         const onLoaded = () => {
           clearTimeout(tm);
           videoEl.removeEventListener('loadeddata', onLoaded);
@@ -6808,9 +7644,15 @@
       markVideoPlaying('WebRTC UDP', hd ? 'HD Live' : 'SD Live');
     };
 
-    // 2. Direct Zero-Transcode fMP4 over MSE (Supports both H.264 AND H.265/HEVC at 0% Server CPU!)
+    // 2. Direct Zero-Transcode fMP4 over MSE / iPadOS ManagedMediaSource
     const tryFmp4MseStream = async (remuxMode = 'copy') => {
-      if (typeof MediaSource === 'undefined') throw new Error('MSE unsupported');
+      const MseCtor = getCctvMediaSourceCtor();
+      if (!MseCtor) {
+        if (videoEl && videoEl.canPlayType && videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+          return tryHlsFallback();
+        }
+        throw new Error('MSE unsupported');
+      }
       cleanupMediaResources();
       abortCtrl = new AbortController();
 
@@ -6859,7 +7701,7 @@
       // so automatically switch H.265 / hev1 streams to on-demand H.264 ultrafast zero-latency mode!
       if (
         remuxMode === 'copy' &&
-        (!MediaSource.isTypeSupported(detectedMime) ||
+        (!isCctvMseMimeSupported(detectedMime) ||
           detectedMime.includes('hev1') ||
           detectedMime.includes('hvc1') ||
           detectedCodec.includes('H.265') ||
@@ -6869,8 +7711,9 @@
         return tryFmp4MseStream('h264');
       }
 
-      mediaSource = new MediaSource();
+      mediaSource = new MseCtor();
       msUrl = URL.createObjectURL(mediaSource);
+      prepareVideoForMse(videoEl);
       videoEl.src = msUrl;
 
       await new Promise((resolve, reject) => {
@@ -6938,7 +7781,7 @@
             }
           }
         } catch (_) { }
-        if (bufSpan >= 0.22 || videoEl.readyState >= 3 || Date.now() - sessionStartAt > 1250) {
+        if (bufSpan >= 0.02 || videoEl.readyState >= 2 || Date.now() - sessionStartAt > 650) {
           startedPlayback = true;
           videoEl.play().catch(() => { });
           markVideoPlaying(
@@ -7034,12 +7877,14 @@
       try {
         // Use WebRTC UDP only for Sub-Stream (`!hd`): Analog/Hybrid DVR Main Stream HD (`subtype=0`)
         // frequently uses H.265/HEVC (October/Maadi/Helwan/Talaat) or 4.5s GOPs where Direct fMP4/MSE locks 2x faster without cold-start timeout!
+        const curHost = (window.location && window.location.hostname) || '';
+        const isCloudflareProxyHost = /trycloudflare\.com$|elkhawaga\.uk$/i.test(curHost);
+        const webRtcCooldownExpired = cctvWebRtcAvailableState === 'blocked' && (Date.now() - cctvWebRtcCheckedAt > 180000);
+        if (webRtcCooldownExpired) cctvWebRtcAvailableState = 'unknown';
         const canTryWebRtc =
-          !hd &&
-          cctvWebRtcAvailableState === 'ok' &&
-          typeof RTCPeerConnection !== 'undefined' &&
-          window.location &&
-          window.location.protocol === 'http:';
+          (cctvEngineMode === 'webrtc' || (!hd && !isCloudflareProxyHost)) &&
+          cctvWebRtcAvailableState !== 'blocked' &&
+          typeof RTCPeerConnection !== 'undefined';
         if (canTryWebRtc) {
           try {
             await tryWebRtcWhep();
@@ -7053,8 +7898,16 @@
             if (cancelled) return;
           }
         }
-        await tryFmp4MseStream('h264');
-        return;
+        try {
+          await tryFmp4MseStream('h264');
+          return;
+        } catch (mseErr) {
+          if (!cancelled && videoEl && videoEl.canPlayType && videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+            await tryHlsFallback();
+            return;
+          }
+          throw mseErr;
+        }
       } catch (err) {
         if (!cancelled) {
           scheduleReconnect((err && err.message) || 'تعذر الاتصال بالكاميرا');
@@ -7198,14 +8051,33 @@
     };
 
     const initSlotMediaSource = (st, meta) => {
-      if (cancelled || st.failed || !st.videoEl || typeof MediaSource === 'undefined') return;
+      const MseCtor = getCctvMediaSourceCtor();
+      if (cancelled || st.failed || !st.videoEl) return;
+      if (!MseCtor) {
+        st.failed = true;
+        st.pendingChunks.length = 0;
+        st.fallbackPlayer = startNextGenVideoStreamSession({
+          dvrId: st.dvrId,
+          channel: st.channel,
+          hd: st.hd,
+          staggerMs: st.idx * 80,
+          videoEl: st.videoEl,
+          imgFallbackEl: st.imgFallbackEl,
+          statusOverlayEl: st.statusOverlayEl,
+          statusDotEl: st.statusDotEl,
+          fpsBadgeEl: st.fpsBadgeEl,
+          timeBadgeEl: st.timeBadgeEl,
+          codecBadgeEl: null,
+        });
+        return;
+      }
       st.codec = (meta && meta.codec) || 'H.264';
       st.mime = (meta && meta.mime) || 'video/mp4; codecs="avc1.640020"';
       st.ttffMs = Number((meta && meta.ttffMs) || 160);
 
       // If browser lacks native hardware decoder for this codec (e.g. HEVC without GPU extension),
       // spin up dedicated H.264 compatibility stream for this single slot
-      if (!MediaSource.isTypeSupported(st.mime)) {
+      if (!isCctvMseMimeSupported(st.mime)) {
         st.failed = true;
         st.pendingChunks.length = 0;
         st.fallbackPlayer = startNextGenVideoStreamSession({
@@ -7224,9 +8096,10 @@
         return;
       }
 
-      const ms = new MediaSource();
+      const ms = new MseCtor();
       st.mediaSource = ms;
       st.msUrl = URL.createObjectURL(ms);
+      prepareVideoForMse(st.videoEl);
       st.videoEl.src = st.msUrl;
 
       ms.addEventListener('sourceopen', () => {
@@ -7253,8 +8126,9 @@
                 const idxB = st.videoEl.buffered.length - 1;
                 const bStart = st.videoEl.buffered.start(idxB);
                 const bEnd = st.videoEl.buffered.end(idxB);
-                if (bEnd - bStart > 0.9) {
-                  st.videoEl.currentTime = Math.max(bStart, bEnd - 0.45);
+                const initCushion = cctvBufferMode === 'smooth3s' ? 1.6 : 0.85;
+                if (bEnd - bStart > initCushion + 0.35) {
+                  st.videoEl.currentTime = Math.max(bStart, bEnd - initCushion);
                 } else if (st.videoEl.currentTime < bStart) {
                   st.videoEl.currentTime = bStart;
                 }
@@ -7273,7 +8147,7 @@
                   bufSpan = st.videoEl.buffered.end(idxB) - st.videoEl.buffered.start(idxB);
                 }
               } catch (_) { }
-              if (bufSpan >= 0.25 || Date.now() - stOpenedAt > 1600) {
+              if (bufSpan >= 0.02 || st.videoEl.readyState >= 2 || Date.now() - stOpenedAt > 650) {
                 markSlotPlaying();
               }
             }
@@ -7297,6 +8171,10 @@
           pumpSlot(st);
         } catch (_) {
           st.failed = true;
+          st.pendingChunks.length = 0;
+          if (st.tileInfo && boundEpoch === cctvStreamEpoch) {
+            st.fallbackPlayer = startWallBinaryStreamSession([st.tileInfo], shouldUseHdFn, boundEpoch);
+          }
         }
       }, { once: true });
     };
@@ -7347,11 +8225,14 @@
             try { st.videoEl.currentTime = Math.max(lastStart, bufEnd - 0.42); } catch (_) { }
           }
 
+          const steadyTarget = cctvBufferMode === 'smooth3s' ? 2.6 : 1.25;
+          const gentleCatchup = cctvBufferMode === 'smooth3s' ? 4.8 : 3.4;
+
           const curPos = Number(st.videoEl.currentTime || 0);
           if (st._lastPos !== undefined && Math.abs(curPos - st._lastPos) < 0.02) {
             st._stallTicks = (st._stallTicks || 0) + 1;
-            if (st._stallTicks >= 2 && bufEnd - curPos > 0.35) {
-              try { st.videoEl.currentTime = Math.max(lastStart, bufEnd - 0.35); } catch (_) { }
+            if (st._stallTicks >= 2 && bufEnd - curPos > steadyTarget + 0.55) {
+              try { st.videoEl.currentTime = Math.max(lastStart, bufEnd - steadyTarget); } catch (_) { }
               try { st.videoEl.play().catch(() => { }); } catch (_) { }
               st._stallTicks = 0;
             }
@@ -7361,8 +8242,6 @@
           }
 
           const lagSec = Math.max(0, bufEnd - st.videoEl.currentTime);
-          const gentleCatchup = cctvBufferMode === 'smooth3s' ? 4.0 : 2.8;
-          const steadyTarget = cctvBufferMode === 'smooth3s' ? 2.4 : 1.1;
           if (lagSec > 9.0) {
             try { st.videoEl.currentTime = Math.max(0, bufEnd - steadyTarget); } catch (_) { }
             try { if (st.videoEl.playbackRate !== 1.0) st.videoEl.playbackRate = 1.0; } catch (_) { }
@@ -7384,14 +8263,20 @@
 
     let muxWorker = null;
     let muxReconnectScheduled = false;
-    const scheduleFullMuxReconnect = () => {
+    const scheduleFullMuxReconnect = (isFatalBeforeStart) => {
       if (cancelled || muxReconnectScheduled || boundEpoch !== cctvStreamEpoch) return;
       muxReconnectScheduled = true;
+      const anySlotPlayed = slotStates.some((s) => s && s.startedPlayback);
+      if (isFatalBeforeStart && !anySlotPlayed) {
+        const fb = startWallBinaryStreamSession(pageTiles, shouldUseHdFn, boundEpoch);
+        cctvActiveWallMuxSession = fb;
+        return;
+      }
       setTimeout(() => {
         if (!cancelled && boundEpoch === cctvStreamEpoch && $('view-cameras') && $('view-cameras').classList.contains('active') && cctvActiveSubTab === 'live' && !($('cctvHdModal') && $('cctvHdModal').classList.contains('show'))) {
           renderCctvWall();
         }
-      }, 1100);
+      }, 2800);
     };
 
     const handleSlotError = (st, errObj) => {
@@ -7443,7 +8328,7 @@
         dvr_id: st.dvrId,
         channel: st.channel,
         hd: st.hd,
-        mode: 'h264',
+        mode: 'copy',
       }));
       const muxQs = new URLSearchParams({ tab_sid: cctvTabSessionId });
       if (tok) muxQs.set('token', tok);
@@ -7471,7 +8356,7 @@
           } else if (msg.type === 'slot_err') {
             handleSlotError(slotStates[msg.slotIdx], msg.err || {});
           } else if (msg.type === 'ended' || msg.type === 'fatal') {
-            scheduleFullMuxReconnect();
+            scheduleFullMuxReconnect(msg.type === 'fatal');
           }
         };
         muxWorker.postMessage({
@@ -7588,9 +8473,16 @@
 
     // Highlight active grid button (1, 4, 9, 16, 25, 36), active SD/HD quality button, and active Smart Zone button
     document.querySelectorAll('[data-cctv-grid]').forEach((b) => {
-      const g = Number(b.getAttribute('data-cctv-grid') || 2);
-      b.className = 'btn btn-sm ' + (g === cctvGridCols ? 'btn-primary' : 'btn-ghost');
+      const g = Number(b.getAttribute('data-cctv-grid') || 4);
+      b.className = 'btn btn-sm ' + (g === cctvGridPreset ? 'btn-primary' : 'btn-ghost');
     });
+    if ($('cctvZoneSelectDropdown')) {
+      $('cctvZoneSelectDropdown').value = cctvActiveZone || 'all';
+    }
+    if ($('cctvSquareModeBtn')) {
+      $('cctvSquareModeBtn').className = 'btn btn-sm ' + (cctvSquareTileMode ? 'btn-primary' : 'btn-ghost');
+      $('cctvSquareModeBtn').textContent = cctvSquareTileMode ? '⬜ مربّع ✓' : '▭ مستطيل';
+    }
     const effectiveBarQMode = cctvStreamQualityMode === 'main' ? 'main' : 'sub';
     document.querySelectorAll('[data-cctv-qmode]').forEach((b) => {
       const qm = b.getAttribute('data-cctv-qmode') || 'sub';
@@ -7641,7 +8533,7 @@
     const pageTiles = computed.pageTiles || [];
     const allTiles = computed.allTiles || [];
     const totalPages = computed.totalPages || 1;
-    const perPage = cctvGridCols * cctvGridCols;
+    const perPage = Math.max(1, Number(cctvGridPreset || 4));
     cctvRenderedPageTiles = pageTiles.slice();
 
     if (!pageTiles.length) {
@@ -7668,12 +8560,7 @@
       }
     }
 
-    const rowsCount = Math.max(1, Math.ceil(pageTiles.length / cctvGridCols));
-    const isFs = Boolean(document.fullscreenElement);
-    wall.style.gridTemplateColumns = 'repeat(' + cctvGridCols + ', minmax(0, 1fr))';
-    wall.style.gridTemplateRows = 'repeat(' + rowsCount + ', minmax(0, 1fr))';
-    wall.style.height = isFs ? 'calc(100vh - 54px)' : 'calc(100vh - 146px)';
-    wall.style.minHeight = isFs ? 'calc(100vh - 54px)' : '500px';
+    applyCctvWallGeometry(wall);
 
     const shouldUseHdForTile = (tileKey) => {
       const ov = cctvTileStreamOverride.get(tileKey);
@@ -7735,10 +8622,10 @@
           : (isTileHd ? '1px solid rgba(52,211,153,0.45)' : '1px solid rgba(148,163,184,0.16)'));
       const streamTagBg = isTileHd ? 'linear-gradient(135deg,#059669,#10b981)' : 'rgba(15,23,42,0.86)';
       const streamTagTxt = isTileHd ? 'HD' : 'SD';
-      const minH = cctvGridCols >= 5 ? '95px' : (cctvGridCols === 4 ? '125px' : '170px');
+      const minH = '0px';
       const mediaActiveCls = (isRec || playingAud) ? ' cctv-tile-media-active' : '';
       return (
-        '<div class="cctv-tile' + mediaActiveCls + '" id="' + tileId + '" draggable="true" data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.42);user-select:none;contain:layout paint style;" title="اضغط للتكبير HD · عجلة الماوس للتقريب · اسحب وأفلت لتغيير الترتيب">' +
+        '<div class="cctv-tile' + mediaActiveCls + '" id="' + tileId + '"' + (isCctvTouchDevice ? '' : ' draggable="true"') + ' data-tile-idx="' + idx + '" data-tile-key="' + esc(tileKey) + '" style="position:relative;background:#000000;border-radius:10px;overflow:hidden;width:100%;height:100%;min-height:' + minH + ';border:' + bdrStyle + ';display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.42);user-select:none;contain:layout paint style;">' +
         '<video id="' + tileId + '_vid" data-tile-key="' + esc(tileKey) + '" muted playsinline autoplay style="position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:' + fitCss + ';display:none;background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;will-change:transform;"></video>' +
         '<img id="' + tileId + '_img" data-tile-key="' + esc(tileKey) + '" alt="cam" draggable="false" data-last-src="' + (hasCached ? '1' : '') + '" style="position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:' + fitCss + ';display:' + (hasCached ? 'block' : 'none') + ';background:#000000;transform-origin:center center;transition:transform 0.07s ease-out;">' +
         '<div id="' + tileId + '_msg" style="position:absolute;inset:0;z-index:3;background:rgba(2,6,23,0.74);color:#94a3b8;font-size:12px;padding:14px;text-align:center;line-height:1.5;display:' + (hasCached ? 'none' : 'flex') + ';flex-direction:column;align-items:center;justify-content:center;gap:5px;pointer-events:none;">⚡ جاري الاتصال بالكاميرا...</div>' +
@@ -7750,16 +8637,20 @@
         /* معلومات التدفق أعلى اليسار (تظهر فقط عند تمرير الماوس) */
         '<div class="cctv-tile-hud cctv-tile-hover-hud" data-hud-interactive="1" style="position:absolute;top:7px;left:8px;z-index:4;display:flex;align-items:center;gap:4px;">' +
         '<button type="button" id="' + tileId + '_qbadge" data-cctv-toggle-q="' + idx + '" style="padding:1px 7px;border-radius:999px;font-size:10px;font-weight:800;color:#ffffff;background:' + streamTagBg + ';border:1px solid rgba(255,255,255,0.22);cursor:pointer;" title="تبديل SD / HD لهذه الكاميرا">' + streamTagTxt + '</button>' +
-        '<span id="' + tileId + '_fps" class="mono" style="padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:700;color:#38bdf8;background:rgba(2,6,23,0.78);border:1px solid rgba(56,189,248,0.25);">LIVE</span>' +
-        '<span id="' + tileId + '_time" class="mono" style="padding:1px 6px;border-radius:999px;color:#cbd5e1;font-size:9.5px;background:rgba(2,6,23,0.72);"></span>' +
+        '<span id="' + tileId + '_fps" class="mono cctv-tile-meta-tag" style="padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:700;color:#38bdf8;background:rgba(2,6,23,0.78);border:1px solid rgba(56,189,248,0.25);">LIVE</span>' +
+        '<span id="' + tileId + '_time" class="mono cctv-tile-meta-tag" style="padding:1px 6px;border-radius:999px;color:#cbd5e1;font-size:9.5px;background:rgba(2,6,23,0.72);"></span>' +
         '</div>' +
         /* شريط الأدوات السريع أسفل الكاميرا (يظهر بانسيابية عند تمرير الماوس فقط) */
         '<div class="cctv-tile-hud cctv-tile-hover-hud" data-hud-interactive="1" style="position:absolute;bottom:7px;left:8px;z-index:4;display:flex;gap:4px;padding:3px 5px;border-radius:9px;background:rgba(2,6,23,0.74);backdrop-filter:blur(6px);border:1px solid rgba(148,163,184,0.2);">' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-hd="' + idx + '" style="height:24px;padding:1px 8px;font-size:10.5px;background:rgba(14,165,233,0.2);color:#38bdf8;border-color:rgba(56,189,248,0.45);font-weight:800;" title="تكبير سينمائي Full HD">⛶ تكبير</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-hd="' + idx + '" style="height:24px;padding:1px 7px;font-size:10.5px;background:rgba(14,165,233,0.2);color:#38bdf8;border-color:rgba(56,189,248,0.45);font-weight:800;" title="تكبير سينمائي Full HD">⛶' + (cctvGridCols >= 4 ? '' : ' تكبير') + '</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-cctv-audio="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;font-weight:800;background:' + audBg + ';color:' + audClr + ';border-color:' + audBdr + ';opacity:' + (scannedNoMic && !playingAud ? '0.48' : '1') + ';" title="' + audTitle + '">' + audTxt + '</button>' +
+        (String(currentAdminRole || '').toLowerCase() !== 'viewer'
+          ? ('<button type="button" class="btn ' + (isTalkActiveFor(t.dvrId, t.channel) ? 'cctv-talk-live' : 'btn-ghost') + ' btn-sm" data-cctv-talk="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;font-weight:800;background:rgba(15,23,42,0.84);color:#fbbf24;border-color:rgba(251,191,36,0.42);" title="التحدث بالمايكروفون مع الموظفين عبر سماعة الكاميرا">' + (isTalkActiveFor(t.dvrId, t.channel) ? '🎙️ حي' : '🎙️') + '</button>')
+          : '') +
         '<button type="button" class="btn btn-ghost btn-sm" data-cctv-snap="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#f8fafc;border-color:rgba(148,163,184,0.25);" title="حفظ لقطة صورة فورية">📸</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" id="' + tileId + '_recbtn" data-cctv-rec="' + idx + '" style="height:24px;padding:1px 6px;font-size:10.5px;font-weight:800;background:' + (isRec ? 'rgba(239,68,68,0.92)' : 'rgba(15,23,42,0.82)') + ';color:' + (isRec ? '#ffffff' : '#fca5a5') + ';border-color:' + (isRec ? '#ef4444' : 'rgba(248,113,113,0.3)') + ';" title="تسجيل فيديو مباشر وتنزيله">' + (isRec ? '⏹ حفظ' : '🔴') + '</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-cctv-fav="' + idx + '" style="height:24px;padding:1px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:' + (fav ? '#fbbf24' : '#cbd5e1') + ';border-color:rgba(148,163,184,0.25);" title="إضافة/إزالة من المفضلة">' + (fav ? '⭐' : '☆') + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cctv-tag-tile="' + esc(tileKey) + '" style="height:24px;padding:1px 6px;font-size:11px;background:rgba(15,23,42,0.82);color:#EAC089;border-color:rgba(217,160,91,0.35);" title="تصنيف الكاميرا (كاشير · مخزن · مدخل)">🏷️</button>' +
         '</div>' +
         '</div>'
       );
@@ -7872,6 +8763,7 @@
 
         tileEl.addEventListener('click', (ev) => {
           if (ev.target.closest('button')) return;
+          if (Date.now() - cctvLastWallSwipeAt < 360) return;
           const st = cctvTileZoomState.get(tk);
           if (st && st.scale > 1.01) return;
           const freshAll = getVisibleCctvTiles().allTiles || allTiles;
@@ -7885,11 +8777,12 @@
 
     // Background 1-time non-blocking WebRTC UDP capability probe (never delays initial wall paint or opens multiple :8787 TCP threads!)
     if (
+      cctvEngineMode === 'webrtc' &&
       cctvWebRtcAvailableState === 'unknown' &&
       typeof RTCPeerConnection !== 'undefined' &&
       window.location &&
       window.location.protocol === 'http:' &&
-      pageTiles.length > 0
+      pageTiles.length === 1
     ) {
       cctvWebRtcAvailableState = 'probing';
       cctvWebRtcCheckedAt = Date.now();
@@ -7971,6 +8864,10 @@
       return;
     }
 
+    if (!getCctvMediaSourceCtor()) {
+      cctvActiveWallMuxSession = startWallBinaryStreamSession(pageTiles, shouldUseHdForTile, myEpoch);
+      return;
+    }
     cctvActiveWallMuxSession = startMultiplexedWallMseSession(pageTiles, shouldUseHdForTile, myEpoch);
   }
 
@@ -8608,6 +9505,7 @@
     if ($('cctvSubTabLive')) $('cctvSubTabLive').style.display = 'none';
     if ($('cctvSubTabPlayback')) $('cctvSubTabPlayback').style.display = 'none';
     if ($('cctvSubTabManage')) $('cctvSubTabManage').style.display = 'none';
+    if ($('cctvSubTabDvrAdmin')) $('cctvSubTabDvrAdmin').style.display = 'none';
     if ($('cctvStudioTabsCard')) $('cctvStudioTabsCard').style.display = 'none';
     try {
       const mainContainer = document.querySelector('.main');
@@ -8713,6 +9611,7 @@
 
   function closeCctvHdModal() {
     const wasOpen = Boolean($('cctvHdModal') && $('cctvHdModal').classList.contains('show'));
+    if (cctvTalkTarget) stopCctvTalk(true);
     cctvHdEpoch += 1;
     cctvHdTarget = null;
     destroyHdActivePlayer();
@@ -8724,8 +9623,9 @@
     if ($('cctvPtzPad')) $('cctvPtzPad').style.display = 'none';
     const modal = $('cctvHdModal');
     const card = $('cctvHdModalCard');
-    if (document.fullscreenElement && (document.fullscreenElement === modal || document.fullscreenElement === card)) {
-      document.exitFullscreen().catch(() => { });
+    const curFsEl = getNativeFullscreenEl();
+    if (curFsEl && (curFsEl === modal || curFsEl === card)) {
+      exitAnyCctvFullscreen().catch(() => {});
     }
     if (modal) {
       modal.classList.remove('show');
@@ -8735,6 +9635,7 @@
     if ($('cctvSubTabLive')) $('cctvSubTabLive').style.display = cctvActiveSubTab === 'live' ? 'flex' : 'none';
     if ($('cctvSubTabPlayback')) $('cctvSubTabPlayback').style.display = cctvActiveSubTab === 'playback' ? 'flex' : 'none';
     if ($('cctvSubTabManage')) $('cctvSubTabManage').style.display = cctvActiveSubTab === 'manage' ? 'flex' : 'none';
+    if ($('cctvSubTabDvrAdmin')) $('cctvSubTabDvrAdmin').style.display = cctvActiveSubTab === 'dvr-admin' ? 'flex' : 'none';
     syncCctvAudioButtonsUi();
     // Resume multi-camera wall streams when closing the enlarged camera modal
     if (wasOpen && $('view-cameras') && $('view-cameras').classList.contains('active') && cctvActiveSubTab === 'live') {
@@ -8767,8 +9668,235 @@
     return pad(dt.getHours()) + ':' + pad(dt.getMinutes());
   }
 
+  let dvrAdminCurrentState = null;
+
+  function syncDvrAdmBranchSelector(prefDvrId) {
+    const sel = $('dvrAdmBranchSelect');
+    if (!sel) return;
+    if (!cctvDvrs.length) {
+      sel.innerHTML = '<option value="">— لا توجد أجهزة DVR مسجلة —</option>';
+      return;
+    }
+    const curVal = prefDvrId || sel.value || ((cctvSelectedBranch !== 'all' && cctvSelectedBranch !== 'vip') ? cctvSelectedBranch : cctvDvrs[0].id);
+    sel.innerHTML = cctvDvrs.map((d) => '<option value="' + esc(d.id) + '">🏢 ' + esc(d.name) + ' (' + esc(d.router_host || d.host || '') + ')</option>').join('');
+    if (cctvDvrs.some((d) => d.id === curVal)) sel.value = curVal;
+    else sel.value = cctvDvrs[0].id;
+  }
+
+  async function loadDvrFleetTimeBox() {
+    const box = $('dvrAdmFleetTimeBox');
+    if (!box) return;
+    box.innerHTML = '<div class="hint" style="grid-column:1/-1;">⏳ جاري قراءة ومقارنة ساعات جميع أجهزة الـ DVR في الفروع...</div>';
+    try {
+      const res = await callCctvApi('cctvAction', 'cctv_action', { action: 'dvr_fleet_time_check', payload: {} });
+      if (!res || !res.ok || !Array.isArray(res.items)) {
+        box.innerHTML = '<div class="hint" style="color:var(--danger);grid-column:1/-1;">⚠ ' + esc((res && res.error) || 'تعذر قراءة توقيت الفروع') + '</div>';
+        return;
+      }
+      box.innerHTML = res.items.map((it) => {
+        const absDrift = Math.abs(Number(it.drift_sec || 0));
+        const okSync = it.ok && absDrift <= 30;
+        const borderCol = !it.ok ? 'rgba(239,68,68,0.35)' : (okSync ? 'rgba(16,185,129,0.38)' : 'rgba(245,158,11,0.48)');
+        const badgeHtml = !it.ok
+          ? '<span style="color:#f87171;font-weight:800;">📵 ' + esc(it.error || 'غير متاح') + '</span>'
+          : (okSync
+            ? '<span style="color:#34d399;font-weight:800;">✓ مضبوط (' + (absDrift === 0 ? '0ث' : (it.drift_sec + 'ث')) + ')</span>'
+            : '<span style="color:#fbbf24;font-weight:800;">⚠ فرق ' + Math.round(absDrift / 60) + ' د (' + it.drift_sec + 'ث)</span>');
+        return (
+          '<div style="padding:8px 10px;border-radius:9px;background:rgba(15,23,42,0.68);border:1px solid ' + borderCol + ';font-size:11.5px;display:flex;flex-direction:column;gap:3px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+              '<strong style="color:#f8fafc;">🏢 ' + esc(it.name) + '</strong>' +
+              badgeHtml +
+            '</div>' +
+            '<div class="mono" dir="ltr" style="color:#94a3b8;font-size:11px;">' + esc(it.dvr_time || '—') + (it.ntp_enable ? ' · NTP✓' : '') + '</div>' +
+          '</div>'
+        );
+      }).join('');
+    } catch (err) {
+      box.innerHTML = '<div class="hint" style="color:var(--danger);grid-column:1/-1;">⚠ ' + esc(err.message || err) + '</div>';
+    }
+  }
+
+  function renderDvrAdminChannelsTable(st) {
+    const wrap = $('dvrAdmChannelsTableWrap');
+    if (!wrap) return;
+    const channels = (st && Array.isArray(st.channels)) ? st.channels : [];
+    if (!channels.length) {
+      wrap.innerHTML = '<div class="hint" style="padding:14px;text-align:center;">لا توجد بيانات قنوات متاحة لهذا الجهاز.</div>';
+      return;
+    }
+    const rowsHtml = channels.map((chObj) => {
+      const ch = chObj.channel;
+      const rem = chObj.remote || null;
+      const enc = chObj.encode || {};
+      const isIpActive = Boolean(rem && rem.enable && rem.address && rem.address !== '192.168.0.0');
+      const isPureIpSlot = chObj.slot_kind === 'ip_slot' || isIpActive;
+      const typeBadge = isIpActive
+        ? '<span style="padding:2px 7px;border-radius:999px;background:rgba(16,185,129,0.16);color:#34d399;font-weight:800;font-size:11px;display:inline-block;" dir="ltr">🌐 IP ' + esc(rem.address) + ' (' + esc(rem.protocol || 'Private') + ':' + (rem.port || 37777) + ')</span>'
+        : (chObj.slot_kind === 'ip_slot'
+          ? '<span style="padding:2px 7px;border-radius:999px;background:rgba(148,163,184,0.14);color:#94a3b8;font-size:11px;">➕ خانة IP متاحة للإضافة</span>'
+          : '<span style="padding:2px 7px;border-radius:999px;background:rgba(56,189,248,0.15);color:#38bdf8;font-weight:700;font-size:11px;">🔌 كابل BNC / Coax</span>');
+      const mCodec = (enc && enc.main_codec) === 'H.265' ? 'H.265' : 'H.264';
+      const mFps = (enc && enc.main_fps) || 25;
+      const mBit = (enc && enc.main_bitrate) || 1024;
+      const audOn = Boolean(enc && (enc.main_audio || enc.sub_audio));
+      const recMode = Number(chObj.record_mode ?? 0);
+      return (
+        '<tr style="border-bottom:1px solid rgba(148,163,184,0.14);">' +
+          '<td class="mono" style="padding:7px 8px;font-weight:900;color:#fbbf24;">CH ' + ch + '</td>' +
+          '<td style="padding:7px 8px;">' + typeBadge + '</td>' +
+          '<td style="padding:7px 8px;min-width:155px;">' +
+            '<input type="text" class="input" data-dadm-osd="' + ch + '" value="' + esc(chObj.osd_name || '') + '" style="height:31px;font-size:12px;padding:4px 8px;">' +
+          '</td>' +
+          '<td style="padding:7px 8px;">' +
+            '<select class="input mono" data-dadm-mcodec="' + ch + '" dir="ltr" style="height:31px;font-size:11.5px;padding:2px 6px;">' +
+              '<option value="H.264"' + (mCodec === 'H.264' ? ' selected' : '') + '>H.264</option>' +
+              '<option value="H.265"' + (mCodec === 'H.265' ? ' selected' : '') + '>H.265</option>' +
+            '</select>' +
+          '</td>' +
+          '<td style="padding:7px 8px;width:76px;">' +
+            '<input type="number" class="input mono" data-dadm-mfps="' + ch + '" dir="ltr" min="1" max="30" value="' + mFps + '" style="height:31px;font-size:11.5px;padding:2px 6px;">' +
+          '</td>' +
+          '<td style="padding:7px 8px;width:94px;">' +
+            '<input type="number" class="input mono" data-dadm-mbit="' + ch + '" dir="ltr" min="128" max="8192" step="128" value="' + mBit + '" style="height:31px;font-size:11.5px;padding:2px 6px;">' +
+          '</td>' +
+          '<td style="padding:7px 8px;text-align:center;">' +
+            '<input type="checkbox" data-dadm-mic="' + ch + '"' + (audOn ? ' checked' : '') + ' title="تفعيل أو إيقاف مايك الصوت لهذه القناة داخل الـ DVR">' +
+          '</td>' +
+          '<td style="padding:7px 8px;min-width:125px;">' +
+            '<select class="input" data-dadm-recmode="' + ch + '" style="height:31px;font-size:11.5px;padding:2px 6px;">' +
+              '<option value="0"' + (recMode === 0 ? ' selected' : '') + '>جدول تلقائي</option>' +
+              '<option value="1"' + (recMode === 1 ? ' selected' : '') + '>يدوي مستمر 24/7</option>' +
+              '<option value="2"' + (recMode === 2 ? ' selected' : '') + '>إيقاف التسجيل</option>' +
+            '</select>' +
+          '</td>' +
+          '<td style="padding:7px 8px;white-space:nowrap;">' +
+            '<div style="display:flex;gap:5px;align-items:center;">' +
+              '<button type="button" class="btn btn-primary btn-sm" data-dadm-save-ch="' + ch + '" style="height:29px;padding:0 9px;font-size:11.5px;">💾 حفظ</button>' +
+              (isPureIpSlot
+                ? '<button type="button" class="btn btn-ghost btn-sm" data-dadm-edit-ip="' + ch + '" style="height:29px;padding:0 8px;font-size:11.5px;" title="تعديل أو ربط كاميرا IP على هذه القناة">✏ IP</button>'
+                : '') +
+              (isIpActive
+                ? '<button type="button" class="btn btn-ghost btn-sm" data-dadm-del-ip="' + ch + '" style="height:29px;padding:0 8px;font-size:11.5px;color:#f87171;" title="فصل وإلغاء كاميرا الـ IP من هذه القناة">🗑</button>'
+                : '') +
+            '</div>' +
+          '</td>' +
+        '</tr>'
+      );
+    }).join('');
+
+    wrap.innerHTML =
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;">' +
+        '<thead>' +
+          '<tr style="border-bottom:1px solid rgba(148,163,184,0.28);color:#94a3b8;text-align:right;">' +
+            '<th style="padding:7px 8px;">القناة</th>' +
+            '<th style="padding:7px 8px;">نوع التوصيل بالـ DVR</th>' +
+            '<th style="padding:7px 8px;">اسم الشاشة داخل الـ DVR (OSD)</th>' +
+            '<th style="padding:7px 8px;">الترميز</th>' +
+            '<th style="padding:7px 8px;">FPS</th>' +
+            '<th style="padding:7px 8px;">Bitrate</th>' +
+            '<th style="padding:7px 8px;text-align:center;">🎙️ المايك</th>' +
+            '<th style="padding:7px 8px;">وضع التسجيل بالهارد</th>' +
+            '<th style="padding:7px 8px;">إجراءات</th>' +
+          '</tr>' +
+        '</thead>' +
+        '<tbody>' + rowsHtml + '</tbody>' +
+      '</table>';
+  }
+
+  async function loadDvrFullAdminState(prefDvrId) {
+    syncDvrAdmBranchSelector(prefDvrId);
+    const sel = $('dvrAdmBranchSelect');
+    const dvrId = (sel && sel.value) || '';
+    const banner = $('dvrAdmHwBanner');
+    if (!dvrId) {
+      if (banner) banner.innerHTML = '<span style="color:var(--danger);">⚠ لا توجد أجهزة DVR مسجلة بعد.</span>';
+      return;
+    }
+    if (banner) {
+      banner.innerHTML = '<span>⏳ جاري الاتصال المباشر بجهاز الـ DVR وقراءة إعدادات الوقت، الشبكة، الترميز، وقائمة الكاميرات...</span>';
+    }
+    const reloadBtn = $('dvrAdmReloadBtn');
+    const origBtn = reloadBtn ? reloadBtn.innerHTML : '';
+    if (reloadBtn) {
+      reloadBtn.disabled = true;
+      reloadBtn.innerHTML = '⏳ جاري القراءة...';
+    }
+    try {
+      const res = await callCctvApi('cctvAction', 'cctv_action', {
+        action: 'dvr_get_admin_state',
+        payload: { dvr_id: dvrId },
+      });
+      if (!res || !res.ok) {
+        throw new Error((res && res.error) || 'تعذر قراءة إعدادات جهاز الـ DVR');
+      }
+      dvrAdminCurrentState = res;
+      const sys = res.system || {};
+      const net = res.network || {};
+      const tm = res.time || {};
+      if (banner) {
+        banner.innerHTML =
+          '<span style="color:#34d399;font-weight:800;">🟢 متصل بالـ DVR: ' + esc(res.dvr_name) + '</span>' +
+          '<span>📟 الموديل: <strong class="mono" dir="ltr">' + esc(sys.device_model || 'Dahua XVR') + '</strong></span>' +
+          (sys.firmware ? '<span>💿 السوفتوير: <strong class="mono" dir="ltr">' + esc(sys.firmware) + '</strong></span>' : '') +
+          (sys.serial_no ? '<span>🔢 السيريال: <strong class="mono" dir="ltr">' + esc(sys.serial_no) + '</strong></span>' : '') +
+          '<span>🌐 IP داخلي: <strong class="mono" dir="ltr">' + esc(net.ip || '—') + '</strong> (Gateway <span class="mono" dir="ltr">' + esc(net.gateway || '—') + '</span>)</span>' +
+          (net.mac ? '<span>🪪 MAC: <strong class="mono" dir="ltr">' + esc(net.mac) + '</strong></span>' : '') +
+          '<span>🎥 السعة القصوى: <strong>' + (sys.max_channels || 16) + ' قناة</strong> (' + (sys.analog_ports || 8) + ' BNC + قنوات IP)</span>';
+      }
+      if ($('dvrAdmCurrentTimeDisplay')) {
+        const drift = Number(tm.drift_sec || 0);
+        $('dvrAdmCurrentTimeDisplay').value = (tm.dvr_time || '—') + (Math.abs(drift) > 5 ? ('  [' + (drift > 0 ? '+' : '') + drift + 's]') : '  [✓ متطابق]');
+      }
+      if ($('dvrAdmNtpServerInp')) $('dvrAdmNtpServerInp').value = tm.ntp_server || 'time.google.com';
+      if ($('dvrAdmNtpEnableChk')) $('dvrAdmNtpEnableChk').checked = Boolean(tm.ntp_enable);
+      if ($('dvrAdmDstEnableChk')) $('dvrAdmDstEnableChk').checked = Boolean(tm.dst_enable);
+      if ($('dvrAdmMachineNameInp')) $('dvrAdmMachineNameInp').value = sys.machine_name || res.dvr_name || '';
+      if ($('dvrAdmHoldDaysInp')) $('dvrAdmHoldDaysInp').value = String(sys.file_hold_days ?? 0);
+      if ($('dvrAdmRebootDaySel')) {
+        $('dvrAdmRebootDaySel').value = sys.auto_reboot_enable ? String(Math.max(0, Number(sys.auto_reboot_day ?? 0))) : '-1';
+      }
+      if ($('dvrAdmRebootHourSel')) {
+        const hrStr = String(sys.auto_reboot_hour ?? 4);
+        if (Array.from($('dvrAdmRebootHourSel').options).some((o) => o.value === hrStr)) {
+          $('dvrAdmRebootHourSel').value = hrStr;
+        }
+      }
+      const chSel = $('dvrAdmCamChInp');
+      if (chSel && Array.isArray(res.channels)) {
+        const firstFreeIp = res.channels.find((c) => c.slot_kind === 'ip_slot' && (!c.remote || !c.remote.enable));
+        chSel.innerHTML = res.channels.map((c) => {
+          const rem = c.remote;
+          const tag = (rem && rem.enable && rem.address && rem.address !== '192.168.0.0')
+            ? ('IP مفعلة: ' + rem.address)
+            : (c.slot_kind === 'ip_slot' ? 'خانة IP متاحة (فارغة)' : ('قناة ' + c.channel + ' · ' + (c.osd_name || '')));
+          return '<option value="' + c.channel + '">قناة ' + c.channel + ' — ' + esc(tag) + '</option>';
+        }).join('');
+        if (firstFreeIp) chSel.value = String(firstFreeIp.channel);
+      }
+      renderDvrAdminChannelsTable(res);
+    } catch (err) {
+      if (banner) {
+        banner.innerHTML = '<span style="color:#f87171;font-weight:700;">⚠ تعذر قراءة إعدادات الـ DVR مباشرةً: ' + esc(err.message || err) + ' (تأكد من اتصال راوتر الفرع أو كمبيوتر الفرع)</span>';
+      }
+      if ($('dvrAdmChannelsTableWrap')) {
+        $('dvrAdmChannelsTableWrap').innerHTML = '<div class="hint" style="padding:14px;text-align:center;color:#f87171;">⚠ ' + esc(err.message || err) + '</div>';
+      }
+    } finally {
+      if (reloadBtn) {
+        reloadBtn.disabled = false;
+        reloadBtn.innerHTML = origBtn || '🔄 قراءة إعدادات الـ DVR الآن';
+      }
+    }
+  }
+
   function switchCctvMainSubTab(tabName) {
-    const nextTab = (tabName === 'playback' || tabName === 'manage') ? tabName : 'live';
+    const roleLower = String(currentAdminRole || '').toLowerCase();
+    const canAdminDvr = !isScopedBranchRole(roleLower) && roleLower !== 'viewer';
+    let nextTab = ['playback', 'manage', 'dvr-admin'].includes(tabName) ? tabName : 'live';
+    if ((nextTab === 'manage' || nextTab === 'dvr-admin') && !canAdminDvr) {
+      nextTab = 'live';
+    }
     cctvActiveSubTab = nextTab;
     if ($('cctvHdModal') && $('cctvHdModal').classList.contains('show')) {
       cctvHdEpoch += 1;
@@ -8787,6 +9915,7 @@
     if ($('cctvSubTabLive')) $('cctvSubTabLive').style.display = nextTab === 'live' ? 'flex' : 'none';
     if ($('cctvSubTabPlayback')) $('cctvSubTabPlayback').style.display = nextTab === 'playback' ? 'flex' : 'none';
     if ($('cctvSubTabManage')) $('cctvSubTabManage').style.display = nextTab === 'manage' ? 'flex' : 'none';
+    if ($('cctvSubTabDvrAdmin')) $('cctvSubTabDvrAdmin').style.display = nextTab === 'dvr-admin' ? 'flex' : 'none';
 
     if (nextTab === 'live') {
       const pbVid = $('cctvSmartPbVideo');
@@ -8811,6 +9940,12 @@
       renderCctvBulkNamingTable();
       renderCctvSavedList();
       refreshCctvBridgeDevicesDropdown();
+    } else if (nextTab === 'dvr-admin') {
+      cctvStreamEpoch += 1;
+      destroyAllActiveTilePlayers();
+      syncDvrAdmBranchSelector();
+      loadDvrFullAdminState();
+      loadDvrFleetTimeBox();
     }
   }
 
@@ -9440,25 +10575,39 @@
 
   async function loadCctvDvrs(reRenderWall) {
     try {
+      const prevSig = JSON.stringify(cctvDvrs.map((d) => d.id + ':' + d.channels_count + ':' + (d.enabled !== false ? 1 : 0)));
       const res = await callCctvApi('cctvListDvrs', 'cctv_list_dvrs', {});
       if (res && res.settings) {
         cctvSettings = res.settings;
       }
       if (res && Array.isArray(res.dvrs)) {
         cctvDvrs = res.dvrs;
+        try { localStorage.setItem('ibp_cctv_dvrs_cache_v2', JSON.stringify(cctvDvrs)); } catch (_) {}
       }
+      const nextSig = JSON.stringify(cctvDvrs.map((d) => d.id + ':' + d.channels_count + ':' + (d.enabled !== false ? 1 : 0)));
       applyCctvRoleVisibility();
       syncCctvBranchAndPageSelectors();
       renderCctvSavedList();
-      if (reRenderWall && $('view-cameras') && $('view-cameras').classList.contains('active')) {
+      if ((reRenderWall || prevSig !== nextSig) && $('view-cameras') && $('view-cameras').classList.contains('active')) {
         renderCctvWall();
       }
     } catch (_) { }
   }
 
   async function openCamerasView() {
-    await loadCctvDvrs(false);
-    renderCctvWall();
+    cctvLivePlaying = true;
+    if ($('cctvPlayPauseBtn')) {
+      $('cctvPlayPauseBtn').textContent = '⏸ إيقاف';
+      $('cctvPlayPauseBtn').className = 'btn btn-success btn-sm';
+    }
+    if (cctvDvrs.length > 0) {
+      syncCctvBranchAndPageSelectors();
+      renderCctvWall();
+      loadCctvDvrs(false);
+    } else {
+      await loadCctvDvrs(false);
+      renderCctvWall();
+    }
     ensureCctvAutoSignalLoop();
     // Auto-discover microphone-enabled channels once in the background so `🎙️` badges appear automatically
     for (const d of cctvDvrs) {
@@ -9493,8 +10642,17 @@
         '#view-cameras .cctv-tile:hover{border-color:rgba(56,189,248,0.68)!important;box-shadow:0 8px 26px rgba(2,132,199,0.22)!important;}',
         '#view-cameras .cctv-tile-title-pill{position:absolute;top:7px;right:8px;z-index:4;max-width:calc(100% - 16px);display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:rgba(2,6,23,0.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border:1px solid rgba(148,163,184,0.2);pointer-events:none;transition:opacity 0.22s ease;}',
         '#view-cameras .cctv-tile-hover-hud{opacity:0;pointer-events:none;transition:opacity 0.18s ease,transform 0.18s ease;}',
-        '#view-cameras .cctv-tile:hover .cctv-tile-hover-hud,#view-cameras .cctv-tile.cctv-tile-media-active .cctv-tile-hover-hud{opacity:1;pointer-events:auto;}',
-        '@media (hover:none){#view-cameras .cctv-tile-hover-hud{opacity:0.92;pointer-events:auto;}}',
+        '#view-cameras .cctv-tile:hover .cctv-tile-hover-hud,#view-cameras .cctv-tile.cctv-tile-media-active .cctv-tile-hover-hud,html.itk-touch-device #view-cameras .cctv-tile-hover-hud{opacity:0.96!important;pointer-events:auto!important;}',
+        '@media (hover:none),(pointer:coarse),(any-pointer:coarse){#view-cameras .cctv-tile-hover-hud{opacity:0.96!important;pointer-events:auto!important;}#view-cameras .cctv-tile-hover-hud .btn{min-height:28px!important;min-width:28px!important;padding:2px 7px!important;touch-action:manipulation;}}',
+        '#cctvTheaterStage.itk-pseudo-fs{position:fixed!important;inset:0!important;z-index:99980!important;width:100vw!important;height:100dvh!important;max-height:none!important;margin:0!important;padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom))!important;background:#020617!important;overflow:hidden!important;display:flex!important;flex-direction:column!important;}',
+        '#cctvTheaterStage.itk-pseudo-fs #cctvHdModal{top:0!important;left:0!important;right:0!important;bottom:0!important;height:100dvh!important;border-radius:0!important;border:none!important;}',
+        '#cctvWallGrid.cctv-scroll-square{align-content:start!important;overflow-y:auto!important;scrollbar-width:thin;}',
+        '#cctvWallGrid.cctv-scroll-square .cctv-tile{height:auto!important;aspect-ratio:1/1!important;min-height:0!important;}',
+        '#cctvWallGrid[data-grid-cols="4"] .cctv-tile-meta-tag,#cctvWallGrid[data-grid-cols="5"] .cctv-tile-meta-tag,#cctvWallGrid[data-grid-cols="6"] .cctv-tile-meta-tag,#cctvWallGrid[data-grid-cols="8"] .cctv-tile-meta-tag{display:none!important;}',
+        '#cctvWallGrid[data-grid-cols="5"] .cctv-tile-title-pill,#cctvWallGrid[data-grid-cols="6"] .cctv-tile-title-pill,#cctvWallGrid[data-grid-cols="8"] .cctv-tile-title-pill{top:4px!important;right:4px!important;padding:1.5px 5px!important;gap:3px!important;max-width:calc(100% - 34px)!important;background:rgba(2,6,23,0.64)!important;}',
+        '#cctvWallGrid[data-grid-cols="5"] .cctv-tile-title-pill span,#cctvWallGrid[data-grid-cols="6"] .cctv-tile-title-pill span,#cctvWallGrid[data-grid-cols="8"] .cctv-tile-title-pill span{font-size:9.5px!important;}',
+        '#cctvWallGrid[data-grid-cols="6"] .cctv-tile-hover-hud,#cctvWallGrid[data-grid-cols="8"] .cctv-tile-hover-hud{gap:2px!important;padding:2px 3px!important;bottom:3px!important;left:3px!important;}',
+        '#cctvWallGrid[data-grid-cols="6"] .cctv-tile-hover-hud .btn,#cctvWallGrid[data-grid-cols="8"] .cctv-tile-hover-hud .btn{height:20px!important;min-height:20px!important;min-width:20px!important;padding:0 3px!important;font-size:9px!important;}',
         '#view-cameras .cctv-quick-strip{display:flex;align-items:center;gap:6px;overflow-x:auto;padding:4px 2px 6px;}',
         '#view-cameras .cctv-quick-pill{flex-shrink:0;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#cbd5e1;transition:all 0.15s ease;white-space:nowrap;}',
         '#view-cameras .cctv-quick-pill:hover{border-color:#38bdf8;color:#ffffff;}',
@@ -9518,16 +10676,66 @@
     }
     document.querySelectorAll('[data-cctv-grid]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        cctvGridCols = Number(btn.getAttribute('data-cctv-grid') || 2) || 2;
-        localStorage.setItem('ibp_cctv_grid_cols', String(cctvGridCols));
+        cctvGridPreset = normalizeSavedGridPreset(btn.getAttribute('data-cctv-grid') || 4);
+        try {
+          localStorage.setItem('ibp_cctv_grid_preset', String(cctvGridPreset));
+          localStorage.setItem('ibp_cctv_grid_cols', String(cctvGridPreset));
+        } catch (_) {}
         cctvChannelPage = 0;
         cctvFocusedTileKey = '';
-        document.querySelectorAll('[data-cctv-grid]').forEach((b) => {
-          b.className = 'btn btn-sm ' + (b === btn ? 'btn-primary' : 'btn-ghost');
-        });
         renderCctvWall();
       });
     });
+
+    if ($('cctvSquareModeBtn')) {
+      $('cctvSquareModeBtn').addEventListener('click', () => {
+        cctvSquareTileMode = !cctvSquareTileMode;
+        try { localStorage.setItem('ibp_cctv_square_mode', cctvSquareTileMode ? '1' : '0'); } catch (_) {}
+        if ($('cctvSquareModeBtn')) {
+          $('cctvSquareModeBtn').className = 'btn btn-sm ' + (cctvSquareTileMode ? 'btn-primary' : 'btn-ghost');
+          $('cctvSquareModeBtn').textContent = cctvSquareTileMode ? '⬜ مربّع ✓' : '▭ مستطيل';
+        }
+        applyCctvWallGeometry($('cctvWallGrid'));
+        toast(cctvSquareTileMode
+          ? '⬜ تم تفعيل التقسيم المربّع الذكي — استغلال أقصى لمساحة الشاشة'
+          : '▭ تم التحويل للتقسيم المستطيل الكلاسيكي');
+      });
+    }
+
+    if ($('cctvZoneSelectDropdown')) {
+      $('cctvZoneSelectDropdown').addEventListener('change', (e) => {
+        cctvActiveZone = e.target.value || 'all';
+        cctvChannelPage = 0;
+        renderCctvWall();
+      });
+    }
+
+    const stepSelectedDvrBranch = (dir) => {
+      const enabledDvrs = cctvDvrs.filter((d) => d.enabled !== false);
+      if (!enabledDvrs.length) return;
+      const order = ['all', ...enabledDvrs.map((d) => d.id)];
+      let curIdx = order.indexOf(cctvSelectedBranch);
+      if (curIdx === -1) curIdx = 0;
+      const nextIdx = (curIdx + dir + order.length) % order.length;
+      cctvSelectedBranch = order[nextIdx];
+      cctvTreeSidebarOpen = false;
+      localStorage.setItem('ibp_cctv_selected_branch', cctvSelectedBranch);
+      cctvChannelPage = 0;
+      if ($('cctvBranchSelect')) $('cctvBranchSelect').value = cctvSelectedBranch;
+      renderCctvWall();
+    };
+    if ($('cctvPrevBranchBtn')) {
+      $('cctvPrevBranchBtn').addEventListener('click', () => stepSelectedDvrBranch(-1));
+    }
+    if ($('cctvNextBranchBtn')) {
+      $('cctvNextBranchBtn').addEventListener('click', () => stepSelectedDvrBranch(1));
+    }
+    if ($('cctvFleetDrawerSearch')) {
+      $('cctvFleetDrawerSearch').addEventListener('input', (e) => {
+        cctvFleetDrawerQuery = String(e.target.value || '');
+        renderCctvVmsTreeSidebar();
+      });
+    }
 
     if ($('cctvEngineModeSelect')) {
       $('cctvEngineModeSelect').value = cctvEngineMode;
@@ -9587,15 +10795,38 @@
       });
     }
 
+    const syncBufferToggleBtnUi = () => {
+      const bBtn = $('cctvBufferToggleBtn');
+      if (!bBtn) return;
+      const isSmooth = cctvBufferMode === 'smooth3s';
+      bBtn.textContent = isSmooth ? '🌊 مانع تقطيع: مفعّل ✓' : '⚡ وضع لحظي';
+      bBtn.className = 'btn btn-sm ' + (isSmooth ? 'btn-primary' : 'btn-ghost');
+      bBtn.style.background = isSmooth ? 'linear-gradient(135deg,#0284c7,#059669)' : '';
+      bBtn.style.color = isSmooth ? '#ffffff' : '#38bdf8';
+    };
+    syncBufferToggleBtnUi();
+    if ($('cctvBufferToggleBtn')) {
+      $('cctvBufferToggleBtn').addEventListener('click', () => {
+        cctvBufferMode = cctvBufferMode === 'smooth3s' ? 'realtime' : 'smooth3s';
+        try { localStorage.setItem('ibp_cctv_buffer_mode', cctvBufferMode); } catch (_) {}
+        if ($('cctvBufferModeSelect')) $('cctvBufferModeSelect').value = cctvBufferMode;
+        syncBufferToggleBtnUi();
+        renderCctvWall();
+        toast(cctvBufferMode === 'smooth3s'
+          ? '🌊 تم تفعيل «مانع التقطيع» — وسادة استقرار 2.5 ثانية لبث فائق السلاسة على الواي فاي والآيباد'
+          : '⚡ تم التحويل إلى «الوضع اللحظي» منخفض التأخير');
+      });
+    }
     if ($('cctvBufferModeSelect')) {
       $('cctvBufferModeSelect').value = cctvBufferMode;
       $('cctvBufferModeSelect').addEventListener('change', (e) => {
         cctvBufferMode = e.target.value || 'realtime';
         localStorage.setItem('ibp_cctv_buffer_mode', cctvBufferMode);
+        syncBufferToggleBtnUi();
         renderCctvWall();
         toast(cctvBufferMode === 'smooth3s'
-          ? '🌊 تم تفعيل وضع السلاسة الفائقة (بفرنج 3 ثوانٍ)'
-          : '⚡ تم تفعيل وضع البث اللحظي منخفض التأخير (<0.4s)');
+          ? '🌊 تم تفعيل وضع السلاسة الفائقة (مانع التقطيع)'
+          : '⚡ تم تفعيل وضع البث اللحظي منخفض التأخير');
       });
     }
 
@@ -9643,6 +10874,9 @@
           } else if (typeof vid.requestPictureInPicture === 'function') {
             await vid.requestPictureInPicture();
             toast('⧉ تم فتح الكاميرا في نافذة عائمة (Picture-in-Picture)');
+          } else if (typeof vid.webkitSupportsPresentationMode === 'function' && vid.webkitSupportsPresentationMode('picture-in-picture')) {
+            vid.webkitSetPresentationMode(vid.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+            toast('⧉ تم فتح الكاميرا في نافذة عائمة للآيباد (Picture-in-Picture)');
           } else {
             toast('متصفحك الحالي لا يدعم Picture-in-Picture', 'error');
           }
@@ -9659,15 +10893,7 @@
     const toggleHdTrueFullscreen = async () => {
       const stage = $('cctvTheaterStage') || $('cctvHdModalCard') || $('cctvHdModal');
       if (!stage) return;
-      try {
-        if (!document.fullscreenElement) {
-          await stage.requestFullscreen();
-        } else {
-          await document.exitFullscreen();
-        }
-      } catch (err) {
-        toast('تعذر تفعيل ملء الشاشة: ' + (err.message || err), 'error');
-      }
+      await toggleCrossPlatformCctvFullscreen(stage);
     };
 
     if ($('cctvHdTrueFullscreenBtn')) {
@@ -9717,20 +10943,12 @@
       $('cctvFullscreenWallBtn').addEventListener('click', async () => {
         const stage = $('cctvTheaterStage') || $('view-cameras');
         if (!stage) return;
-        try {
-          if (!document.fullscreenElement) {
-            await stage.requestFullscreen();
-          } else {
-            await document.exitFullscreen();
-          }
-        } catch (err) {
-          toast('تعذر تفعيل وضع ملء الشاشة: ' + (err.message || err), 'error');
-        }
+        await toggleCrossPlatformCctvFullscreen(stage);
       });
     }
 
-    document.addEventListener('fullscreenchange', () => {
-      const isFs = Boolean(document.fullscreenElement);
+    const syncCctvFullscreenUiState = () => {
+      const isFs = isCctvAnyFullscreen();
       const stage = $('cctvTheaterStage');
       if (stage) {
         stage.style.background = isFs ? '#020617' : '';
@@ -9757,12 +10975,17 @@
         hdModal.style.height = isFs ? 'calc(100vh - 12px)' : 'calc(100vh - 108px)';
       }
       wakeCctvHdHud();
+      if ($('cctvHdTrueFullscreenBtn')) {
+        $('cctvHdTrueFullscreenBtn').textContent = isFs ? '🗗 إنهاء الشاشة الكاملة' : '⛶ شاشة كاملة';
+      }
       // Update wall container height smoothly in-place on fullscreen enter/exit WITHOUT destroying & rebuilding <video> players!
       const wall = $('cctvWallGrid');
       if (wall && cctvRenderedPageTiles && cctvRenderedPageTiles.length > 0) {
-        wall.style.height = isFs ? 'calc(100vh - 54px)' : 'calc(100vh - 146px)';
-        wall.style.minHeight = isFs ? 'calc(100vh - 54px)' : '500px';
+        applyCctvWallGeometry(wall);
       }
+    };
+    ['fullscreenchange', 'webkitfullscreenchange', 'itkfullscreenchange'].forEach((fsEvt) => {
+      document.addEventListener(fsEvt, syncCctvFullscreenUiState);
     });
 
     if ($('cctvAutoHideSwitch')) {
@@ -9795,12 +11018,8 @@
     }
     if ($('cctvTreeExpandAllBtn')) {
       $('cctvTreeExpandAllBtn').addEventListener('click', () => {
-        const enabledDvrs = cctvDvrs.filter((d) => d.enabled !== false);
-        if (cctvTreeExpandedBranches.size >= enabledDvrs.length) {
-          cctvTreeExpandedBranches.clear();
-        } else {
-          enabledDvrs.forEach((d) => cctvTreeExpandedBranches.add(d.id));
-        }
+        cctvTreeShowChannels = !cctvTreeShowChannels;
+        if (!cctvTreeShowChannels) cctvTreeExpandedBranches.clear();
         renderCctvVmsTreeSidebar();
       });
     }
@@ -9878,18 +11097,62 @@
       });
     }
 
+    const syncFilterStripCollapsedUi = () => {
+      const topCard = $('cctvTopControlCard');
+      const cBtn = $('cctvCollapseBarsBtn');
+      if (topCard && !isCctvAnyFullscreen()) {
+        topCard.style.display = cctvFilterStripCollapsed ? 'none' : '';
+      }
+      if (cBtn) {
+        cBtn.textContent = cctvFilterStripCollapsed ? '🔽 إظهار الفلاتر' : '🔼 طي الفلاتر';
+        cBtn.style.background = cctvFilterStripCollapsed ? 'rgba(245,158,11,0.22)' : '';
+      }
+    };
+    syncFilterStripCollapsedUi();
+    if ($('cctvCollapseBarsBtn')) {
+      $('cctvCollapseBarsBtn').addEventListener('click', () => {
+        cctvFilterStripCollapsed = !cctvFilterStripCollapsed;
+        try { localStorage.setItem('ibp_cctv_filters_collapsed', cctvFilterStripCollapsed ? '1' : '0'); } catch (_) {}
+        syncFilterStripCollapsedUi();
+        if (cctvRenderedPageTiles.length > 0) {
+          applyCctvWallGeometry($('cctvWallGrid'));
+        }
+      });
+    }
+
+    let cctvResizeDebounceTimer = null;
+    window.addEventListener('resize', () => {
+      if (cctvResizeDebounceTimer) clearTimeout(cctvResizeDebounceTimer);
+      cctvResizeDebounceTimer = setTimeout(() => {
+        if (cctvRenderedPageTiles.length > 0) {
+          applyCctvWallGeometry($('cctvWallGrid'));
+        }
+      }, 150);
+    });
+
     if ($('cctvCheckHealthBtn')) {
       $('cctvCheckHealthBtn').addEventListener('click', async () => {
+        const bar = $('cctvHealthSummaryBar');
+        // If already checked and currently expanded, clicking again collapses the HDD strip cleanly!
+        const allChecked = cctvDvrs.length > 0 && cctvDvrs.every((d) => d.health && d.health.checked_at);
+        if (allChecked && cctvHealthBarExpanded && bar && bar.style.display !== 'none') {
+          cctvHealthBarExpanded = false;
+          renderCctvHealthBar();
+          return;
+        }
+        cctvHealthBarExpanded = true;
+        if (cctvFilterStripCollapsed) {
+          cctvFilterStripCollapsed = false;
+          syncFilterStripCollapsedUi();
+        }
         const btn = $('cctvCheckHealthBtn');
-        const orig = btn.innerHTML;
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> جاري الفحص...';
         try {
           const res = await callCctvApi('cctvAction', 'cctv_action', { action: 'check_all_health', payload: {} });
           if (res && res.ok) {
             if (Array.isArray(res.dvrs)) cctvDvrs = res.dvrs;
-            renderCctvHealthBar();
-            toast('🛡️ اكتمل فحص صحة هاردات التسجيل وأجهزة الـ DVR بنجاح');
+            toast('🛡️ اكتمل فحص صحة هاردات التسجيل — اضغط الزر مرة أخرى لإخفاء الشريط');
           } else {
             toast((res && res.error) || 'تعذر الفحص', 'error');
           }
@@ -9897,7 +11160,7 @@
           toast('خطأ: ' + (e.message || e), 'error');
         } finally {
           btn.disabled = false;
-          btn.innerHTML = orig;
+          renderCctvHealthBar();
         }
       });
     }
@@ -9915,6 +11178,11 @@
 
     if ($('cctvMuteTopBtn')) {
       $('cctvMuteTopBtn').addEventListener('click', () => {
+        if (cctvTalkTarget) {
+          stopCctvTalk(true);
+          toast('🔇 تم إيقاف التحدث المباشر');
+          return;
+        }
         stopCctvAudio(true);
         toast('🔇 تم كتم الصوت المباشر');
       });
@@ -9928,8 +11196,16 @@
     if ($('cctvHdAudioBtn')) {
       $('cctvHdAudioBtn').addEventListener('click', () => {
         if (!cctvHdTarget || !cctvHdTarget.item) return;
+        if (cctvTalkTarget) stopCctvTalk(true);
         const it = cctvHdTarget.item;
         toggleCctvAudio(it.dvr, it.channel, it.branchName + ' · ' + it.camLabel);
+      });
+    }
+    if ($('cctvHdTalkBtn')) {
+      $('cctvHdTalkBtn').addEventListener('click', () => {
+        if (!cctvHdTarget || !cctvHdTarget.item) return;
+        const it = cctvHdTarget.item;
+        toggleCctvTalk(it.dvr, it.channel, it.branchName + ' · ' + it.camLabel);
       });
     }
 
@@ -10250,6 +11526,13 @@
         return;
       }
 
+      const hideHbarBtn = e.target.closest('[data-cctv-hide-hbar]');
+      if (hideHbarBtn) {
+        cctvHealthBarExpanded = false;
+        renderCctvHealthBar();
+        return;
+      }
+
       const subTabBtn = e.target.closest('[data-cctv-subtab]');
       if (subTabBtn) {
         const t = subTabBtn.getAttribute('data-cctv-subtab') || 'live';
@@ -10436,30 +11719,15 @@
       if (treeCamTag) {
         e.stopPropagation();
         const raw = treeCamTag.getAttribute('data-tree-cam-tag') || '';
-        const sep = raw.lastIndexOf(':');
-        if (sep > 0) {
-          const dvrId = raw.slice(0, sep);
-          const ch = Number(raw.slice(sep + 1) || 1);
-          const dvr = cctvDvrs.find((x) => x.id === dvrId);
-          if (dvr) {
-            const curName = (dvr.channel_names && dvr.channel_names[String(ch)]) || '';
-            const newName = window.prompt(
-              'أدخل اسم وتصنيف الكاميرا رقم ' + ch + ' في «' + dvr.name + '»\n(مثال: كاشير · مدخل الفرع · مخزن · صالة المبيعات):',
-              curName
-            );
-            if (newName !== null) {
-              const res = await callCctvApi('cctvAction', 'cctv_action', {
-                action: 'save_channel_meta',
-                payload: { dvr_id: dvrId, channel: ch, title: newName },
-              });
-              if (res && res.ok) {
-                cctvDvrs = res.dvrs || cctvDvrs;
-                renderCctvWall();
-                toast('✓ تم حفظ اسم وتصنيف الكاميرا بنجاح');
-              }
-            }
-          }
-        }
+        openQuickZoneClassifier(raw);
+        return;
+      }
+
+      const tileTagBtn = e.target.closest('[data-cctv-tag-tile]');
+      if (tileTagBtn) {
+        e.stopPropagation();
+        const raw = tileTagBtn.getAttribute('data-cctv-tag-tile') || '';
+        openQuickZoneClassifier(raw);
         return;
       }
 
@@ -10614,17 +11882,33 @@
           const ctx = canvas.getContext('2d');
           if (hasVid) ctx.drawImage(vidEl, 0, 0, canvas.width, canvas.height);
           else if (imgEl) ctx.drawImage(imgEl, 0, 0, canvas.width, canvas.height);
-          const stream = canvas.captureStream(15);
-          const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-            ? 'video/webm;codecs=vp9'
-            : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm');
-          const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2500000 });
+          const stream = typeof canvas.captureStream === 'function'
+            ? canvas.captureStream(15)
+            : (typeof canvas.webkitCaptureStream === 'function' ? canvas.webkitCaptureStream(15) : null);
+          if (!stream || typeof MediaRecorder === 'undefined') {
+            toast('متصفحك الحالي لا يدعم تسجيل الفيديو المباشر', 'error');
+            return;
+          }
+          const recCandidates = [
+            'video/mp4;codecs=avc1',
+            'video/mp4',
+            'video/webm;codecs=vp9',
+            'video/webm;codecs=vp8',
+            'video/webm',
+          ];
+          const mimeType = recCandidates.find((m) => {
+            try { return MediaRecorder.isTypeSupported(m); } catch (_) { return false; }
+          }) || '';
+          const recOpts = mimeType ? { mimeType, videoBitsPerSecond: 2500000 } : { videoBitsPerSecond: 2500000 };
+          const recorder = new MediaRecorder(stream, recOpts);
+          const actualMime = recorder.mimeType || mimeType || 'video/mp4';
+          const ext = actualMime.includes('mp4') ? '.mp4' : '.webm';
           const chunks = [];
-          const fileName = 'Dahua_LiveRec_' + (tile.branchName || 'Branch') + '_CH' + tile.channel + '_' + Date.now() + '.webm';
+          const fileName = 'Dahua_LiveRec_' + (tile.branchName || 'Branch') + '_CH' + tile.channel + '_' + Date.now() + ext;
           recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
           recorder.onstop = () => {
             if (!chunks.length) return;
-            const blob = new Blob(chunks, { type: mimeType });
+            const blob = new Blob(chunks, { type: actualMime });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
             a.download = fileName;
@@ -10673,6 +11957,9 @@
           } else if (typeof vidEl.requestPictureInPicture === 'function') {
             await vidEl.requestPictureInPicture();
             toast('⧉ تم فتح الكاميرا في نافذة عائمة (Picture-in-Picture)');
+          } else if (typeof vidEl.webkitSupportsPresentationMode === 'function' && vidEl.webkitSupportsPresentationMode('picture-in-picture')) {
+            vidEl.webkitSetPresentationMode(vidEl.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+            toast('⧉ تم فتح الكاميرا في نافذة عائمة للآيباد (Picture-in-Picture)');
           }
         } catch (err) {
           toast('تعذر فتح نافذة PiP: ' + (err.message || err), 'error');
@@ -10687,7 +11974,20 @@
         const computed = getVisibleCctvTiles();
         const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
         if (tile) {
+          if (cctvTalkTarget) stopCctvTalk(true);
           await toggleCctvAudio(tile.dvr, tile.channel, tile.branchName + ' · ' + tile.camLabel);
+        }
+        return;
+      }
+
+      const talkBtn = e.target.closest('[data-cctv-talk]');
+      if (talkBtn) {
+        e.stopPropagation();
+        const tileIdx = Number(talkBtn.getAttribute('data-cctv-talk') || 0);
+        const computed = getVisibleCctvTiles();
+        const tile = cctvRenderedPageTiles[tileIdx] || (computed.pageTiles || [])[tileIdx];
+        if (tile) {
+          await toggleCctvTalk(tile.dvr, tile.channel, tile.branchName + ' · ' + tile.camLabel);
         }
         return;
       }
@@ -10731,15 +12031,8 @@
       }
 
       const ptzBtn = e.target.closest('[data-ptz-code]');
-      if (ptzBtn && cctvHdTarget && cctvHdTarget.item) {
-        const code = ptzBtn.getAttribute('data-ptz-code');
-        const res = await callCctvApi('cctvAction', 'cctv_action', {
-          action: 'ptz',
-          payload: { dvr_id: cctvHdTarget.item.dvrId, channel: cctvHdTarget.item.channel, code, speed: 4 },
-        }).catch((err) => ({ ok: false, error: err.message }));
-        if (!res || !res.ok) {
-          toast((res && res.error) || 'هذه الكاميرا ثابتة أو لا تدعم تحريك PTZ', 'error');
-        }
+      if (ptzBtn) {
+        // Handled by continuous DMSS PTZ wheel & hold controller (`initDmssPtzWheel`)
         return;
       }
 
@@ -10773,7 +12066,456 @@
         }
         return;
       }
+
+      const dadmPickIp = e.target.closest('[data-dadm-pick-ip]');
+      if (dadmPickIp) {
+        const ip = dadmPickIp.getAttribute('data-dadm-pick-ip') || '';
+        if ($('dvrAdmCamIpInp')) $('dvrAdmCamIpInp').value = ip;
+        toast('✓ تم تعبئة عنوان IP الكاميرا: ' + ip);
+        return;
+      }
+
+      const dadmEditIp = e.target.closest('[data-dadm-edit-ip]');
+      if (dadmEditIp) {
+        const ch = Number(dadmEditIp.getAttribute('data-dadm-edit-ip') || 1);
+        const chObj = dvrAdminCurrentState && Array.isArray(dvrAdminCurrentState.channels)
+          ? dvrAdminCurrentState.channels.find((c) => Number(c.channel) === ch)
+          : null;
+        if ($('dvrAdmCamChInp')) $('dvrAdmCamChInp').value = String(ch);
+        if (chObj) {
+          const rem = chObj.remote || {};
+          if ($('dvrAdmCamIpInp')) $('dvrAdmCamIpInp').value = (rem.address && rem.address !== '192.168.0.0') ? rem.address : '';
+          if ($('dvrAdmCamProtoSel')) $('dvrAdmCamProtoSel').value = (rem.protocol === 'Onvif') ? 'Onvif' : 'Private';
+          if ($('dvrAdmCamTcpInp')) $('dvrAdmCamTcpInp').value = String(rem.port || (rem.protocol === 'Onvif' ? 80 : 37777));
+          if ($('dvrAdmCamUserInp')) $('dvrAdmCamUserInp').value = rem.username || 'admin';
+          if ($('dvrAdmCamOsdInp')) $('dvrAdmCamOsdInp').value = chObj.osd_name || '';
+          if ($('dvrAdmCamAudChk')) {
+            const enc = chObj.encode || {};
+            $('dvrAdmCamAudChk').checked = Boolean(enc.main_audio || enc.sub_audio || true);
+          }
+        }
+        if ($('dvrAdmCamIpInp')) {
+          try { $('dvrAdmCamIpInp').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) { }
+          $('dvrAdmCamIpInp').focus();
+        }
+        toast('✏ أدخل بيانات كاميرا الـ IP للقناة رقم ' + ch + ' ثم اضغط «إضافة للـ DVR»');
+        return;
+      }
+
+      const dadmDelIp = e.target.closest('[data-dadm-del-ip]');
+      if (dadmDelIp) {
+        const ch = Number(dadmDelIp.getAttribute('data-dadm-del-ip') || 1);
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        if (!dvrId) return;
+        if (!window.confirm('هل تريد فصل وإلغاء كاميرا الـ IP المسجلة على القناة رقم ' + ch + ' داخل جهاز الـ DVR؟')) return;
+        dadmDelIp.disabled = true;
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_remove_ip_camera',
+            payload: { dvrId, channel: ch },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر فصل الكاميرا');
+          if (Array.isArray(res.dvrs)) cctvDvrs = res.dvrs;
+          toast(res.message || '✓ تم فصل الكاميرا بنجاح');
+          await loadDvrFullAdminState(dvrId);
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          dadmDelIp.disabled = false;
+        }
+        return;
+      }
+
+      const dadmSaveCh = e.target.closest('[data-dadm-save-ch]');
+      if (dadmSaveCh) {
+        const ch = Number(dadmSaveCh.getAttribute('data-dadm-save-ch') || 1);
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        if (!dvrId) return;
+        const osdInp = document.querySelector('[data-dadm-osd="' + ch + '"]');
+        const codecSel = document.querySelector('[data-dadm-mcodec="' + ch + '"]');
+        const fpsInp = document.querySelector('[data-dadm-mfps="' + ch + '"]');
+        const bitInp = document.querySelector('[data-dadm-mbit="' + ch + '"]');
+        const micChk = document.querySelector('[data-dadm-mic="' + ch + '"]');
+        const recSel = document.querySelector('[data-dadm-recmode="' + ch + '"]');
+        const origTxt = dadmSaveCh.innerHTML;
+        dadmSaveCh.disabled = true;
+        dadmSaveCh.innerHTML = '⏳...';
+        try {
+          const audVal = micChk ? Boolean(micChk.checked) : undefined;
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_save_channel_config',
+            payload: {
+              dvrId,
+              channel: ch,
+              osdName: osdInp ? osdInp.value : undefined,
+              mainCodec: codecSel ? codecSel.value : undefined,
+              mainFps: fpsInp ? Number(fpsInp.value) : undefined,
+              mainBitrate: bitInp ? Number(bitInp.value) : undefined,
+              mainAudio: audVal,
+              subAudio: audVal,
+              recordMode: recSel ? Number(recSel.value) : undefined,
+            },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر حفظ إعدادات القناة');
+          if (Array.isArray(res.dvrs)) cctvDvrs = res.dvrs;
+          toast(res.message || ('✓ تم حفظ إعدادات الكاميرا ' + ch + ' داخل الـ DVR'));
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          dadmSaveCh.disabled = false;
+          dadmSaveCh.innerHTML = origTxt;
+        }
+        return;
+      }
     });
+
+    // Full Dahua DVR Remote Control Center Bindings
+    // Touch Swipe Pagination on #cctvWallGrid (for phones, iPads, and touchscreens)
+    if ($('cctvWallGrid')) {
+      const wGrid = $('cctvWallGrid');
+      let wStartX = 0;
+      let wStartY = 0;
+      let wStartAt = 0;
+      let wSwiping = false;
+      wGrid.addEventListener('touchstart', (ev) => {
+        if (ev.touches.length !== 1) {
+          wSwiping = false;
+          wGrid.style.transform = '';
+          return;
+        }
+        wStartX = ev.touches[0].clientX;
+        wStartY = ev.touches[0].clientY;
+        wStartAt = Date.now();
+        wSwiping = false;
+        wGrid.style.transition = 'none';
+      }, { passive: true });
+      wGrid.addEventListener('touchmove', (ev) => {
+        if (ev.touches.length !== 1) return;
+        const dx = ev.touches[0].clientX - wStartX;
+        const dy = ev.touches[0].clientY - wStartY;
+        if (!wSwiping) {
+          if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.25) wSwiping = true;
+          else return;
+        }
+        const comp = getVisibleCctvTiles();
+        if ((comp.totalPages || 1) <= 1) return;
+        const damped = Math.max(-80, Math.min(80, dx * 0.34));
+        wGrid.style.transform = 'translate3d(' + damped + 'px, 0, 0)';
+      }, { passive: true });
+      const resetWDrag = () => {
+        wGrid.style.transition = 'transform 0.16s ease-out';
+        wGrid.style.transform = '';
+      };
+      wGrid.addEventListener('touchend', (ev) => {
+        if (!ev.changedTouches.length) { resetWDrag(); return; }
+        const dx = ev.changedTouches[0].clientX - wStartX;
+        const dy = Math.abs(ev.changedTouches[0].clientY - wStartY);
+        const dt = Date.now() - wStartAt;
+        resetWDrag();
+        const comp = getVisibleCctvTiles();
+        const totP = comp.totalPages || 1;
+        const isFlick = Math.abs(dx) > 30 && dt < 240 && Math.abs(dx) > dy * 1.2;
+        const isDrag = Math.abs(dx) > 46 && Math.abs(dx) > dy * 1.15;
+        if (totP > 1 && (wSwiping || isFlick || isDrag) && (isFlick || isDrag)) {
+          cctvLastWallSwipeAt = Date.now();
+          cctvChannelPage = dx > 0
+            ? ((cctvChannelPage + 1) % totP)
+            : ((cctvChannelPage - 1 + totP) % totP);
+          renderCctvWall();
+        }
+        wSwiping = false;
+      }, { passive: true });
+      wGrid.addEventListener('touchcancel', () => { wSwiping = false; resetWDrag(); }, { passive: true });
+    }
+
+    if ($('dvrAdmBranchSelect')) {
+      $('dvrAdmBranchSelect').addEventListener('change', () => {
+        if ($('dvrAdmLanScanBox')) $('dvrAdmLanScanBox').style.display = 'none';
+        loadDvrFullAdminState($('dvrAdmBranchSelect').value);
+      });
+    }
+    if ($('dvrAdmReloadBtn')) {
+      $('dvrAdmReloadBtn').addEventListener('click', () => {
+        loadDvrFullAdminState();
+      });
+    }
+    if ($('dvrAdmCheckFleetTimeBtn')) {
+      $('dvrAdmCheckFleetTimeBtn').addEventListener('click', () => {
+        loadDvrFleetTimeBox();
+      });
+    }
+    if ($('dvrAdmApplyNozhaAllBtn')) {
+      $('dvrAdmApplyNozhaAllBtn').addEventListener('click', async () => {
+        const btn = $('dvrAdmApplyNozhaAllBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري توحيد وتسريع كل الفروع...';
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_apply_nozha_profile',
+            payload: { applyAll: true },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر تطبيق الإعدادات السريعة');
+          toast(res.message || '⚡ تم توحيد الفروع على إعدادات النزهة السريعة (H.264) بنجاح');
+          await loadDvrFullAdminState();
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmSyncAllBtn')) {
+      $('dvrAdmSyncAllBtn').addEventListener('click', async () => {
+        const btn = $('dvrAdmSyncAllBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري مزامنة كل الفروع...';
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_sync_time',
+            payload: {
+              syncAll: true,
+              ntpEnable: $('dvrAdmNtpEnableChk') ? $('dvrAdmNtpEnableChk').checked : true,
+              ntpServer: ($('dvrAdmNtpServerInp') && $('dvrAdmNtpServerInp').value) || 'time.google.com',
+            },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر مزامنة وقت الفروع');
+          toast('⚡ تم ضبط ومزامنة وقت وتاريخ ' + (res.synced_count || 0) + ' من ' + (res.total_count || 0) + ' أجهزة DVR بنجاح');
+          await Promise.all([loadDvrFleetTimeBox(), loadDvrFullAdminState()]);
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmSyncNowOneBtn')) {
+      $('dvrAdmSyncNowOneBtn').addEventListener('click', async () => {
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        if (!dvrId) return;
+        const btn = $('dvrAdmSyncNowOneBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري المطابقة...';
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_sync_time',
+            payload: {
+              dvrId,
+              syncAll: false,
+              customTime: '',
+              ntpEnable: $('dvrAdmNtpEnableChk') ? $('dvrAdmNtpEnableChk').checked : true,
+              ntpServer: ($('dvrAdmNtpServerInp') && $('dvrAdmNtpServerInp').value) || 'time.google.com',
+              dstEnable: $('dvrAdmDstEnableChk') ? $('dvrAdmDstEnableChk').checked : false,
+            },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر ضبط الوقت');
+          toast('✓ تمت مطابقة وقت وتاريخ الـ DVR مع التوقيت الحالي (' + (res.synced_time || '') + ')');
+          await Promise.all([loadDvrFullAdminState(dvrId), loadDvrFleetTimeBox()]);
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmSaveTimeBtn')) {
+      $('dvrAdmSaveTimeBtn').addEventListener('click', async () => {
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        if (!dvrId) return;
+        const btn = $('dvrAdmSaveTimeBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳...';
+        try {
+          const customVal = ($('dvrAdmCustomTimeInp') && $('dvrAdmCustomTimeInp').value) || '';
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_sync_time',
+            payload: {
+              dvrId,
+              syncAll: false,
+              customTime: customVal,
+              ntpEnable: $('dvrAdmNtpEnableChk') ? $('dvrAdmNtpEnableChk').checked : true,
+              ntpServer: ($('dvrAdmNtpServerInp') && $('dvrAdmNtpServerInp').value) || 'time.google.com',
+              dstEnable: $('dvrAdmDstEnableChk') ? $('dvrAdmDstEnableChk').checked : false,
+            },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر حفظ الوقت');
+          toast('✓ تم حفظ الوقت وإعدادات NTP داخل الـ DVR بنجاح');
+          await Promise.all([loadDvrFullAdminState(dvrId), loadDvrFleetTimeBox()]);
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmCamProtoSel')) {
+      $('dvrAdmCamProtoSel').addEventListener('change', () => {
+        if ($('dvrAdmCamTcpInp')) {
+          $('dvrAdmCamTcpInp').value = $('dvrAdmCamProtoSel').value === 'Onvif' ? '80' : '37777';
+        }
+      });
+    }
+    if ($('dvrAdmScanLanCamsBtn')) {
+      $('dvrAdmScanLanCamsBtn').addEventListener('click', async () => {
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        const dvr = cctvDvrs.find((x) => x.id === dvrId);
+        const box = $('dvrAdmLanScanBox');
+        const btn = $('dvrAdmScanLanCamsBtn');
+        if (!dvr || !box || !btn) return;
+        const bridgeId = dvr.active_bridge_device_id || dvr.bridge_device_id || '';
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري الفحص...';
+        box.style.display = 'block';
+        box.innerHTML = '⏳ جاري فحص الشبكة الداخلية لفرع «' + esc(dvr.name) + '» بحثاً عن كاميرات IP / Imou / Dahua...';
+        try {
+          const res = await callCctvApi('cctvScanLan', 'cctv_scan_lan', { bridgeDeviceId: bridgeId || null });
+          if (res && res.ok && Array.isArray(res.found) && res.found.length > 0) {
+            box.innerHTML =
+              '<div style="font-weight:800;color:#34d399;margin-bottom:6px;">✓ تم اكتشاف ' + res.found.length + ' أجهزة Dahua / IP على شبكة الفرع (اضغط لتعبئة الـ IP):</div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                res.found.map((f) => {
+                  const isDvrSelf = dvrAdminCurrentState && dvrAdminCurrentState.network && dvrAdminCurrentState.network.ip === f.host;
+                  return '<button type="button" class="btn btn-ghost btn-sm" data-dadm-pick-ip="' + esc(f.host) + '">' +
+                    (isDvrSelf ? '🖥 DVR الفرع: ' : '📹 كاميرا IP: ') +
+                    '<span class="mono" dir="ltr">' + esc(f.host) + '</span>' +
+                  '</button>';
+                }).join('') +
+              '</div>';
+          } else {
+            box.innerHTML = '<span style="color:#fbbf24;">ℹ لم يتم العثور تلقائياً على منفذ 37777 عبر كمبيوتر الفرع — يمكنك كتابة الـ IP الداخلي للكاميرا مباشرةً أعلاه.</span>';
+          }
+        } catch (err) {
+          box.innerHTML = '<span style="color:#f87171;">⚠ ' + esc(err.message || err) + ' — يمكنك كتابة عنوان IP الكاميرا يدوياً أعلاه.</span>';
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmSaveIpCamBtn')) {
+      $('dvrAdmSaveIpCamBtn').addEventListener('click', async () => {
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        if (!dvrId) return;
+        const ip = ($('dvrAdmCamIpInp') && $('dvrAdmCamIpInp').value || '').trim();
+        if (!ip) {
+          toast('يرجى إدخال عنوان IP الداخلي للكاميرا بالفرع (مثال: 192.168.1.150)', 'error');
+          if ($('dvrAdmCamIpInp')) $('dvrAdmCamIpInp').focus();
+          return;
+        }
+        const ch = Number(($('dvrAdmCamChInp') && $('dvrAdmCamChInp').value) || 9);
+        const proto = ($('dvrAdmCamProtoSel') && $('dvrAdmCamProtoSel').value) || 'Private';
+        const tcpPort = Number(($('dvrAdmCamTcpInp') && $('dvrAdmCamTcpInp').value) || (proto === 'Onvif' ? 80 : 37777));
+        const username = ($('dvrAdmCamUserInp') && $('dvrAdmCamUserInp').value) || 'admin';
+        const password = ($('dvrAdmCamPassInp') && $('dvrAdmCamPassInp').value) || '';
+        const osdName = ($('dvrAdmCamOsdInp') && $('dvrAdmCamOsdInp').value) || '';
+        const enableAudio = $('dvrAdmCamAudChk') ? Boolean($('dvrAdmCamAudChk').checked) : true;
+        const btn = $('dvrAdmSaveIpCamBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري التسجيل بالـ DVR...';
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_save_ip_camera',
+            payload: {
+              dvrId,
+              channel: ch,
+              enable: true,
+              ip,
+              protocol: proto,
+              tcpPort,
+              httpPort: proto === 'Onvif' ? tcpPort : 80,
+              rtspPort: 554,
+              username,
+              password,
+              osdName,
+              enableAudio,
+            },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر تسجيل الكاميرا داخل الـ DVR');
+          if (Array.isArray(res.dvrs)) {
+            cctvDvrs = res.dvrs;
+            syncCctvBranchAndPageSelectors();
+          }
+          if ($('dvrAdmCamPassInp')) $('dvrAdmCamPassInp').value = '';
+          toast(res.message || '✅ تمت إضافة الكاميرا داخل جهاز الـ DVR بنجاح');
+          await loadDvrFullAdminState(dvrId);
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmSaveSysBtn')) {
+      $('dvrAdmSaveSysBtn').addEventListener('click', async () => {
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        if (!dvrId) return;
+        const btn = $('dvrAdmSaveSysBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري الحفظ...';
+        try {
+          const dayVal = Number(($('dvrAdmRebootDaySel') && $('dvrAdmRebootDaySel').value) ?? -1);
+          const hrVal = Number(($('dvrAdmRebootHourSel') && $('dvrAdmRebootHourSel').value) ?? 4);
+          const holdVal = Number(($('dvrAdmHoldDaysInp') && $('dvrAdmHoldDaysInp').value) ?? 0);
+          const mName = ($('dvrAdmMachineNameInp') && $('dvrAdmMachineNameInp').value) || '';
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_save_system_config',
+            payload: {
+              dvrId,
+              machineName: mName,
+              fileHoldDays: holdVal,
+              autoRebootEnable: dayVal >= 0,
+              autoRebootDay: dayVal >= 0 ? dayVal : 0,
+              autoRebootHour: hrVal,
+              dstEnable: $('dvrAdmDstEnableChk') ? $('dvrAdmDstEnableChk').checked : undefined,
+            },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر حفظ إعدادات النظام');
+          toast(res.message || '✓ تم حفظ إعدادات النظام والصيانة بنجاح');
+          await loadDvrFullAdminState(dvrId);
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
+    if ($('dvrAdmRebootNowBtn')) {
+      $('dvrAdmRebootNowBtn').addEventListener('click', async () => {
+        const dvrId = ($('dvrAdmBranchSelect') && $('dvrAdmBranchSelect').value) || '';
+        const dvr = cctvDvrs.find((x) => x.id === dvrId);
+        if (!dvrId || !dvr) return;
+        if (!window.confirm('⚠️ هل أنت متأكد من إعادة تشغيل جهاز الـ DVR في فرع «' + dvr.name + '» الآن؟\nسينقطع البث لمدة 45–60 ثانية ريثما يعيد الجهاز التشغيل.')) return;
+        const btn = $('dvrAdmRebootNowBtn');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '⏳ جاري الإرسال...';
+        try {
+          const res = await callCctvApi('cctvAction', 'cctv_action', {
+            action: 'dvr_reboot',
+            payload: { dvr_id: dvrId },
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'تعذر إرسال أمر إعادة التشغيل');
+          toast(res.message || '🔄 تم إرسال أمر إعادة التشغيل للـ DVR');
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    }
 
     // HD Digital Zoom & Pan bindings
     if ($('cctvHdZoomInBtn')) {
@@ -10802,8 +12544,36 @@
         cctvZoomScale = Math.max(1, Math.min(5, cctvZoomScale + delta));
         applyHdZoomTransform();
       }, { passive: false });
+      let pinchStartDist = 0;
+      let pinchStartScale = 1;
+      vp.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length === 2) {
+          pinchStartDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          pinchStartScale = cctvZoomScale || 1;
+        }
+      }, { passive: true });
+      vp.addEventListener('touchmove', (e) => {
+        if (e.touches && e.touches.length === 2 && pinchStartDist > 10) {
+          e.preventDefault();
+          const curDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          cctvZoomScale = Math.max(1, Math.min(5, pinchStartScale * (curDist / pinchStartDist)));
+          applyHdZoomTransform();
+        }
+      }, { passive: false });
+      vp.addEventListener('click', (e) => {
+        if (e.target.closest('button') || e.target.closest('#cctvPtzPad') || e.target.closest('#cctvHdTopHud') || e.target.closest('#cctvHdBottomHud')) return;
+        if (!cctvHudVisible) {
+          wakeCctvHdHud();
+        }
+      });
       vp.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button') || cctvZoomScale <= 1) return;
+        if (e.target.closest('button') || e.target.closest('#cctvPtzPad') || cctvZoomScale <= 1) return;
         cctvDragging = true;
         cctvDragStart = { x: e.clientX - cctvPanX, y: e.clientY - cctvPanY };
         applyHdZoomTransform();
@@ -10871,9 +12641,188 @@
     if ($('cctvHdPtzToggleBtn')) {
       $('cctvHdPtzToggleBtn').addEventListener('click', () => {
         const pad = $('cctvPtzPad');
-        if (pad) pad.style.display = pad.style.display === 'none' ? 'block' : 'none';
+        if (!pad) return;
+        const nextOpen = pad.style.display === 'none';
+        pad.style.display = nextOpen ? 'block' : 'none';
+        if (nextOpen) {
+          pad.style.opacity = '1';
+          pad.style.pointerEvents = 'auto';
+        }
       });
     }
+    if ($('cctvPtzCloseBtn')) {
+      $('cctvPtzCloseBtn').addEventListener('click', () => {
+        if ($('cctvPtzPad')) $('cctvPtzPad').style.display = 'none';
+      });
+    }
+
+    // Modern DMSS 360° PTZ Circular Wheel + Continuous Hold Controller
+    (function initDmssPtzWheel() {
+      const pad = $('cctvPtzPad');
+      const wheel = $('cctvPtzWheel');
+      const puck = $('cctvPtzPuck');
+      const statusLbl = $('cctvPtzStatusLbl');
+      if (!pad || !wheel || !puck) return;
+
+      const PTZ_LABELS_AR = {
+        Up: 'أعلى ▲',
+        RightUp: 'أعلى يمين ◥',
+        Right: 'يمين ▶',
+        RightDown: 'أسفل يمين ◢',
+        Down: 'أسفل ▼',
+        LeftDown: 'أسفل يسار ◣',
+        Left: 'يسار ◀',
+        LeftUp: 'أعلى يسار ◤',
+        ZoomTele: 'تقريب ＋',
+        ZoomWide: 'تبعيد －',
+        FocusNear: 'تركيز ＋',
+        FocusFar: 'تركيز －',
+      };
+
+      let activeCode = '';
+      let activeSpeed = 4;
+      let holdStartedAt = 0;
+      let stopDelayTimer = null;
+      let draggingWheel = false;
+
+      const highlightDir = (code) => {
+        pad.querySelectorAll('[data-ptz-code]').forEach((el) => {
+          el.classList.toggle('active', Boolean(code && el.getAttribute('data-ptz-code') === code));
+        });
+        if (statusLbl) {
+          statusLbl.textContent = code ? (PTZ_LABELS_AR[code] || code) : 'اسحب البكرة';
+        }
+      };
+
+      const sendPtzCmd = (state, code, speed) => {
+        if (!cctvHdTarget || !cctvHdTarget.item) return;
+        const it = cctvHdTarget.item;
+        callCctvApi('cctvAction', 'cctv_action', {
+          action: 'ptz',
+          payload: {
+            dvr_id: it.dvrId,
+            channel: it.channel,
+            code: code || activeCode || 'Up',
+            speed: speed || 4,
+            state,
+          },
+        }).then((res) => {
+          if (state === 'start' && (!res || !res.ok)) {
+            toast((res && res.error) || 'هذه الكاميرا ثابتة أو لا تدعم تحريك PTZ', 'error');
+          }
+        }).catch(() => { });
+      };
+
+      const startMove = (code, speed) => {
+        if (!code) return;
+        if (stopDelayTimer) {
+          clearTimeout(stopDelayTimer);
+          stopDelayTimer = null;
+        }
+        const spd = Math.max(1, Math.min(8, Number(speed || 5) || 5));
+        if (activeCode === code && Math.abs(activeSpeed - spd) <= 1) return;
+        activeCode = code;
+        activeSpeed = spd;
+        holdStartedAt = Date.now();
+        highlightDir(code);
+        sendPtzCmd('start', code, spd);
+      };
+
+      const stopMove = () => {
+        if (!activeCode) {
+          highlightDir('');
+          return;
+        }
+        const prevCode = activeCode;
+        const prevSpd = activeSpeed;
+        const elapsed = Date.now() - holdStartedAt;
+        activeCode = '';
+        highlightDir('');
+        if (elapsed < 230) {
+          stopDelayTimer = setTimeout(() => {
+            sendPtzCmd('stop', prevCode, prevSpd);
+          }, 230 - elapsed);
+        } else {
+          sendPtzCmd('stop', prevCode, prevSpd);
+        }
+      };
+
+      const angleToDahuaCode = (dx, dy) => {
+        const deg = (Math.atan2(dy, dx) * 180) / Math.PI; // -180 .. +180 (0 = Right, -90 = Up, +90 = Down)
+        const norm = (deg + 360) % 360;
+        if (norm >= 337.5 || norm < 22.5) return 'Right';
+        if (norm >= 22.5 && norm < 67.5) return 'RightDown';
+        if (norm >= 67.5 && norm < 112.5) return 'Down';
+        if (norm >= 112.5 && norm < 157.5) return 'LeftDown';
+        if (norm >= 157.5 && norm < 202.5) return 'Left';
+        if (norm >= 202.5 && norm < 247.5) return 'LeftUp';
+        if (norm >= 247.5 && norm < 292.5) return 'Up';
+        return 'RightUp';
+      };
+
+      const updatePuckFromPointer = (clientX, clientY) => {
+        const rect = wheel.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const maxR = Math.max(28, (rect.width / 2) - 30);
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR && dist > 0) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        puck.style.transform = 'translate(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px)';
+        const clampedDist = Math.min(dist, maxR);
+        if (clampedDist < 12) {
+          if (activeCode) stopMove();
+          return;
+        }
+        const code = angleToDahuaCode(dx, dy);
+        const spd = Math.max(2, Math.min(8, Math.round((clampedDist / maxR) * 7) + 1));
+        startMove(code, spd);
+      };
+
+      puck.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        draggingWheel = true;
+        puck.classList.add('dragging');
+        try { puck.setPointerCapture(e.pointerId); } catch (_) { }
+      });
+      puck.addEventListener('pointermove', (e) => {
+        if (!draggingWheel) return;
+        e.preventDefault();
+        updatePuckFromPointer(e.clientX, e.clientY);
+      });
+      const releasePuck = () => {
+        if (!draggingWheel) return;
+        draggingWheel = false;
+        puck.classList.remove('dragging');
+        puck.style.transform = 'translate(0px, 0px)';
+        stopMove();
+      };
+      puck.addEventListener('pointerup', releasePuck);
+      puck.addEventListener('pointercancel', releasePuck);
+
+      // Press-and-hold on any of the 8 ring sector buttons or Zoom/Focus pills
+      pad.querySelectorAll('[data-ptz-code]').forEach((btn) => {
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const code = btn.getAttribute('data-ptz-code');
+          try { btn.setPointerCapture(e.pointerId); } catch (_) { }
+          startMove(code, 5);
+        });
+        const endHold = (e) => {
+          if (e) e.stopPropagation();
+          stopMove();
+        };
+        btn.addEventListener('pointerup', endHold);
+        btn.addEventListener('pointercancel', endHold);
+        btn.addEventListener('lostpointercapture', endHold);
+      });
+    })();
     if ($('cctvHdPlaybackJumpBtn')) {
       $('cctvHdPlaybackJumpBtn').addEventListener('click', () => {
         const it = cctvHdTarget && cctvHdTarget.item;
@@ -10920,6 +12869,11 @@
       if (ev.key === 'Escape' && hdOpen) {
         ev.preventDefault();
         closeCctvHdModal();
+        return;
+      }
+      if (ev.key === 'Escape' && cctvPseudoFsActive) {
+        ev.preventDefault();
+        exitAnyCctvFullscreen().catch(() => {});
         return;
       }
       if (ev.key === 'ArrowLeft' && hdOpen && cctvHdTarget) {
@@ -11265,6 +13219,99 @@
     }).join('');
   }
 
+  let quickZoneTarget = null; // { dvrId, channel }
+  function openQuickZoneClassifier(rawKey) {
+    if (isScopedBranchRole() || String(currentAdminRole || '').toLowerCase() === 'viewer') return;
+    const sep = String(rawKey || '').lastIndexOf(':');
+    if (sep <= 0) return;
+    const dvrId = rawKey.slice(0, sep);
+    const ch = Number(rawKey.slice(sep + 1) || 1);
+    const dvr = cctvDvrs.find((x) => x.id === dvrId);
+    if (!dvr) return;
+    quickZoneTarget = { dvrId, channel: ch };
+    const curName = (dvr.channel_names && dvr.channel_names[String(ch)]) || '';
+    if ($('cctvQuickZoneTitle')) {
+      $('cctvQuickZoneTitle').textContent = '🏷️ تصنيف كاميرا ' + ch + ' — ' + (dvr.name || dvrId);
+    }
+    if ($('cctvQuickZoneCustomInput')) {
+      $('cctvQuickZoneCustomInput').value = curName;
+    }
+    if ($('cctvQuickZoneModal')) {
+      $('cctvQuickZoneModal').classList.add('show');
+    }
+  }
+
+  async function saveQuickZoneTitle(newTitle) {
+    if (!quickZoneTarget) return;
+    try {
+      const res = await callCctvApi('cctvAction', 'cctv_action', {
+        action: 'save_channel_meta',
+        payload: { dvr_id: quickZoneTarget.dvrId, channel: quickZoneTarget.channel, title: String(newTitle || '').trim() },
+      });
+      if (res && res.ok) {
+        cctvDvrs = res.dvrs || cctvDvrs;
+        if ($('cctvQuickZoneModal')) $('cctvQuickZoneModal').classList.remove('show');
+        renderCctvWall();
+        renderCctvVmsTreeSidebar();
+        toast(newTitle ? ('✓ تمت إضافة الكاميرا إلى «' + newTitle + '» بنجاح') : '✓ تم مسح تصنيف الكاميرا');
+      } else {
+        toast((res && res.error) || 'تعذر حفظ التصنيف', 'error');
+      }
+    } catch (e) {
+      toast('خطأ: ' + (e.message || e), 'error');
+    }
+  }
+
+  if ($('cctvQuickZoneCloseBtn')) {
+    $('cctvQuickZoneCloseBtn').addEventListener('click', () => {
+      if ($('cctvQuickZoneModal')) $('cctvQuickZoneModal').classList.remove('show');
+    });
+  }
+  if ($('cctvQuickZoneSaveBtn')) {
+    $('cctvQuickZoneSaveBtn').addEventListener('click', () => {
+      const v = ($('cctvQuickZoneCustomInput') && $('cctvQuickZoneCustomInput').value) || '';
+      saveQuickZoneTitle(v);
+    });
+  }
+  if ($('cctvQuickZoneClearTagBtn')) {
+    $('cctvQuickZoneClearTagBtn').addEventListener('click', () => saveQuickZoneTitle(''));
+  }
+  document.addEventListener('click', (ev) => {
+    const pick = ev.target.closest('[data-quick-zone-pick]');
+    if (!pick) return;
+    const tagVal = pick.getAttribute('data-quick-zone-pick') || '';
+    if ($('cctvQuickZoneCustomInput')) $('cctvQuickZoneCustomInput').value = tagVal;
+    saveQuickZoneTitle(tagVal);
+  });
+
+  let bioAutoPullSettings = { auto_pull_enabled: true, interval_hours: 3, last_auto_pull_at: 0, next_auto_pull_at: 0 };
+
+  function syncBioAutoPull3hUi(settings) {
+    if (settings && typeof settings === 'object') {
+      bioAutoPullSettings = { ...bioAutoPullSettings, ...settings };
+    }
+    const btn = $('bioAutoPull3hToggleBtn');
+    const txt = $('bioAutoPull3hStateTxt');
+    const pill = $('bioAutoPull3hSwitchPill');
+    const knob = $('bioAutoPull3hSwitchKnob');
+    if (!btn) return;
+    const on = Boolean(bioAutoPullSettings.auto_pull_enabled);
+    btn.style.borderColor = on ? 'rgba(16,185,129,0.55)' : 'rgba(148,163,184,0.32)';
+    btn.style.background = on ? 'rgba(16,185,129,0.14)' : 'rgba(148,163,184,0.08)';
+    if (txt) {
+      txt.textContent = on ? 'مفعّل 🟢' : 'متوقف ⚪';
+      txt.style.color = on ? '#34d399' : 'var(--muted)';
+    }
+    if (pill) pill.style.background = on ? '#10b981' : 'rgba(148,163,184,0.45)';
+    if (knob) knob.style.left = on ? '18px' : '2px';
+    if (bioAutoPullSettings.next_auto_pull_at && on) {
+      const nxt = new Date(Number(bioAutoPullSettings.next_auto_pull_at)).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      btn.title = 'السحب التلقائي كل 3 ساعات مفعّل — السحبة القادمة الساعة ' + nxt + ' (اضغط للإيقاف)';
+    } else {
+      btn.title = on ? 'السحب التلقائي كل 3 ساعات مفعّل (اضغط للإيقاف)' : 'السحب التلقائي متوقف (اضغط للتشغيل كل 3 ساعات)';
+    }
+  }
+
   async function loadBiometricsOverview(silent) {
     try {
       const devId = ($('bioLogDeviceFilter') && $('bioLogDeviceFilter').value) || '';
@@ -11274,6 +13321,7 @@
         bioDevices = Array.isArray(res.devices) ? res.devices : [];
         bioLogs = Array.isArray(res.logs) ? res.logs : [];
         if (res.summary) bioSummary = res.summary;
+        if (res.settings) syncBioAutoPull3hUi(res.settings);
         updateBiometricsKpis();
         syncBioLogDeviceFilter();
         renderBiometricsDevices();
@@ -11351,6 +13399,22 @@
     if ($('bioCloseManageBtn')) {
       $('bioCloseManageBtn').addEventListener('click', () => {
         if ($('bioManagePanel')) $('bioManagePanel').style.display = 'none';
+      });
+    }
+    if ($('bioAutoPull3hToggleBtn')) {
+      $('bioAutoPull3hToggleBtn').addEventListener('click', async () => {
+        const nextState = !Boolean(bioAutoPullSettings.auto_pull_enabled);
+        try {
+          const r = await callBiometricsApi('set_auto_pull', { enabled: nextState, run_now: nextState });
+          if (r && r.ok && r.settings) {
+            syncBioAutoPull3hUi(r.settings);
+            toast(nextState ? '✅ تم تشغيل السحب التلقائي للبصمات كل 3 ساعات' : '⏸ تم إيقاف السحب التلقائي للبصمات');
+          } else {
+            toast((r && r.error) || 'تعذر تغيير حالة السحب التلقائي', 'error');
+          }
+        } catch (err) {
+          toast('خطأ: ' + (err.message || err), 'error');
+        }
       });
     }
     if ($('bioResetFormBtn')) {
@@ -11724,12 +13788,42 @@
 
   /* ---------- Init ---------- */
   let visibilityHookBound = false;
+  async function syncRemoteMyScopeIfNeeded() {
+    try {
+      const tok = (api && api.getAuthToken && api.getAuthToken()) || authToken || '';
+      if (!tok) return;
+      const resp = await fetch(resolveAdminScopeRelayOrigin() + '/api/my-scope', {
+        headers: { Authorization: 'Bearer ' + tok },
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.ok && data.role && data.role !== currentAdminRole) {
+        syncSessionIdentity(data.username || currentAdminUser, data.role, tok);
+      }
+    } catch (_) {}
+  }
+
   async function bootDashboardData() {
+    await syncRemoteMyScopeIfNeeded();
     refreshServerConnectionPill(false);
     if (connTimer) clearInterval(connTimer);
     connTimer = setInterval(() => {
       if (!document.hidden) refreshServerConnectionPill(false);
     }, 8000);
+
+    if (isScopedBranchRole()) {
+      if (devicesTimer) { clearInterval(devicesTimer); devicesTimer = null; }
+      stopRelayTimer();
+      stopBlockedAttempts();
+      await Promise.all([
+        loadCctvDvrs(false),
+        loadBiometricsOverview(true),
+      ]).catch(() => {});
+      const camNav = document.querySelector('.sidebar .nav-item[data-view="cameras"]');
+      if (camNav) camNav.click();
+      if (window.itkOpenScopedCamerasPortal) window.itkOpenScopedCamerasPortal();
+      return;
+    }
 
     await Promise.all([
       loadStatus(),
@@ -11739,10 +13833,12 @@
       loadDevices(),
       loadRelayConfig(),
     ]);
+    /* v565_prewarm_cctv */
+    setTimeout(() => { if (!cctvDvrs.length) loadCctvDvrs(false).catch(() => {}); }, 900);
 
     if (devicesTimer) clearInterval(devicesTimer);
     devicesTimer = setInterval(() => {
-      if (!document.hidden) loadDevices();
+      if (!document.hidden && !isScopedBranchRole()) loadDevices();
     }, 4000);
 
     Promise.all([
@@ -11757,13 +13853,13 @@
     startBlockedAttempts();
     refreshAdminUpdateUi(false);
     setInterval(() => {
-      if (!document.hidden) refreshAdminUpdateUi(false);
+      if (!document.hidden && !isScopedBranchRole()) refreshAdminUpdateUi(false);
     }, 60000);
 
     if (!visibilityHookBound) {
       visibilityHookBound = true;
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && isTokenValid(authToken)) {
+        if (!document.hidden && isTokenValid(authToken) && !isScopedBranchRole()) {
           refreshServerConnectionPill(false);
           loadDevices();
           if (relayTimer) loadRelayDevices();
@@ -11775,7 +13871,7 @@
   (async () => {
     if (isTokenValid(authToken)) {
       const payload = getTokenPayload(authToken);
-      syncSessionIdentity(payload.sub, payload.role || 'admin', authToken);
+      syncSessionIdentity(payload.sub, payload.app_role || payload.role || 'admin', authToken);
       hideLoginModal();
       await bootDashboardData();
     } else {

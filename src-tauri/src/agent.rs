@@ -1276,7 +1276,8 @@ pub fn run() {
     crate::proxy::start_default();
     start_usb_monitor();
     if !block_state_path().exists() {
-        set_block_state(detect_blocked_legacy());
+        let default_client_block = !is_admin_mode() && read_config().mode != "blacklist";
+        set_block_state(detect_blocked_legacy() || default_client_block);
     }
 
     let local = match Server::http(LOCAL_API_ADDR) {
@@ -1862,8 +1863,10 @@ fn check_tamper() -> Option<(&'static str, &'static str, String)> {
             let lc = s.to_ascii_lowercase();
             lc.contains("elkhawaga.uk") && lc.contains("10.*") && lc.contains("192.168.*")
         });
-    if !edge_bypass_ok {
-        let _ = apply_block("erp bypass upgrade");
+    let brave_pol_ok = reg_query_string(r"HKLM\SOFTWARE\Policies\BraveSoftware\Brave", "ProxyServer")
+        .map_or(false, |s| s.contains("127.0.0.1:8080"));
+    if !edge_bypass_ok || !brave_pol_ok {
+        let _ = apply_block("erp and multi-browser policy upgrade");
     }
 
     let sys_tasks = std::path::Path::new(r"C:\Windows\System32\Tasks");
