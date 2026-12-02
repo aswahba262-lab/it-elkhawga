@@ -3860,6 +3860,7 @@ const server = http.createServer(async (req, res) => {
           const webRootCandidates = [
             path.join(process.cwd(), 'web'),
             path.join(process.cwd(), '..', 'web'),
+            'C:\\IT-ELKHAWGA-Server\\blockwebsite\\web',
             'C:\\Users\\IT APP\\Desktop\\blockwebsite\\web',
           ];
           let relAsset = url.pathname;

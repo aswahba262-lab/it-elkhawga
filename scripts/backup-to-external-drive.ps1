@@ -4,9 +4,20 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-if (-not (Test-Path "E:\")) {
-    Write-Output "SKIP: Drive E: is not attached."
-    exit 0
+$repoRoot = Split-Path -Parent $PSScriptRoot
+if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "relay\server.js"))) {
+    if (Test-Path "C:\IT-ELKHAWGA-Server\blockwebsite\relay\server.js") { $repoRoot = "C:\IT-ELKHAWGA-Server\blockwebsite" }
+    elseif (Test-Path "$env:USERPROFILE\Desktop\blockwebsite\relay\server.js") { $repoRoot = "$env:USERPROFILE\Desktop\blockwebsite" }
+}
+
+if (-not (Test-Path -LiteralPath (Split-Path -Qualifier $BackupRoot))) {
+    $foundDrv = @('E:','D:','F:','G:') | Where-Object { Test-Path "$_\IT-ELKHAWGA-Storage" } | Select-Object -First 1
+    if ($foundDrv) {
+        $BackupRoot = "$foundDrv\IT-ELKHAWGA-Storage\Daily-Backups"
+    } else {
+        Write-Output "SKIP: External backup drive is not attached."
+        exit 0
+    }
 }
 
 $stamp = (Get-Date).ToString("yyyy-MM-dd")
@@ -18,9 +29,9 @@ Get-ChildItem "C:\ProgramData\InternetBlocker" -File -ErrorAction SilentlyContin
     Copy-Item -LiteralPath $_.FullName -Destination "$dest\InternetBlocker" -Force -ErrorAction SilentlyContinue
 }
 
-# 2. Relay ProgramData configs & WhatsApp Bot session
+# 2. Relay ProgramData configs, SQLite DB & WhatsApp Bot session
 if (Test-Path "C:\ProgramData\IT-ELKHAWGA-Relay") {
-    Get-ChildItem "C:\ProgramData\IT-ELKHAWGA-Relay" -File -Filter "*.json" -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-ChildItem "C:\ProgramData\IT-ELKHAWGA-Relay" -File -Include "*.json","*.txt","*.db" -ErrorAction SilentlyContinue | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination "$dest\Relay-ProgramData" -Force -ErrorAction SilentlyContinue
     }
     if (Test-Path "C:\ProgramData\IT-ELKHAWGA-Relay\wa-bot-auth") {
@@ -29,11 +40,12 @@ if (Test-Path "C:\ProgramData\IT-ELKHAWGA-Relay") {
 }
 
 # 3. CCTV DVRs, Biometrics DB, and Server Source Code
-if (Test-Path "c:\Users\IT APP\Desktop\blockwebsite\relay\data") {
-    $null = robocopy "c:\Users\IT APP\Desktop\blockwebsite\relay\data" "$dest\Relay-Data" /E /R:1 /W:1 /NFL /NDL /NJH /NJS
+$relayDataLocal = Join-Path $repoRoot "relay\data"
+if (Test-Path -LiteralPath $relayDataLocal) {
+    $null = robocopy $relayDataLocal "$dest\Relay-Data" /E /R:1 /W:1 /NFL /NDL /NJH /NJS
 }
-$null = robocopy "c:\Users\IT APP\Desktop\blockwebsite\relay" "$dest\Source-Core\relay" *.js *.json /R:1 /W:1 /NFL /NDL /NJH /NJS
-$null = robocopy "c:\Users\IT APP\Desktop\blockwebsite\web" "$dest\Source-Core\web" /E /R:1 /W:1 /NFL /NDL /NJH /NJS
+$null = robocopy (Join-Path $repoRoot "relay") "$dest\Source-Core\relay" *.js *.json /R:1 /W:1 /NFL /NDL /NJH /NJS
+$null = robocopy (Join-Path $repoRoot "web") "$dest\Source-Core\web" /E /R:1 /W:1 /NFL /NDL /NJH /NJS
 
 # 4. Mobile APK & Tunnel Endpoint
 if (Test-Path "C:\IT-ELKHAWGA-Mobile\release\IT-ELKHAWGA-Mobile.apk") {

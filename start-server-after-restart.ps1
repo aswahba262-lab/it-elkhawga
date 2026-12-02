@@ -84,13 +84,19 @@ try {
             ForEach-Object { $_ | Set-CimInstance -Property @{ Enable = $false } -ErrorAction SilentlyContinue }
     }
 
-    $allPhysAdapters = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'Tailscale|Loopback|vEthernet' })
+    $allPhysAdapters = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'Tailscale|Loopback|vEthernet|Bluetooth' })
+    $wiredAdapters = @($allPhysAdapters | Where-Object { $_.Name -notmatch '^Wi-Fi|Wireless|WLAN' -and $_.InterfaceDescription -notmatch 'Wi-Fi|Wireless|802\.11' })
     foreach ($adp in $allPhysAdapters) {
         $ipObj = Get-NetIPAddress -InterfaceAlias $adp.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue |
             Where-Object { $_.IPAddress -and $_.IPAddress -notmatch '^(127\.|169\.254\.)' } |
             Select-Object -First 1
         $ipStr = if ($ipObj) { $ipObj.IPAddress } else { "" }
-        $isPrimaryCompanyLan = ($ipStr -like '192.168.20.*') -or ($adp.Name -eq 'Ethernet' -and $adp.InterfaceDescription -match 'Intel')
+        $isWifiCard = ($adp.Name -match '^Wi-Fi|Wireless|WLAN') -or ($adp.InterfaceDescription -match 'Wi-Fi|Wireless|802\.11')
+        $isPrimaryCompanyLan = (-not $isWifiCard) -and (
+            ($ipStr -like '192.168.20.*') -or
+            ($wiredAdapters.Count -eq 1) -or
+            ($adp.Name -eq 'Ethernet' -and $adp.InterfaceDescription -match 'Intel')
+        )
 
         if ($isPrimaryCompanyLan) {
             $primaryLanDesc = "$($adp.Name) [$($adp.Status)] ($ipStr @ $($adp.LinkSpeed))"
@@ -98,9 +104,28 @@ try {
                 Set-NetIPInterface -InterfaceIndex $adp.ifIndex -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric 10 -ErrorAction SilentlyContinue
             }
         } else {
-            $uploadLanDesc = "$($adp.Name) [$($adp.Status)] ($ipStr @ $($adp.LinkSpeed))"
+            $roleTag = if ($isWifiCard) { "Wi-Fi Upload" } else { "Secondary Upload LAN" }
+            if ($isWifiCard -and $isAdmin) {
+                if ($adp.Status -eq 'Disabled') {
+                    Enable-NetAdapter -Name $adp.Name -Confirm:$false -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 2
+                }
+                $profOut = (netsh wlan show profiles interface="$($adp.Name)" 2>&1 | Out-String)
+                $profs = @([regex]::Matches($profOut, 'All User Profile\s*:\s*(.+)') | ForEach-Object { $_.Groups[1].Value.Trim() } | Where-Object { $_ })
+                foreach ($pf in $profs) {
+                    netsh wlan set profileparameter name="$pf" connectionmode=auto 2>$null | Out-Null
+                }
+                if ($adp.Status -ne 'Up' -and $profs.Count -gt 0) {
+                    netsh wlan connect name="$($profs[0])" ssid="$($profs[0])" interface="$($adp.Name)" 2>$null | Out-Null
+                    Start-Sleep -Seconds 2
+                    $ipObj2 = Get-NetIPAddress -InterfaceAlias $adp.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                        Where-Object { $_.IPAddress -and $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | Select-Object -First 1
+                    if ($ipObj2) { $ipStr = $ipObj2.IPAddress }
+                }
+            }
+            $uploadLanDesc = "$($adp.Name) [$roleTag - $($adp.Status)] ($ipStr @ $($adp.LinkSpeed))"
             if ($isAdmin) {
-                Write-Host "[1/7] Isolating Secondary Upload Card: $($adp.Name) (Metric 400, Safe DNS, IPv6 Off)..." -ForegroundColor Cyan
+                Write-Host "[1/7] Isolating $roleTag ($($adp.Name)): Metric 400, Safe DNS, IPv6 Off..." -ForegroundColor Cyan
                 Set-NetIPInterface -InterfaceIndex $adp.ifIndex -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric 400 -ErrorAction SilentlyContinue
                 Set-NetIPInterface -InterfaceIndex $adp.ifIndex -AddressFamily IPv6 -AutomaticMetric Disabled -InterfaceMetric 5000 -ErrorAction SilentlyContinue
                 Disable-NetAdapterBinding -Name $adp.Name -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue
@@ -114,10 +139,11 @@ try {
 } catch {}
 
 # ============================================================================
-# 2. Resolve Binaries & Security Directories
+# 2. Resolve Binaries & Security Directories (100% Username-Independent!)
 # ============================================================================
+$repoRoot = if ($PSScriptRoot) { $PSScriptRoot } elseif (Test-Path "C:\IT-ELKHAWGA-Server\blockwebsite") { "C:\IT-ELKHAWGA-Server\blockwebsite" } else { "$env:USERPROFILE\Desktop\blockwebsite" }
 $installedAdmin = "C:\Program Files\IT ELKHAWGA Admin\it-elkhawga.exe"
-$portableAdmin  = "C:\Users\IT APP\Desktop\blockwebsite\final-release\admin\it-elkhawga-admin.exe"
+$portableAdmin  = Join-Path $repoRoot "final-release\admin\it-elkhawga-admin.exe"
 $candidates = @($installedAdmin, $portableAdmin) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Item -LiteralPath $_ }
 $adminExe = ($candidates | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 
@@ -126,7 +152,7 @@ if (-not (Test-Path -LiteralPath $adminExe)) {
     exit 1
 }
 
-$relayScript = "C:\Users\IT APP\Desktop\blockwebsite\relay\server.js"
+$relayScript = Join-Path $repoRoot "relay\server.js"
 $relayData   = Join-Path $env:ProgramData "IT-ELKHAWGA-Relay"
 New-Item -ItemType Directory -Force -Path $relayData | Out-Null
 

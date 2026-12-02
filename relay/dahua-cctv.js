@@ -88,6 +88,27 @@ function resolveFfmpegBin() {
   return 'ffmpeg';
 }
 
+// Auto-detect NVIDIA Quadro / RTX Hardware Video Engine (Unlimited NVENC + CUDA NVDEC) at startup:
+let hasVerifiedNvidiaNvenc = false;
+(function probeNvidiaNvencAtBoot() {
+  try {
+    const p = spawn(
+      resolveFfmpegBin(),
+      ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.04', '-frames:v', '1', '-c:v', 'h264_nvenc', '-f', 'null', '-'],
+      { windowsHide: true, stdio: 'ignore' }
+    );
+    const tm = setTimeout(() => { try { p.kill(); } catch (_) {} }, 3500);
+    p.on('exit', (code) => {
+      clearTimeout(tm);
+      if (code === 0) {
+        hasVerifiedNvidiaNvenc = true;
+        writeCctvLog('INFO', 'ENGINE_GPU_NVENC', 'NVIDIA Quadro / NVENC Hardware Video Engine detected and activated (CUDA NVDEC + h264_nvenc Unlimited Streams)!');
+      }
+    });
+    p.on('error', () => clearTimeout(tm));
+  } catch (_) {}
+})();
+
 function isH264AnnexB(buf) {
   return Boolean(
     buf &&
@@ -5006,6 +5027,34 @@ export function createDahuaCctvManager({ db }) {
           }, 3800);
         }
         try {
+          const encArgs = hasVerifiedNvidiaNvenc
+            ? [
+                '-c:v', 'h264_nvenc',
+                '-preset', 'p1',
+                '-tune', 'll',
+                '-rc', 'vbr',
+                '-cq', '28',
+                '-maxrate', useHd ? '720k' : '320k',
+                '-bufsize', useHd ? '1400k' : '640k',
+                '-profile:v', 'main',
+                '-pix_fmt', 'yuv420p',
+                '-g', '20',
+                '-bf', '0',
+              ]
+            : [
+                '-c:v', 'libx264',
+                '-preset', 'ultrafast',
+                '-tune', 'zerolatency',
+                '-x264-params', 'sliced-threads=0:scenecut=0:qpmax=33',
+                '-profile:v', 'main',
+                '-level:v', '3.1',
+                '-crf', '26',
+                '-maxrate', useHd ? '680k' : '320k',
+                '-bufsize', useHd ? '1300k' : '640k',
+                '-pix_fmt', 'yuv420p',
+                '-g', '20',
+                '-bf', '0',
+              ];
           ffProc = spawn(
             resolveFfmpegBin(),
             [
@@ -5015,26 +5064,15 @@ export function createDahuaCctvManager({ db }) {
               '-fflags', '+nobuffer+discardcorrupt+genpts',
               '-probesize', useHd ? '250000' : '96000',
               '-analyzeduration', useHd ? '600000' : '300000',
-              '-hwaccel', 'd3d11va',
+              '-hwaccel', hasVerifiedNvidiaNvenc ? 'cuda' : 'd3d11va',
               '-rtsp_transport', 'tcp',
               '-timeout', '7000000',
               '-i', targetRtspUrl,
               '-an',
               '-r', useHd ? '18' : '15',
-              '-threads', useHd ? '2' : '1',
+              '-threads', hasVerifiedNvidiaNvenc ? '1' : (useHd ? '2' : '1'),
               '-vf', vfScale,
-              '-c:v', 'libx264',
-              '-preset', 'ultrafast',
-              '-tune', 'zerolatency',
-              '-x264-params', 'sliced-threads=0:scenecut=0:qpmax=33',
-              '-profile:v', 'main',
-              '-level:v', '3.1',
-              '-crf', '26',
-              '-maxrate', useHd ? '680k' : '320k',
-              '-bufsize', useHd ? '1300k' : '640k',
-              '-pix_fmt', 'yuv420p',
-              '-g', '20',
-              '-bf', '0',
+              ...encArgs,
               '-flush_packets', '1',
               '-f', 'mp4',
               '-movflags', 'frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset',
